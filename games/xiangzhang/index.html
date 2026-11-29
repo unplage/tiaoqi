@@ -536,14 +536,8 @@ function canPlaceRect(id,x0,y0,w,h){
     if(!buildableFor(id,i))return {ok:false,reason:terrainNeedText(id)||'该地形无法建造'};
   }
   if(d.cat==='city'){
-    let used=D&&D.urbanCells||0;
-    for(let j=0;j<N;j++){
-      const tt=S.tiles[j];
-      if(tt&&tt.anchor===true&&B[tt.b]&&B[tt.b].cat==='city'&&tt.build>0){
-        const cs=rectCells(tt.ax,tt.ay,Math.max(1,Math.floor(tt.w||1)),Math.max(1,Math.floor(tt.ftH||1)));
-        used+=cs?cs.length:1;
-      }
-    }
+    if(roadDirty){computeRoads();applyRoadFactors();roadDirty=false;derivedDirty=true;}
+    const used=D&&D.urbanCells||0;
     if(D&&D.urbanCap&&used+w*h>D.urbanCap)return {ok:false,reason:'超过耕地红线：城镇用地已达上限'};
     if(D&&D.roadDist&&D.roadDist[ax]>10)return {ok:false,reason:'城建需紧邻或靠近道路（10 格内）'};
   }
@@ -621,17 +615,43 @@ function varietyDroughtMul(i){
   const e=VARIETY_EFFECT[v.id];
   return e&&e.drought?e.drought:(/抗旱|耐旱/.test(String(v.trait||''))?1.25:1);
 }
-let active=[],buildingCounts={total:0,byCat:{},byId:{}};
+let active=[],prodActive=[],constructing=[],waterWorks=[],homes=[];
+let buildingCounts={total:0,byCat:{},byId:{}};
+let simCursor=0,roadDirty=true,derivedDirty=true;
+function isHomeDef(d){return !!(d&&(d.popCap||(d.floorPop||0)>0));}
+function countBuilding(d){
+  if(!d)return;
+  buildingCounts.total++;
+  buildingCounts.byCat[d.cat]=(buildingCounts.byCat[d.cat]||0)+1;
+  buildingCounts.byId[d.id]=(buildingCounts.byId[d.id]||0)+1;
+}
+function uncountBuilding(d){
+  if(!d)return;
+  buildingCounts.total=Math.max(0,buildingCounts.total-1);
+  buildingCounts.byCat[d.cat]=Math.max(0,(buildingCounts.byCat[d.cat]||0)-1);
+  buildingCounts.byId[d.id]=Math.max(0,(buildingCounts.byId[d.id]||0)-1);
+}
+function dropFromList(arr,i){
+  for(let k=arr.length-1;k>=0;k--){if(arr[k]===i){arr[k]=arr[arr.length-1];arr.pop();return;}}
+}
+function removeFromLists(i){
+  dropFromList(active,i);dropFromList(prodActive,i);dropFromList(constructing,i);
+  dropFromList(waterWorks,i);dropFromList(homes,i);
+}
 function rebuildActive(){
-  active=[];buildingCounts={total:0,byCat:{},byId:{}};
+  active=[];prodActive=[];constructing=[];waterWorks=[];homes=[];
+  buildingCounts={total:0,byCat:{},byId:{}};
+  simCursor=0;
   for(let i=0;i<N;i++){
     const t=S.tiles[i];if(!t||!isAnchor(t))continue;
-    active.push(i);
-    if(t.build>0)continue;
     const d=B[t.b];if(!d)continue;
-    buildingCounts.total++;
-    buildingCounts.byCat[d.cat]=(buildingCounts.byCat[d.cat]||0)+1;
-    buildingCounts.byId[d.id]=(buildingCounts.byId[d.id]||0)+1;
+    active.push(i);
+    if(d.time>0)prodActive.push(i);
+    if(t.build>0)constructing.push(i);
+    if(d.waterCap||d.waterLift||d.drainRate||d.waterEff)waterWorks.push(i);
+    const contributes=t.build<=0||t.pendLv||t.pendingFloor;
+    if(contributes&&isHomeDef(d))homes.push(i);
+    if(t.build<=0)countBuilding(d);
   }
 }
 
@@ -1183,7 +1203,14 @@ let saveErrCount=0;
 function saveFail(){
   if(saveErrCount++===0)toast('⚠️ 存档写入失败，请到「菜单 → 导出存档」备份','err');
 }
+let saveTimer=0,savePending=false;
+function scheduleSave(delay){
+  savePending=true;
+  if(saveTimer)return;
+  saveTimer=setTimeout(()=>{saveTimer=0;if(savePending){savePending=false;dbSave();}},clamp(delay||800,0,5000));
+}
 function dbSave(){
+  savePending=false;
   S.lastSave=Date.now();
   const data=serialize();
   let done=false;
@@ -1223,42 +1250,125 @@ function makeD(){
     homeH:new Float32Array(N),homeE:new Float32Array(N),homeS:new Float32Array(N),homeP:new Float32Array(N),
     homeHappy:new Float32Array(N),water:new Float32Array(N),drain:new Float32Array(N),seasonGuard:new Float32Array(N),
     happiness:50,popCap:6,popBase:6,workers:0,upkeep:0,homes:0,extraCap:0,fameRate:0,
-    tourismCap:0,scenic:0,certRate:0,seedCap:0,foodBonus:0,hungerPenalty:0,urbanCells:0,urbanCap:0,floorTax:0,eduCap:10
+    tourismCap:0,scenic:0,scenicBuild:0,certRate:0,seedCap:0,foodBonus:0,hungerPenalty:0,urbanCells:0,urbanCap:0,floorTax:0,eduCap:10
   };
 }
 let D=makeD();
-function rebuildD(){D=makeD();}
+function rebuildD(){D=makeD();roadDirty=true;derivedDirty=true;}
 function roadTile(i){
   if(S.terrain[i]===3)return true;
   const t=S.tiles[i];return !!(t&&B[t.b]&&B[t.b].road);
 }
 function lvMul(lv){return 1+.22*((lv||1)-1);}
-function recalc(){
-  D.boost.fill(0);D.pollution.fill(0);D.road.fill(0);D.homeH.fill(0);D.homeE.fill(0);
-  D.roadDist.fill(65535);D.roadFactor.fill(.5);
-  D.homeS.fill(0);D.homeP.fill(0);D.homeHappy.fill(0);D.roadSet.fill(0);
+function resetDerived(){
+  D.boost.fill(0);D.pollution.fill(0);
+  D.homeH.fill(0);D.homeE.fill(0);D.homeS.fill(0);D.homeP.fill(0);
   D.water.fill(0);D.drain.fill(0);D.seasonGuard.fill(0);
   D.happiness=50;D.popBase=6;D.workers=0;D.upkeep=0;D.homes=0;D.extraCap=0;D.fameRate=0;
   D.urbanCells=0;D.urbanCap=clamp(Math.floor(N*.02),200,5000);D.floorTax=0;D.eduCap=10;
-  D.tourismCap=0;D.scenic=0;D.certRate=0;D.seedCap=20;D.foodBonus=0;D.hungerPenalty=0;
+  D.tourismCap=0;D.scenic=0;D.scenicBuild=0;D.certRate=0;D.seedCap=20;D.foodBonus=0;D.hungerPenalty=0;
+}
+function adjustUrban(i,sign){
+  const t=S.tiles[i];if(!t||!B[t.b])return;
+  const d=B[t.b];if(d.cat!=='city')return;
+  const cs=rectCells(i2x(i),i2y(i),Math.max(1,Math.floor(t.w||1)),Math.max(1,Math.floor(t.ftH||1)));
+  D.urbanCells=Math.max(0,D.urbanCells+sign*(cs?cs.length:1));
+}
+// 单栋建筑对派生数据的增量贡献，sign=+1 加入 / -1 移除；ov 可指定升级前后的等级/层数
+function applyBuilding(i,sign,ov){
+  const t=S.tiles[i];if(!t||!B[t.b]||!isAnchor(t))return;
+  const d=B[t.b];
+  const lv=(ov&&ov.lv!=null)?ov.lv:(t.lv||1);
+  const fl=(ov&&ov.floors!=null)?ov.floors:Math.max(1,Math.floor(t.floors||1));
+  const x=i2x(i),y=i2y(i);
   const policy=(S.villageRules&&S.villageRules.style)||'balanced';
-  const prodPolicy=policy==='industry'?1.1:policy==='tourism'?.95:1;
   const pollPolicy=policy==='eco'?.55:policy==='industry'?1.2:1;
-  const rs=new Uint8Array(N);
-  for(let i=0;i<N;i++)if(roadTile(i))rs[i]=1;
+  if(d.popCap){D.homes+=sign;D.popBase+=sign*Math.round(d.popCap*(1+.2*(lv-1)));}
+  if(d.floorPop)D.popBase+=sign*Math.round(d.floorPop*fl*(1+.2*(lv-1)));
+  if(d.popCap||d.floorPop){
+    D.popCap=D.popBase+(hasVillageProject('metropolis')?60:0)+clamp(Math.floor(S.popBonus||0),0,9999);
+  }
+  if(d.floorTax)D.floorTax+=sign*d.floorTax*fl*(1+.2*(lv-1));
+  if(d.time>0&&!t.paused)D.workers+=sign*(d.pop||0);
+  const uf=1+.45*(lv-1)+.12*(lv-1)*(lv-1);
+  D.upkeep+=sign*Math.round((d.upkeep||0)*uf*(d.cat==='city'?fl:1)*((d.cat==='proc'||d.cat==='ind')?1.25:1));
+  if(d.cap)D.extraCap+=sign*Math.round(d.cap*(1+.2*(lv-1)));
+  if(d.floorCap)D.extraCap+=sign*Math.round(d.floorCap*fl*(1+.2*(lv-1)));
+  if(d.fameTick)D.fameRate+=sign*d.fameTick*(1+.2*(lv-1));
+  if(d.seedCap)D.seedCap+=sign*Math.round(d.seedCap*(1+.2*(lv-1)));
+  if(d.breedPower)D.seedCap+=sign*50*Math.round(d.breedPower*(1+.2*(lv-1)));
+  if(d.tourismCap)D.tourismCap+=sign*Math.round(d.tourismCap*(1+.2*(lv-1))*(d.cat==='city'?fl:1));
+  if(d.eduCap)D.eduCap+=sign*Math.round(d.eduCap*(1+.2*(lv-1)));
+  if(d.certPower)D.certRate+=sign*(d.certPower||0)*.035*(1+.2*(lv-1));
+  if(d.tracePower)D.certRate+=sign*(d.tracePower||0)*.018*(1+.2*(lv-1));
+  if(d.cat==='scene')D.scenicBuild+=sign*6;
+  if(d.service&&d.service.type==='park')D.scenicBuild+=sign*3;
+  if(d.boost){
+    const amt=sign*d.boost*(1+.2*(lv-1)),rad=d.radius||3;
+    for(let dy=-rad;dy<=rad;dy++)for(let dx=-rad;dx<=rad;dx++){
+      const nx=x+dx,ny=y+dy;if(nx<offX||ny<offY||nx>=offX+CW||ny>=offY+CH)continue;
+      D.boost[b2i(nx,ny)]+=amt;
+    }
+  }
+  if(d.pollution){
+    const amt=sign*d.pollution*(1+.15*(lv-1))*pollPolicy*(hasProject('qinling')?.85:1)*(hasVillageProject('eco')?.75:1),rad=d.radius||2;
+    for(let dy=-rad;dy<=rad;dy++)for(let dx=-rad;dx<=rad;dx++){
+      const nx=x+dx,ny=y+dy;if(nx<offX||ny<offY||nx>=offX+CW||ny>=offY+CH)continue;
+      D.pollution[b2i(nx,ny)]+=amt;
+    }
+  }
+  if(d.service){
+    const val=sign*d.service.value*(1+.2*(lv-1))*(d.cat==='city'?fl:1),rad=(d.radius||3)+Math.min(2,lv-1);
+    const arr=d.service.type==='health'?D.homeH:d.service.type==='edu'?D.homeE:d.service.type==='safety'?D.homeS:D.homeP;
+    for(let dy=-rad;dy<=rad;dy++)for(let dx=-rad;dx<=rad;dx++){
+      const nx=x+dx,ny=y+dy;if(nx<offX||ny<offY||nx>=offX+CW||ny>=offY+CH)continue;
+      arr[b2i(nx,ny)]+=val;
+    }
+  }
+  if(d.waterCap||d.waterLift||d.drainRate||d.waterEff){
+    const rad=d.radius||4,mul=1+.2*(lv-1);
+    for(let dy=-rad;dy<=rad;dy++)for(let dx=-rad;dx<=rad;dx++){
+      const nx=x+dx,ny=y+dy;if(nx<offX||ny<offY||nx>=offX+CW||ny>=offY+CH)continue;
+      const ni=b2i(nx,ny);
+      if(d.waterCap)D.water[ni]+=sign*.035*mul;
+      if(d.waterLift)D.water[ni]+=sign*.055*mul;
+      if(d.waterEff)D.water[ni]+=sign*.025*mul;
+      if(d.drainRate)D.drain[ni]+=sign*.35*mul;
+    }
+  }
+  if(d.seasonGuard){
+    const rad=d.radius||4;
+    for(let dy=-rad;dy<=rad;dy++)for(let dx=-rad;dx<=rad;dx++){
+      const nx=x+dx,ny=y+dy;if(nx<offX||ny<offY||nx>=offX+CW||ny>=offY+CH)continue;
+      D.seasonGuard[b2i(nx,ny)]+=sign*d.seasonGuard*(1+.15*(lv-1));
+    }
+  }
+}
+let roadMaskBuf=null,roadSeenBuf=null,clusterBuf=null;
+function ensureRoadScratch(){
+  if(!roadMaskBuf||roadMaskBuf.length!==N){
+    roadMaskBuf=new Uint8Array(N);roadSeenBuf=new Uint8Array(N);clusterBuf=new Uint16Array(N);
+  }
+}
+function computeRoads(){
+  ensureRoadScratch();
+  const rs=roadMaskBuf;rs.fill(0);
+  for(let i=0;i<N;i++)if(S.terrain[i]===3)rs[i]=1;
+  for(const i of active){const t=S.tiles[i];if(t&&B[t.b]&&B[t.b].road)rs[i]=1;}
+  const seen=D.roadSet;seen.fill(0);
   let start=b2i(16,10);
   if(!rs[start]){start=-1;for(let i=0;i<N;i++)if(rs[i]){start=i;break;}}
   if(start>=0){
-    const seen=new Uint8Array(N),q=[start];seen[start]=1;
+    const q=[start];seen[start]=1;
     while(q.length){
       const i=q.pop(),x=i2x(i),y=i2y(i);
       const nb=[x>offX?i-1:-1,x<offX+CW-1?i+1:-1,y>offY?i-CW:-1,y<offY+CH-1?i+CW:-1];
       for(let k=0;k<4;k++){const j=nb[k];if(j>=0&&rs[j]&&!seen[j]){seen[j]=1;q.push(j);}}
     }
-    D.roadSet=seen;
   }
-  const dist=D.roadDist,q=[];
-  for(let i=0;i<N;i++)if(D.roadSet[i]){dist[i]=0;q.push(i);}
+  const dist=D.roadDist;dist.fill(65535);
+  const q=[];
+  for(let i=0;i<N;i++)if(seen[i]){dist[i]=0;q.push(i);}
   let head=0;
   while(head<q.length){
     const i=q[head++],x=i2x(i),y=i2y(i),nd=dist[i]+1;
@@ -1266,10 +1376,10 @@ function recalc(){
     for(let k=0;k<4;k++){const j=nb[k];if(j>=0&&dist[j]>nd){dist[j]=nd;q.push(j);}}
   }
   // 同类建筑连成一片：整片共享距路网最近的一格，便于成片种植
-  const clusterDist=new Uint16Array(N);
+  const clusterDist=clusterBuf;
   clusterDist.set(dist);
-  const seenCluster=new Uint8Array(N);
-  for(let i=0;i<N;i++){
+  const seenCluster=roadSeenBuf;seenCluster.fill(0);
+  for(const i of active){
     const t=S.tiles[i];if(!t||!B[t.b]||seenCluster[i])continue;
     const id=t.b,stack=[i],cells=[];seenCluster[i]=1;
     while(stack.length){
@@ -1286,73 +1396,10 @@ function recalc(){
     for(const j of cells)if(dist[j]<md)md=dist[j];
     for(const j of cells){clusterDist[j]=md;D.roadDist[j]=md;}
   }
-  for(let i=0;i<N;i++){
-    const t=S.tiles[i];if(!t||!B[t.b]||!isAnchor(t))continue;
-    const d=B[t.b],lv=t.lv||1,fl=Math.max(1,Math.floor(t.floors||1));
-    if(t.cat==='city'||d.cat==='city'){const cs=rectCells(i2x(i),i2y(i),Math.max(1,Math.floor(t.w||1)),Math.max(1,Math.floor(t.ftH||1)));D.urbanCells+=cs?cs.length:1;}
-    if(t.build>0&&!t.pendLv&&!t.pendingFloor)continue;
-    if(d.popCap){D.homes++;D.popBase+=Math.round(d.popCap*(1+.2*(lv-1)));}
-    if(d.floorPop)D.popBase+=Math.round(d.floorPop*fl*(1+.2*(lv-1)));
-    if(d.floorTax)D.floorTax+=d.floorTax*fl*(1+.2*(lv-1));
-    if(d.time>0&&!t.paused)D.workers+=d.pop||0;
-    const uf=1+.45*(lv-1)+.12*(lv-1)*(lv-1);
-    D.upkeep+=Math.round((d.upkeep||0)*uf*(d.cat==='city'?fl:1)*((d.cat==='proc'||d.cat==='ind')?1.25:1));
-    if(d.cap)D.extraCap+=Math.round(d.cap*(1+.2*(lv-1)));
-    if(d.floorCap)D.extraCap+=Math.round(d.floorCap*fl*(1+.2*(lv-1)));
-    if(d.fameTick)D.fameRate+=d.fameTick*(1+.2*(lv-1));
-    if(d.seedCap)D.seedCap+=Math.round(d.seedCap*(1+.2*(lv-1)));
-    if(d.breedPower)D.seedCap+=50*Math.round(d.breedPower*(1+.2*(lv-1)));
-    if(d.tourismCap)D.tourismCap+=Math.round(d.tourismCap*(1+.2*(lv-1))*(d.cat==='city'?fl:1));
-    if(d.eduCap)D.eduCap+=Math.round(d.eduCap*(1+.2*(lv-1)));
-    if(d.certPower)D.certRate+=(d.certPower||0)*.035*(1+.2*(lv-1));
-    if(d.tracePower)D.certRate+=(d.tracePower||0)*.018*(1+.2*(lv-1));
-    if(d.cat==='scene')D.scenic+=6;
-    if(d.service&&d.service.type==='park')D.scenic+=3;
-    if(d.boost){
-      const amt=d.boost*(1+.2*(lv-1)),rad=d.radius||3,x=i2x(i),y=i2y(i);
-      for(let dy=-rad;dy<=rad;dy++)for(let dx=-rad;dx<=rad;dx++){
-        const nx=x+dx,ny=y+dy;if(nx<offX||ny<offY||nx>=offX+CW||ny>=offY+CH)continue;
-        D.boost[b2i(nx,ny)]+=amt;
-      }
-    }
-    if(d.pollution){
-      const amt=d.pollution*(1+.15*(lv-1))*pollPolicy*(hasProject('qinling')?.85:1)*(hasVillageProject('eco')?.75:1),rad=d.radius||2,x=i2x(i),y=i2y(i);
-      for(let dy=-rad;dy<=rad;dy++)for(let dx=-rad;dx<=rad;dx++){
-        const nx=x+dx,ny=y+dy;if(nx<offX||ny<offY||nx>=offX+CW||ny>=offY+CH)continue;
-        D.pollution[b2i(nx,ny)]+=amt;
-      }
-    }
-    if(d.service){
-      const val=d.service.value*(1+.2*(lv-1))*(d.cat==='city'?fl:1),rad=(d.radius||3)+Math.min(2,lv-1),x=i2x(i),y=i2y(i);
-      const arr=d.service.type==='health'?D.homeH:d.service.type==='edu'?D.homeE:d.service.type==='safety'?D.homeS:D.homeP;
-      for(let dy=-rad;dy<=rad;dy++)for(let dx=-rad;dx<=rad;dx++){
-        const nx=x+dx,ny=y+dy;if(nx<offX||ny<offY||nx>=offX+CW||ny>=offY+CH)continue;
-        arr[b2i(nx,ny)]+=val;
-      }
-    }
-    if(d.waterCap||d.waterLift||d.drainRate||d.waterEff){
-      const rad=d.radius||4,x=i2x(i),y=i2y(i),mul=1+.2*(lv-1);
-      for(let dy=-rad;dy<=rad;dy++)for(let dx=-rad;dx<=rad;dx++){
-        const nx=x+dx,ny=y+dy;if(nx<offX||ny<offY||nx>=offX+CW||ny>=offY+CH)continue;
-        const ni=b2i(nx,ny);
-        if(d.waterCap)D.water[ni]+=.035*mul;
-        if(d.waterLift)D.water[ni]+=.055*mul;
-        if(d.waterEff)D.water[ni]+=.025*mul;
-        if(d.drainRate)D.drain[ni]+=.35*mul;
-      }
-    }
-    if(d.seasonGuard){
-      const rad=d.radius||4,x=i2x(i),y=i2y(i);
-      for(let dy=-rad;dy<=rad;dy++)for(let dx=-rad;dx<=rad;dx++){
-        const nx=x+dx,ny=y+dy;if(nx<offX||ny<offY||nx>=offX+CW||ny>=offY+CH)continue;
-        D.seasonGuard[b2i(nx,ny)]+=d.seasonGuard*(1+.15*(lv-1));
-      }
-    }
-  }
-  if(hasVillageProject('highspeed'))D.upkeep+=60;
-  if(hasVillageProject('metropolis'))D.upkeep+=90;
-  if(hasVillageProject('spaceport'))D.upkeep+=150;
-  for(let i=0;i<N;i++){
+}
+function applyRoadFactors(){
+  const clusterDist=clusterBuf;
+  for(const i of active){
     const t=S.tiles[i],d=t&&B[t.b]?B[t.b]:null;
     if(!isAnchor(t))continue;
     if(d&&d.road){
@@ -1360,11 +1407,13 @@ function recalc(){
     }else if(d&&(d.cat==='scene'||(d.time===0&&!d.popCap))){
       D.road[i]=1;D.roadFactor[i]=1;
     }else{
-      const dd=clusterDist[i];
+      const dd=clusterDist?clusterDist[i]:65535;
       D.road[i]=dd<=10?1:0;
       D.roadFactor[i]=dd<=1?1:(dd<=5?.9:(dd<=10?.75:.5));
     }
   }
+}
+function finalizeDerived(){
   let waterTiles=0,forestTiles=0,polluted=0;
   const cx=16,cy=11;
   for(let y=cy-14;y<=cy+14;y++)for(let x=cx-14;x<=cx+14;x++){
@@ -1374,10 +1423,11 @@ function recalc(){
     else if(ter===5)forestTiles++;
     if(D.pollution[ni]>2)polluted++;
   }
-  D.scenic=clamp(Math.round(D.scenic+waterTiles*.12+forestTiles*.08-polluted*.18+(hasProject('qinling')?10:0)+(hasVillageProject('beauty')?8:0)+(hasVillageProject('eco')?12:0)+(hasVillageProject('metropolis')?15:0)+(hasVillageProject('archway')?20:0)+(hasVillageProject('garden')?30:0)+(hasVillageProject('ancestral')?40:0)),0,100);
+  D.scenic=clamp(Math.round(D.scenicBuild+waterTiles*.12+forestTiles*.08-polluted*.18+(hasProject('qinling')?10:0)+(hasVillageProject('beauty')?8:0)+(hasVillageProject('eco')?12:0)+(hasVillageProject('metropolis')?15:0)+(hasVillageProject('archway')?20:0)+(hasVillageProject('garden')?30:0)+(hasVillageProject('ancestral')?40:0)),0,100);
+  const policy=(S.villageRules&&S.villageRules.style)||'balanced';
   let sum=0,count=0;
-  for(let i=0;i<N;i++){
-    const t=S.tiles[i];if(!t||!B[t.b]||!isAnchor(t))continue;
+  for(const i of homes){
+    const t=S.tiles[i];if(!t||!B[t.b])continue;
     const d=B[t.b];
     const isHome=!!d.popCap,isCityHome=(d.floorPop||0)>0;
     if((t.build>0&&!t.pendLv&&!t.pendingFloor)||(!isHome&&!isCityHome))continue;
@@ -1397,10 +1447,29 @@ function recalc(){
   D.hungerPenalty=clamp((S.hunger||0)*2.5,0,20);
   D.happiness=count?clamp(Math.round(sum/count+D.foodBonus-D.hungerPenalty-(policy==='industry'?3:0)+(hasVillageProject('beauty')?8:0)+(hasVillageProject('metropolis')?10:0)+(S.dividendBonus||0)),0,100):clamp(50+D.foodBonus-D.hungerPenalty+(hasVillageProject('beauty')?8:0)+(hasVillageProject('metropolis')?10:0)+(S.dividendBonus||0),0,100);
   if(S.arrears>0)D.happiness=clamp(D.happiness-Math.min(20,S.arrears*3),0,100);
-  if(hasVillageProject('metropolis'))D.popBase+=60;
-  D.popCap=D.popBase+clamp(Math.floor(S.popBonus||0),0,9999);
+  D.popCap=D.popBase+(hasVillageProject('metropolis')?60:0)+clamp(Math.floor(S.popBonus||0),0,9999);
   if(S.pop>D.popCap)S.pop=D.popCap;
+}
+function recalc(){
   rebuildActive();
+  resetDerived();
+  computeRoads();
+  for(const i of active){
+    const t=S.tiles[i];const d=t&&B[t.b];if(!d||!isAnchor(t))continue;
+    adjustUrban(i,1);
+    if(t.build>0&&!t.pendLv&&!t.pendingFloor)continue;
+    applyBuilding(i,1);
+  }
+  applyRoadFactors();
+  if(hasVillageProject('highspeed'))D.upkeep+=60;
+  if(hasVillageProject('metropolis'))D.upkeep+=90;
+  if(hasVillageProject('spaceport'))D.upkeep+=150;
+  finalizeDerived();
+  roadDirty=false;derivedDirty=false;
+}
+function flushIncremental(){
+  if(roadDirty){computeRoads();applyRoadFactors();roadDirty=false;}
+  if(derivedDirty){finalizeDerived();derivedDirty=false;}
 }
 function capOf(){return 400+D.extraCap+100*metaLevel('storage');}
 function workerMul(){if(D.workers<=S.pop)return 1;return clamp(S.pop/Math.max(1,D.workers),.35,1);}
@@ -1483,7 +1552,12 @@ function hasB(id){return (buildingCounts.byId[id]||0)>0;}
 function readyCount(){let n=0;for(const i of active){const t=S.tiles[i];if(t&&t.build<=0&&(t.hc||0)>0)n++;}return n;}
 function producedRes(){
   const set={};
-  for(let i=0;i<N;i++){const t=S.tiles[i];if(!t||t.build>0||!B[t.b])continue;const d=B[t.b];if(d.out)for(const k in d.out)set[k]=true;}
+  const ids=buildingCounts.byId;
+  for(const id in ids){
+    if(!(ids[id]>0))continue;
+    const d=B[id];if(!d||!d.out)continue;
+    for(const k in d.out)set[k]=true;
+  }
   return set;
 }
 function hasProduced(res){
@@ -1760,11 +1834,24 @@ function place(i,id){
   for(const c of cells){
     S.tiles[c]=c===i?t:{b:id,anchor:false,ax:ax,ay:ay,w:f.w,ftH:f.h};
   }
-  if(d.time>0)getSoilEdit(i);rebuildActive();S.stats.built++;S.sel=i;S.tool=id;
+  t.u=S.totalTime;
+  active.push(i);
+  if(d.time>0)prodActive.push(i);
+  if(t.build>0)constructing.push(i);
+  if(d.waterCap||d.waterLift||d.drainRate||d.waterEff)waterWorks.push(i);
+  if(d.cat==='city')adjustUrban(i,1);
+  if(t.build<=0){
+    applyBuilding(i,1);
+    countBuilding(d);
+    if(isHomeDef(d))homes.push(i);
+  }
+  if(d.time>0)getSoilEdit(i);
+  S.stats.built++;S.sel=i;S.tool=id;
+  roadDirty=true;derivedDirty=true;
   addFX(i2x(i)*TILE+TILE/2,i2y(i)*TILE+TILE/2,'#f2c14e','建造中');
   toast('开始建造 '+d.n+(d.build?'（'+d.build+'s）':''),'ok');sfx('build');
-  if(t.build<=0||d.cat==='city'){recalc();checkQuests();checkAch();}
-  dbSave();renderGoal();renderSide();syncHUD();updateToolChip();
+  if(t.build<=0){checkQuests();checkAch();}
+  scheduleSave();renderGoal();renderSide();syncHUD();updateToolChip();
 }
 function upgrade(i){
   const t=S.tiles[i];if(!t||!B[t.b])return;
@@ -1777,9 +1864,11 @@ function upgrade(i){
   const cost=Math.round(d.cost*(.55+lv*.5)),mat=Math.round((d.mat||0)*(.4+lv*.45));
   if(!spend(cost,mat))return;
   t.build=Math.max(2,Math.round((d.build||4)*.6));t.pendLv=lv+1;t.prog=0;
-  rebuildActive();
+  uncountBuilding(d);
+  constructing.push(i);
+  roadDirty=true;derivedDirty=true;
   toast(d.n+' 升级中 → Lv.'+(lv+1),'ok');sfx('build');
-  dbSave();renderSide();
+  scheduleSave();renderSide();
 }
 function demolish(i){
   const a=tileAnchor(i);if(a<0)return;
@@ -1790,11 +1879,17 @@ function demolish(i){
   const matBack=Math.round((d.mat||0)*.25*fl);
   const stoneBack=Math.round((d.stone||0)*.3*fl);
   S.coin+=back;S.mat=clamp(S.mat+matBack,0,capOf());S.stone=clamp(S.stone+stoneBack,0,capOf());
+  const contributes=t.build<=0||t.pendLv||t.pendingFloor;
+  if(contributes)applyBuilding(a,-1);
+  if(d.cat==='city')adjustUrban(a,-1);
+  if(t.build<=0)uncountBuilding(d);
+  removeFromLists(a);
   const cells=rectCells(t.ax,t.ay,Math.max(1,Math.floor(t.w||1)),Math.max(1,Math.floor(t.ftH||1)))||[a];
   for(const c of cells)S.tiles[c]=null;
   S.sel=-1;
+  roadDirty=true;derivedDirty=true;
   toast('已拆除 '+d.n+'，返还 '+back+'🪙 '+matBack+'🧱 '+stoneBack+'🪨','info');sfx('demolish');
-  recalc();dbSave();renderSide();syncHUD();
+  scheduleSave();renderSide();syncHUD();
 }
 function cancelBuild(i){
   const a=tileAnchor(i);if(a<0)return;
@@ -1802,22 +1897,27 @@ function cancelBuild(i){
   askConfirm('取消施工','将取消当前施工并返还部分投入，确定吗？',()=>{
     const d=B[t.b];
     if(t.pendLv){
-      const back=Math.round(d.cost*.25);S.coin+=back;t.pendLv=0;t.build=0;t.prog=0;
+      const back=Math.round(d.cost*.25);S.coin+=back;t.pendLv=0;t.build=0;t.prog=0;t.u=S.totalTime;
+      countBuilding(d);dropFromList(constructing,a);
       toast('已取消升级，返还 '+back+'🪙','info');
     }else if(t.pendingFloor){
       const c=townFloorCost(d,t.pendingFloor),back=Math.round(c.coin*.25),mb=Math.round(c.mat*.25),sb=Math.round(c.stone*.25);
       S.coin+=back;S.mat=clamp(S.mat+mb,0,capOf());S.stone=clamp(S.stone+sb,0,capOf());
-      t.pendingFloor=0;t.build=0;t.prog=0;
+      t.pendingFloor=0;t.build=0;t.prog=0;t.u=S.totalTime;
+      countBuilding(d);dropFromList(constructing,a);
       toast('已取消加盖，返还 '+back+'🪙 '+mb+'🧱 '+sb+'🪨','info');
     }else{
       const back=Math.round(d.cost*.4),mb=Math.round((d.mat||0)*.2);
       S.coin+=back;S.mat=clamp(S.mat+mb,0,capOf());
+      if(d.cat==='city')adjustUrban(a,-1);
+      removeFromLists(a);
       const cells=rectCells(t.ax,t.ay,Math.max(1,Math.floor(t.w||1)),Math.max(1,Math.floor(t.ftH||1)))||[a];
       for(const c of cells)S.tiles[c]=null;
       S.sel=-1;
       toast('已取消建造，返还 '+back+'🪙 '+mb+'🧱','info');
     }
-    rebuildActive();recalc();dbSave();renderSide();syncHUD();
+    roadDirty=true;derivedDirty=true;
+    scheduleSave();renderSide();syncHUD();
   });
 }
 function collectTile(i,silent){
@@ -1833,7 +1933,7 @@ function collectTile(i,silent){
 function collectAll(){
   let n=0,txt=[];
   const before={};for(const k of allResKeys())before[k]=S[k]||0;
-  for(let i=0;i<N;i++)if(collectTile(i,true))n++;
+  for(const i of active)if(collectTile(i,true))n++;
   for(const k in before){const d=(S[k]||0)-before[k];if(d>0)txt.push(resIcon(k)+'+'+Math.floor(d));}
   if(!n){toast('暂时没有可收成的产物，等建筑成熟或补齐原料','warn');return;}
   toast('🧺 收成 '+n+' 处 · '+txt.join(' '),'ok');sfx('harvest');
@@ -1919,9 +2019,11 @@ function addFloor(i){
   const c=townFloorCost(d,fl+1);
   if(!spend(c.coin,c.mat,c.stone))return;
   t.build=c.time;t.pendingFloor=fl+1;t.prog=0;
-  rebuildActive();
+  uncountBuilding(d);
+  constructing.push(a);
+  roadDirty=true;derivedDirty=true;
   toast('🏗️ '+d.n+' 加盖至 '+(fl+1)+' 层（约 '+c.time+'s）','ok');sfx('build');
-  dbSave();renderSide();syncHUD();
+  scheduleSave();renderSide();syncHUD();
 }
 function buyTech(id){
   const t=TECH[id];if(!t)return;
@@ -1976,7 +2078,8 @@ function updateToolChip(){
   chip.classList.add('show');
 }
 /* ============================ 7. 模拟 ============================ */
-let dirty=false,autoT=0;
+let autoT=0,envT=0,lastRoadAt=0,lastDerivedAt=0;
+const PROD_FRAME_MS=3; // 每帧生产模拟时间预算，保证建筑无限增长时帧率稳定
 function growTick(silent){
   if(S.pop<D.popCap&&S.grain>=8&&D.happiness>=35){
     S.grain-=8;S.pop++;if(!silent)toast('🏡 新村民加入了村庄（'+S.pop+'/'+D.popCap+'）','ok');
@@ -2258,7 +2361,7 @@ function environmentTick(dt){
   const wtTarget=S.weather===1?112:S.weather===3?122:S.weather===2?52:86;
   S.waterTable=clamp(S.waterTable+(wtTarget-S.waterTable)*dt*.02,10,200);
   for(const k in S.surfaceWater)S.surfaceWater[k]=clamp(S.surfaceWater[k]-dt*1.5,0,200);
-  for(const i of active){
+  for(const i of waterWorks){
     const t=S.tiles[i];
     if(t && t.build<=0 && B[t.b] && (B[t.b].id==='well' || B[t.b].id==='canal')){
       const r=B[t.b].radius||3,x=i2x(i),y=i2y(i);
@@ -2269,6 +2372,71 @@ function environmentTick(dt){
         S.surfaceWater[ni]=clamp(S.surfaceWater[ni]+dt*3,0,200);
       }
     }
+  }
+}
+function completeConstruction(i){
+  const t=S.tiles[i];if(!t||!B[t.b])return;
+  const d=B[t.b];
+  const hadOld=!!(t.pendLv||t.pendingFloor);
+  const oldLv=t.lv||1,oldFl=Math.max(1,Math.floor(t.floors||1));
+  t.build=0;
+  if(t.pendLv){t.lv=t.pendLv;t.pendLv=0;}
+  if(t.pendingFloor){t.floors=t.pendingFloor;t.pendingFloor=0;}
+  t.u=S.totalTime;
+  if(hadOld)applyBuilding(i,-1,{lv:oldLv,floors:oldFl});
+  applyBuilding(i,1);
+  countBuilding(d);
+  if(!hadOld&&isHomeDef(d))homes.push(i);
+  roadDirty=true;derivedDirty=true;
+  if(!d.road)toast('🏗️ '+d.n+' Lv.'+t.lv+' 落成','ok');
+}
+function simulateConstruction(dt){
+  for(let k=constructing.length-1;k>=0;k--){
+    const i=constructing[k];const t=S.tiles[i];
+    if(!t||!B[t.b]||t.build<=0){constructing[k]=constructing[constructing.length-1];constructing.pop();continue;}
+    t.build-=dt;
+    if(t.build<=0){
+      completeConstruction(i);
+      constructing[k]=constructing[constructing.length-1];constructing.pop();
+    }
+  }
+}
+function processProduction(i){
+  const t=S.tiles[i];if(!t||!B[t.b])return;
+  const d=B[t.b];
+  const nowT=S.totalTime;
+  let u=t.u;
+  if(!isFinite(u)||u>nowT){t.u=nowT;return;}
+  const elapsed=nowT-t.u;
+  if(elapsed<=0)return;
+  t.u=nowT;
+  if(t.build>0)return;
+  if(!(d.time>0)||t.paused||t.fallow||(t.hc||0)>=HOLD_MAX)return;
+  if(d.in&&!canAfford(d.in))return;
+  const rate=rateOf(i);if(rate<=0)return;
+  t.prog=(t.prog||0)+elapsed*rate;
+  let guard=0;
+  while(t.prog>=d.time&&(t.hc||0)<HOLD_MAX&&guard++<(HOLD_MAX+2)){
+    if(d.in&&!canAfford(d.in))break;
+    t.prog-=d.time;
+    if(d.in)consume(d.in);
+    t.h=t.h||{};t.hc=(t.hc||0)+1;
+    for(const k in d.out)t.h[k]=(t.h[k]||0)+d.out[k];
+    S.stats.harvest++;
+    recordCrop(i,t.b);
+    if(d.cat==='farm'||d.cat==='orchard')S.seed=clamp((S.seed||0)+.5,0,D.seedCap||100);
+  }
+}
+function simulateProduction(){
+  const n=prodActive.length;if(!n){simCursor=0;return;}
+  if(simCursor>=n)simCursor=0;
+  const start=performance.now();
+  let done=0;
+  while(done<n){
+    processProduction(prodActive[simCursor]);
+    simCursor++;if(simCursor>=n)simCursor=0;
+    done++;
+    if((done&15)===0&&performance.now()-start>PROD_FRAME_MS)break;
   }
 }
 function update(dtReal){
@@ -2284,48 +2452,21 @@ function update(dtReal){
     S.weatherT--;
     if(S.weatherT<=0)advanceWeather();
   }
-  for(const i of active){
-    const t=S.tiles[i];if(!t||!B[t.b])continue;
-    const d=B[t.b];
-    if(t.build>0){
-      t.build-=dt;
-      if(t.build<=0){
-        t.build=0;
-        if(t.pendLv){t.lv=t.pendLv;t.pendLv=0;}
-        if(t.pendingFloor){t.floors=t.pendingFloor;t.pendingFloor=0;}
-        dirty=true;
-        if(!d.road)toast('🏗️ '+d.n+' Lv.'+t.lv+' 落成','ok');
-      }
-      continue;
-    }
-    if(!(d.time>0))continue;
-    if((t.hc||0)>=HOLD_MAX)continue;
-    if(d.in&&!canAfford(d.in))continue;
-    const rate=rateOf(i);if(rate<=0)continue;
-    t.prog=(t.prog||0)+dt*rate;
-    let guard=0;
-    while(t.prog>=d.time&&(t.hc||0)<HOLD_MAX&&guard++<12){
-      if(d.in&&!canAfford(d.in))break;
-      t.prog-=d.time;
-      if(d.in)consume(d.in);
-      t.h=t.h||{};t.hc=(t.hc||0)+1;
-      for(const k in d.out)t.h[k]=(t.h[k]||0)+d.out[k];
-      S.stats.harvest++;
-      recordCrop(i,t.b);
-      if(d.cat==='farm'||d.cat==='orchard')S.seed=clamp((S.seed||0)+.5,0,D.seedCap||100);
-    }
-  }
+  simulateConstruction(dt);
+  simulateProduction();
+  const nowMs=performance.now();
+  if(roadDirty&&nowMs-lastRoadAt>200){lastRoadAt=nowMs;computeRoads();applyRoadFactors();roadDirty=false;}
+  if(derivedDirty&&nowMs-lastDerivedAt>200){lastDerivedAt=nowMs;finalizeDerived();derivedDirty=false;}
   S.growClock+=dt;
   while(S.growClock>=GROW_EVERY){S.growClock-=GROW_EVERY;growTick();}
   autoT+=dt;if(autoT>=5){autoT=0;if(S.autoCollect)autoCollectTick();}
-  environmentTick(dt);
+  envT+=dt;if(envT>=0.2){const e=envT;envT=0;environmentTick(e);}
   S.nextOrder-=dt;
   if(S.nextOrder<=0){S.nextOrder=rnd(45,75);genOrder();}
   for(let i=S.orders.length-1;i>=0;i--){
     S.orders[i].left-=dt;
     if(S.orders[i].left<=0)S.orders.splice(i,1);
   }
-  if(dirty){dirty=false;recalc();checkQuests();checkAch();renderSide();}
 }
 
 /* ============================ 8. 离线收益 ============================ */
@@ -2382,6 +2523,7 @@ function offlineGain(minSec){
     if(S.autoCollect)for(const i of active)collectTile(i,true);
   }
   recalc();
+  for(const i of active){const t=S.tiles[i];if(t)t.u=S.totalTime;}
   const parts=[];
   for(const k in before){
     const n=Math.floor((S[k]||0)-before[k]);
@@ -2698,12 +2840,16 @@ function drawLights(){
   const h=S.clock;
   if(!(h<6.5||h>18.5))return;
   const now=performance.now();if(now-lastLightsAt<90)return;lastLightsAt=now;
-  for(const i of active){
-    const t=S.tiles[i];if(!t||t.build>0||!B[t.b])continue;
+  const x0=Math.max(offX,Math.floor((CAM.x-VW/2/CAM.z)/TILE)-1);
+  const x1=Math.min(offX+CW-1,Math.ceil((CAM.x+VW/2/CAM.z)/TILE)+1);
+  const y0=Math.max(offY,Math.floor((CAM.y-VH/2/CAM.z)/TILE)-1);
+  const y1=Math.min(offY+CH-1,Math.ceil((CAM.y+VH/2/CAM.z)/TILE)+1);
+  for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+    const i=b2i(x,y),t=S.tiles[i];
+    if(!t||t.anchor===false||t.build>0||!B[t.b])continue;
     const d=B[t.b];if(!(d.popCap||d.cat==='service'))continue;
-    const sx=(i2x(i)*TILE+TILE/2-CAM.x)*CAM.z+VW/2;
-    const sy=(i2y(i)*TILE+TILE*.62-CAM.y)*CAM.z+VH/2;
-    if(sx<-20||sx>VW+20||sy<-20||sy>VH+20)continue;
+    const sx=(x*TILE+TILE/2-CAM.x)*CAM.z+VW/2;
+    const sy=(y*TILE+TILE*.62-CAM.y)*CAM.z+VH/2;
     const a=.12+.05*Math.sin(anim*2+i);
     const g=ctx.createRadialGradient(sx,sy,0,sx,sy,10*CAM.z);
     g.addColorStop(0,'rgba(255,214,120,'+a+')');g.addColorStop(1,'rgba(255,214,120,0)');
@@ -2804,15 +2950,19 @@ function drawMini(){
     const bm=miniBase.getContext('2d');
     bm.setTransform(1,0,0,1,0,0);bm.clearRect(0,0,W,H);
     bm.fillStyle='rgba(5,12,8,.85)';bm.fillRect(0,0,W,H);
-    const sx=W/CW,sy=H/CH;
-    for(let y=offY;y<offY+CH;y++)for(let x=offX;x<offX+CW;x++){
-      const i=b2i(x,y),ter=S.terrain[i];
-      if(!S.fog||!S.fog[i]){
-        if(ter===2){bm.fillStyle='rgba(80,170,220,.28)';bm.fillRect((x-offX)*sx,(y-offY)*sy,Math.max(1,sx),Math.max(1,sy));}
-        continue;
+    const tx=CW/W,ty=CH/H;
+    for(let py=0;py<H;py++){
+      const wy=offY+Math.min(CH-1,Math.floor(py*ty));
+      for(let px=0;px<W;px++){
+        const wx=offX+Math.min(CW-1,Math.floor(px*tx));
+        const i=b2i(wx,wy),ter=S.terrain[i];
+        if(!S.fog||!S.fog[i]){
+          if(ter===2){bm.fillStyle='rgba(80,170,220,.28)';bm.fillRect(px,py,1,1);}
+          continue;
+        }
+        bm.fillStyle=ter===2?'#2f6f96':ter===3?'#9a9078':ter===4?'#6b6b63':ter===5?'#2f6b3a':ter===1?'#7ab55c':'#4a7a3f';
+        bm.fillRect(px,py,1,1);
       }
-      bm.fillStyle=ter===2?'#2f6f96':ter===3?'#9a9078':ter===4?'#6b6b63':ter===5?'#2f6b3a':ter===1?'#7ab55c':'#4a7a3f';
-      bm.fillRect((x-offX)*sx,(y-offY)*sy,Math.max(1,sx),Math.max(1,sy));
     }
     miniDirty=false;lastMiniBaseAt=now;
   }
@@ -4260,6 +4410,7 @@ function applySave(d){
   clampCam();CAM.x=CAM.tx;CAM.y=CAM.ty;
   markMiniDirty();
   recalc();
+  for(const i of active){const t=S.tiles[i];if(t)t.u=S.totalTime;}
   offlineGain();
   recalc();
   return true;
@@ -4315,7 +4466,7 @@ document.addEventListener('visibilitychange',()=>{
 });
 window.addEventListener('pagehide',dbSave);
 window.addEventListener('beforeunload',dbSave);
-window.__xz={get S(){return S;},get D(){return D;},get CAM(){return CAM;},get META(){return META;},get BOARD(){return BOARD;},get dims(){return {CW,CH,N,offX,offY};},get view(){return {VW,VH,scale:VIEW.scale,ox:VIEW.ox,oy:VIEW.oy};},b2i,i2x,i2y,getSoil,canPlaceRect,footOf,tileAnchor,townFloorCost,rateParts,recalc,collectAll,place,addFloor,applySave,offlineGain,genOrder,hasProduced,isTradeable,allResKeys,dayAdvance,advanceTerm,certReqOk,techMul,resize,renderInfo,renderSide,setTab,yearTheme,themeProdMul,themePriceMul,themeTourMul,rollYearTheme,metaLevel,metaProdMul,buyMetaUpgrade,prestigeInfo,performPrestige,doPrestige,spawnVillagerRequest,fulfillVillager,shareVillage,villageCard,loadBoard,buildVillageProject,holdFestival,payPromotion,promoteInfo,fameLevel,fameDonation,dividendCost,payDividend,MARKET_DEFS,marketDef,ensureMarket,marketTick,marketDividend,marketValue,buyShares,sellShares,expandCost,festivalCost,inputPriceMul,SKINS,skinDef,featuredSkin,skinReqOk,activeSkin,skinCost,activateSkin,removeSkin,skinCat,applySkinFx};
+window.__xz={get S(){return S;},get D(){return D;},get CAM(){return CAM;},get META(){return META;},get BOARD(){return BOARD;},get dims(){return {CW,CH,N,offX,offY};},get view(){return {VW,VH,scale:VIEW.scale,ox:VIEW.ox,oy:VIEW.oy};},b2i,i2x,i2y,getSoil,canPlaceRect,footOf,tileAnchor,townFloorCost,rateParts,recalc,flushIncremental,simulateConstruction,collectAll,place,demolish,upgrade,addFloor,applySave,offlineGain,genOrder,hasProduced,isTradeable,allResKeys,dayAdvance,advanceTerm,certReqOk,techMul,resize,renderInfo,renderSide,setTab,yearTheme,themeProdMul,themePriceMul,themeTourMul,rollYearTheme,metaLevel,metaProdMul,buyMetaUpgrade,prestigeInfo,performPrestige,doPrestige,spawnVillagerRequest,fulfillVillager,shareVillage,villageCard,loadBoard,buildVillageProject,holdFestival,payPromotion,promoteInfo,fameLevel,fameDonation,dividendCost,payDividend,MARKET_DEFS,marketDef,ensureMarket,marketTick,marketDividend,marketValue,buyShares,sellShares,expandCost,festivalCost,inputPriceMul,SKINS,skinDef,featuredSkin,skinReqOk,activeSkin,skinCost,activateSkin,removeSkin,skinCat,applySkinFx};
 boot();
 })();
 </script>
