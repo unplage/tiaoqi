@@ -258,11 +258,14 @@ background:rgba(10,18,12,.72);border:1px solid var(--gold);color:var(--gold2);po
     <button class="btn" id="mMute">🔊 音效开</button>
     <button class="btn" id="mMusic">🎵 音乐关</button>
     <button class="btn" id="mHelp">📖 玩法说明</button>
-    <button class="btn" id="mExport">📤 导出存档</button>
-    <button class="btn" id="mImport">📥 导入存档</button>
+    <button class="btn" id="mExport">📤 导出存档文本</button>
+    <button class="btn" id="mImport">📥 导入存档文本</button>
+    <button class="btn" id="mExportFile">💾 导出存档文件</button>
+    <button class="btn" id="mImportFile">📂 导入存档文件</button>
     <button class="btn" id="mRecover">🕰️ 找回本地旧存档</button>
   </div>
-  <textarea id="saveBox" spellcheck="false" placeholder="导出后存档会显示在这里；也可以粘贴存档后点击「导入存档」。"></textarea>
+  <input type="file" id="importFile" accept=".json,.txt,application/json,text/plain" style="display:none">
+  <textarea id="saveBox" spellcheck="false" placeholder="导出后存档会显示在这里；也可以粘贴存档后点击「导入存档文本」。"></textarea>
   <div class="grid2">
     <button class="btn" id="mHome">🏠 返回游戏集</button>
     <button class="btn" id="mReset" style="border-color:rgba(232,121,91,.5);color:#ffd6cc">🗑️ 重新开始</button>
@@ -4794,6 +4797,13 @@ $('mMute').onclick=()=>{S.mute=!S.mute;$('mMute').textContent=S.mute?'🔇 音�
 $('mMusic').onclick=()=>{S.music=!S.music;$('mMusic').textContent=S.music?'🎵 音乐开':'🎵 音乐关';toast(S.music?'已开启背景音乐':'已关闭背景音乐','info');syncMusic();dbSave();};
 $('mFull').onclick=()=>{toggleFull();closeModals();};
 $('mHome').onclick=()=>{dbSave();location.href='../../';};
+function applyImportText(txt){
+  const d=JSON.parse(txt);
+  if(!d||typeof d!=='object')throw new Error('bad');
+  if(!applySave(d))throw new Error('apply');
+  saveKey='main';lsKey='tiaoqi-xiangzhang';loadHadError=false;
+  dbSave();renderTabs();renderSide();syncHUD();applySkinFx();updateToolChip();
+}
 $('mExport').onclick=()=>{
   const txt=serialize();$('saveBox').value=txt;
   try{$('saveBox').select();document.execCommand('copy');toast('📤 存档已复制到剪贴板','ok');}
@@ -4803,12 +4813,41 @@ $('mImport').onclick=()=>{
   const txt=$('saveBox').value.trim();
   if(!txt){toast('请先在文本框粘贴存档','warn');return;}
   askConfirm('导入存档','导入会覆盖当前村庄进度，确定继续吗？',()=>{
-    try{
-      const d=JSON.parse(txt);
-      if(!applySave(d))throw new Error('bad');
-      dbSave();toast('📥 存档导入成功','ok');renderSide();syncHUD();
-    }catch(e){toast('存档格式不正确，导入失败','err');}
+    try{applyImportText(txt);toast('📥 存档导入成功','ok');}
+    catch(e){toast('存档格式不正确，导入失败','err');}
   });
+};
+$('mExportFile').onclick=()=>{
+  try{
+    const data=serialize();
+    const d=new Date(),p=n=>String(n).padStart(2,'0');
+    const ts=d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+'-'+p(d.getHours())+p(d.getMinutes());
+    const nm=String(S.villageName||'xiangzhang').replace(/[^\w\u4e00-\u9fa5-]/g,'').slice(0,20)||'xiangzhang';
+    const blob=new Blob([data],{type:'application/json;charset=utf-8'});
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(blob);
+    a.download='xiangzhang-'+nm+'-'+ts+'.json';
+    document.body.appendChild(a);a.click();
+    setTimeout(()=>{try{URL.revokeObjectURL(a.href);a.remove();}catch(e){}},1500);
+    toast('💾 存档文件已导出，可拷贝到新设备导入','ok');
+  }catch(e){console.error(e);toast('导出文件失败，请改用「导出存档文本」','warn');}
+};
+$('mImportFile').onclick=()=>{const el=$('importFile');if(el)el.click();};
+$('importFile').onchange=e=>{
+  const f=e.target.files&&e.target.files[0];
+  if(!f)return;
+  const reader=new FileReader();
+  reader.onload=()=>{
+    const txt=String(reader.result||'').trim();
+    if(!txt){toast('文件为空','warn');return;}
+    askConfirm('导入存档文件','将用「'+f.name+'」覆盖当前村庄进度，确定继续吗？',()=>{
+      try{applyImportText(txt);toast('📥 已从文件导入存档','ok');}
+      catch(err){console.error(err);toast('导入失败：不是有效的存档文件','err');}
+    });
+  };
+  reader.onerror=()=>toast('读取文件失败','warn');
+  reader.readAsText(f);
+  e.target.value='';
 };
 $('mReset').onclick=()=>askConfirm('重新开始','将清空当前村庄与所有进度，且无法恢复，确定吗？',()=>{
   try{
@@ -5276,7 +5315,7 @@ document.addEventListener('visibilitychange',()=>{
 });
 window.addEventListener('pagehide',dbSave);
 window.addEventListener('beforeunload',dbSave);
-window.__xz={get S(){return S;},get D(){return D;},get CAM(){return CAM;},get META(){return META;},get BOARD(){return BOARD;},get dims(){return {CW,CH,N,offX,offY};},get view(){return {VW,VH,scale:VIEW.scale,ox:VIEW.ox,oy:VIEW.oy};},b2i,i2x,i2y,getSoil,canPlaceRect,footOf,tileAnchor,townFloorCost,rateParts,recalc,flushIncremental,simulateConstruction,collectAll,place,demolish,upgrade,addFloor,applySave,offlineGain,genOrder,hasProduced,isTradeable,allResKeys,dayAdvance,advanceTerm,certReqOk,techMul,resize,renderInfo,renderSide,setTab,yearTheme,themeProdMul,themePriceMul,themeTourMul,rollYearTheme,metaLevel,metaProdMul,metaBranchMul,buyMetaUpgrade,prestigeInfo,performPrestige,doPrestige,spawnVillagerRequest,fulfillVillager,shareVillage,villageCard,loadBoard,buildVillageProject,holdFestival,payPromotion,promoteInfo,fameLevel,fameDonation,dividendCost,payDividend,MARKET_DEFS,marketDef,ensureMarket,marketTick,marketDividend,marketValue,buyShares,sellShares,expandCost,festivalCost,inputPriceMul,SKINS,skinDef,featuredSkin,skinReqOk,activeSkin,skinCost,activateSkin,removeSkin,unlockSkin,skinCat,applySkinFx,runCardMul,rollRunCards,chooseRunCard,genContract,deliverContract,pruneContracts,qualityTier,qualityMul,qualityName,traitMul,traitText,crossBreed,codexUnlock,codexCount,renderCodex,startChallenge,endChallenge,getChallengeBoard,snapshotCode,visitVillage,openVisitModal,tenureReview,yearReport,makeDailyTasks,makeWeeklyTasks,claimTask,claimWeekly,restoreFromBackup,restoreFromRaw,openAltSaveFromLS,quarantineSave,maybeOfferLocalRecovery,progressScore,get saveKey(){return saveKey;},get loadHadError(){return loadHadError;}};
+window.__xz={get S(){return S;},get D(){return D;},get CAM(){return CAM;},get META(){return META;},get BOARD(){return BOARD;},get dims(){return {CW,CH,N,offX,offY};},get view(){return {VW,VH,scale:VIEW.scale,ox:VIEW.ox,oy:VIEW.oy};},b2i,i2x,i2y,getSoil,canPlaceRect,footOf,tileAnchor,townFloorCost,rateParts,recalc,flushIncremental,simulateConstruction,collectAll,place,demolish,upgrade,addFloor,applySave,offlineGain,genOrder,hasProduced,isTradeable,allResKeys,dayAdvance,advanceTerm,certReqOk,techMul,resize,renderInfo,renderSide,setTab,yearTheme,themeProdMul,themePriceMul,themeTourMul,rollYearTheme,metaLevel,metaProdMul,metaBranchMul,buyMetaUpgrade,prestigeInfo,performPrestige,doPrestige,spawnVillagerRequest,fulfillVillager,shareVillage,villageCard,loadBoard,buildVillageProject,holdFestival,payPromotion,promoteInfo,fameLevel,fameDonation,dividendCost,payDividend,MARKET_DEFS,marketDef,ensureMarket,marketTick,marketDividend,marketValue,buyShares,sellShares,expandCost,festivalCost,inputPriceMul,SKINS,skinDef,featuredSkin,skinReqOk,activeSkin,skinCost,activateSkin,removeSkin,unlockSkin,skinCat,applySkinFx,runCardMul,rollRunCards,chooseRunCard,genContract,deliverContract,pruneContracts,qualityTier,qualityMul,qualityName,traitMul,traitText,crossBreed,codexUnlock,codexCount,renderCodex,startChallenge,endChallenge,getChallengeBoard,snapshotCode,visitVillage,openVisitModal,tenureReview,yearReport,makeDailyTasks,makeWeeklyTasks,claimTask,claimWeekly,restoreFromBackup,restoreFromRaw,openAltSaveFromLS,applyImportText,quarantineSave,maybeOfferLocalRecovery,progressScore,get saveKey(){return saveKey;},get loadHadError(){return loadHadError;}};
 boot();
 })();
 </script>
