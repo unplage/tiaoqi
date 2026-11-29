@@ -5202,7 +5202,11 @@ function tryApplyRaw(raw){
 function onLoadError(raw,err){
   // 关键：原封不动保留主存档，后续写入隔离键，绝不覆盖
   quarantineSave();loadHadError=true;
-  try{localStorage.setItem(BACKUP_KEY,raw||'');}catch(e){}
+  try{
+    let keep=!localStorage.getItem(BACKUP_KEY);
+    if(!keep&&raw){try{const pd=JSON.parse(localStorage.getItem(BACKUP_KEY));keep=progressScore(JSON.parse(raw))>=progressScore(pd);}catch(e){keep=false;}}
+    if(keep)localStorage.setItem(BACKUP_KEY,raw||'');
+  }catch(e){}
   try{window.__xzRawSave=raw||'';}catch(e){}
   S=fresh();ensurePrices();refreshForecast();
   try{recalc();}catch(e){console.error(e);}
@@ -5227,7 +5231,12 @@ function boot(){
         const r=tryApplyRaw(raw);
         if(r.ok){
           saveKey='main';lsKey='tiaoqi-xiangzhang';loadHadError=false;
-          try{localStorage.setItem(BACKUP_KEY,raw);}catch(e){}
+          // 备份只在“更靠前”时覆盖，避免某次误读后把高进度备份冲成空村
+          try{
+            let keep=true;const prev=localStorage.getItem(BACKUP_KEY);
+            if(prev){try{keep=progressScore(r.data)>=progressScore(JSON.parse(prev));}catch(e){keep=false;}}
+            if(keep)localStorage.setItem(BACKUP_KEY,raw);
+          }catch(e){}
           finishBoot(true);
           maybeOfferLocalRecovery(raw);
           return;
