@@ -275,6 +275,22 @@ background:rgba(10,18,12,.72);border:1px solid var(--gold);color:var(--gold2);po
   <p id="evText" class="mut"></p>
   <div id="evChoices" class="grid2" style="margin-top:10px"></div>
 </div></div>
+<div class="modal" id="modalRunCard"><div class="mBox" style="max-width:520px">
+  <h2 id="rcTitle">🏮 村运卡</h2>
+  <p id="rcText" class="mut"></p>
+  <div id="rcChoices" class="grid2" style="margin-top:10px"></div>
+  <button class="btn small" id="rcSkip" style="margin-top:10px">跳过</button>
+</div></div>
+<div class="modal" id="modalReport"><div class="mBox" style="max-width:560px">
+  <h2 id="rpTitle">📜 年度报告</h2>
+  <div id="rpBody"></div>
+  <button class="btn pri" id="rpClose" style="margin-top:10px">继续经营</button>
+</div></div>
+<div class="modal" id="modalVisit"><div class="mBox" style="max-width:520px">
+  <h2 id="vsTitle">🏘️ 拜访村庄</h2>
+  <div id="vsBody"></div>
+  <button class="btn" id="vsClose" style="margin-top:10px">关闭</button>
+</div></div>
 <div class="modal" id="modalConfirm"><div class="mBox" style="max-width:420px">
   <h2 id="cfTitle">确认</h2>
   <p id="cfText" class="mut"></p>
@@ -604,16 +620,23 @@ function varietyMul(i,id){
   const t=S.tiles[i],v=t&&t.variety&&S.seedVarieties&&S.seedVarieties[t.variety];
   if(!v)return 1;
   const e=VARIETY_EFFECT[v.id];
-  if(e&&e.yield)return e.yield;
+  if(e&&e.yield)return e.yield*traitMul('prod',v.traits);
   const tr=String(v.trait||'');
-  if(/产量|高产|增产|甜度|品质/.test(tr))return 1.12;
-  return 1.05;
+  let m=1;
+  if(/产量|高产|增产|甜度|品质/.test(tr))m=1.12;
+  else m=1.05;
+  return m*traitMul('prod',v.traits);
 }
 function varietyDroughtMul(i){
   const t=S.tiles[i],v=t&&t.variety&&S.seedVarieties&&S.seedVarieties[t.variety];
   if(!v)return 1;
   const e=VARIETY_EFFECT[v.id];
-  return e&&e.drought?e.drought:(/抗旱|耐旱/.test(String(v.trait||''))?1.25:1);
+  let m=e&&e.drought?e.drought:(/抗旱|耐旱/.test(String(v.trait||''))?1.25:1);
+  return m*traitMul('drought',v.traits);
+}
+function varietyQualityMul(v){
+  if(!v)return 1;
+  return traitMul('quality',v.traits);
 }
 let active=[],prodActive=[],constructing=[],waterWorks=[],homes=[];
 let buildingCounts={total:0,byCat:{},byId:{}};
@@ -1015,15 +1038,28 @@ function skinCost(def,owned,periods){
 function activateSkin(id,periods){
   const def=skinDef(id);if(!def)return;
   if(!skinReqOk(def)){toast(RARITY_NAME[def.rarity]+'外观需要更高声望等级','warn');return;}
+  const perm=!!(S.skinPerm&&S.skinPerm[id]);
   const owned=!!(S.skinOwned&&S.skinOwned[id]);
   periods=clamp(Math.floor(periods||1),1,12);
-  const cost=skinCost(def,owned,periods);
+  const cost=perm?0:skinCost(def,owned,periods);
   if(!spend(cost,0))return;
   S.skinOwned=S.skinOwned||{};S.skinOwned[id]=true;
   const cur=S.skin&&S.skin.id===id?Math.max(0,S.skin.expires-S.day):0;
-  S.skin={id:id,expires:S.day+cur+def.days*periods};
-  toast('✨ 已启用 '+def.n+' · '+def.days*periods+' 天（'+cost+'🪙）','ok');sfx('level');
+  S.skin={id:id,expires:perm?999999:S.day+cur+def.days*periods};
+  const label=perm?'永久':' '+def.days*periods+' 天';
+  toast('✨ 已启用 '+def.n+' · '+label+(cost?'（'+cost+'🪙）':'')+'','ok');sfx('level');
   applySkinFx();dbSave();renderSide();syncHUD();
+}
+function unlockSkin(id){
+  const def=skinDef(id);if(!def)return;
+  if(!skinReqOk(def)){toast(RARITY_NAME[def.rarity]+'外观需要更高声望等级','warn');return;}
+  if(S.skinPerm&&S.skinPerm[id]){toast('已永久收藏','info');return;}
+  if(!spend(def.price*2,0))return;
+  S.skinPerm=S.skinPerm||{};S.skinPerm[id]=true;
+  S.skinOwned=S.skinOwned||{};S.skinOwned[id]=true;
+  activateSkin(id,12);
+  toast('🎨 永久收藏：'+def.n+' · 可随时免费启用','ok');sfx('level');
+  dbSave();renderSide();syncHUD();
 }
 function removeSkin(){S.skin=null;applySkinFx();dbSave();renderSide();syncHUD();toast('已卸下外观，恢复村庄原貌','info');}
 function hex2rgb(h){h=String(h||'#000').replace('#','');if(h.length===3)h=h.split('').map(c=>c+c).join('');const n=parseInt(h,16)||0;return [(n>>16)&255,(n>>8)&255,n&255];}
@@ -1062,15 +1098,103 @@ function loadMeta(){
 function saveMeta(){try{localStorage.setItem(META_KEY,JSON.stringify(META));}catch(e){}}
 let META=loadMeta();
 const META_UPGRADES=[
-  {id:'startCoin',n:'启程资金',ic:'🪙',max:5,cost:2,d:'每级起始金币 +500'},
-  {id:'startMat',n:'启程建材',ic:'🧱',max:5,cost:2,d:'每级起始建材 +20'},
-  {id:'prod',n:'勤劳乡风',ic:'⚒️',max:5,cost:3,d:'每级全局生产 +5%'},
-  {id:'storage',n:'仓储传统',ic:'🏚️',max:5,cost:2,d:'每级仓储上限 +100'}
+  {id:'startCoin',n:'启程资金',ic:'🪙',max:5,cost:2,branch:'common',d:'每级起始金币 +500'},
+  {id:'startMat',n:'启程建材',ic:'🧱',max:5,cost:2,branch:'common',d:'每级起始建材 +20'},
+  {id:'prod',n:'勤劳乡风',ic:'⚒️',max:5,cost:3,branch:'common',d:'每级全局生产 +5%'},
+  {id:'storage',n:'仓储传统',ic:'🏚️',max:5,cost:2,branch:'common',d:'每级仓储上限 +100'},
+  {id:'agri',n:'农商传家',ic:'🌾',max:5,cost:3,branch:'agri',d:'每级农田/果园/水产/养殖 +6%'},
+  {id:'merchant',n:'商路传家',ic:'🛣️',max:5,cost:3,branch:'agri',d:'每级订单与合约金币 +8%'},
+  {id:'tourism',n:'文旅传家',ic:'🏞️',max:5,cost:3,branch:'tour',d:'每级旅游收入 +7%，游客口碑 +2'},
+  {id:'culture',n:'文脉传家',ic:'🏛️',max:5,cost:3,branch:'tour',d:'每级声望获取 +8%，节庆收益 +6%'},
+  {id:'craft',n:'匠心传家',ic:'⚙️',max:5,cost:3,branch:'tech',d:'每级加工/智造生产 +6%'},
+  {id:'research',n:'崇学传家',ic:'🔬',max:5,cost:3,branch:'tech',d:'每级科技与认证材料产出 +10%'}
 ];
-function metaLevel(id){return clamp(Math.floor((META.upgrades&&META.upgrades[id])||0),0,5);}
+function metaLevel(id){const def=metaDef(id);return clamp(Math.floor((META.upgrades&&META.upgrades[id])||0),0,def?def.max:5);}
+/* 育种性状系统 */
+const TRAIT_DEFS={
+  highYield:{n:'高产',ic:'📈',d:'基础产量 +15%',prod:1.15},
+  drought:{n:'耐旱',ic:'🌵',d:'旱灾减免 +25%',drought:1.25},
+  quality:{n:'优质',ic:'✨',d:'品质提升 +1 级',quality:1},
+  early:{n:'早熟',ic:'⏱️',d:'生长周期 -10%',speed:.9},
+  disease:{n:'抗病',ic:'🛡️',d:'病虫害损失 -30%',disease:.7},
+  fertile:{n:'丰肥',ic:'🌱',d:'土壤肥力恢复 +20%',soil:1.2},
+  cool:{n:'耐寒',ic:'❄️',d:'寒冷天气产量 +15%',cold:1.15},
+  sweet:{n:'增甜',ic:'🍯',d:'糖分作物售价 +10%',sweet:1.1}
+};
+function traitMul(cat,traits){
+  if(!Array.isArray(traits))return 1;
+  let m=1;
+  for(const t of traits){
+    const td=TRAIT_DEFS[t];if(!td)continue;
+    if(cat==='prod'&&td.prod)m*=td.prod;
+    if(cat==='drought'&&td.drought)m*=td.drought;
+    if(cat==='quality'&&td.quality)m+=td.quality;
+    if(cat==='speed'&&td.speed)m*=td.speed;
+    if(cat==='disease'&&td.disease)m*=td.disease;
+    if(cat==='soil'&&td.soil)m*=td.soil;
+    if(cat==='cold'&&td.cold)m*=td.cold;
+    if(cat==='sweet'&&td.sweet)m*=td.sweet;
+  }
+  return m;
+}
+function traitText(traits){if(!Array.isArray(traits))return '';return traits.map(t=>{const td=TRAIT_DEFS[t];return td?td.ic+' '+td.n:t;}).join('、');}
 function metaDef(id){for(const d of META_UPGRADES)if(d.id===id)return d;return null;}
 function metaCost(id){const def=metaDef(id);return def?def.cost*(metaLevel(id)+1):0;}
 function metaProdMul(){return 1+.05*metaLevel('prod');}
+function metaBranchMul(cat){
+  let m=1;
+  if(cat==='farm'||cat==='orchard'||cat==='pond'||cat==='live')m*=1+.06*metaLevel('agri');
+  if(cat==='proc'||cat==='ind')m*=1+.06*metaLevel('craft');
+  return m;
+}
+function metaOrderMul(){return 1+.08*metaLevel('merchant');}
+function metaTourMul(){return 1+.07*metaLevel('tourism');}
+function metaFameMul(){return 1+.08*metaLevel('culture');}
+function metaResearchMul(){return 1+.10*metaLevel('research');}
+/* 局内构筑：迁村后获得的“村运卡”，让每一局开局不同 */
+const RUN_CARDS=[
+  {id:'riceBowl',n:'鱼米之乡',ic:'🌾',d:'农田与水产生产 +25%',prod:{farm:1.25,pond:1.25}},
+  {id:'orchardDream',n:'花果山',ic:'🍎',d:'果园与养殖生产 +25%',prod:{orchard:1.25,live:1.25}},
+  {id:'workshop',n:'百工之乡',ic:'⚙️',d:'加工与智造生产 +22%',prod:{proc:1.22,ind:1.22}},
+  {id:'goldRoad',n:'黄金商道',ic:'🪙',d:'订单与合约金币 +25%，行情波动更小',order:1.25,stable:.5},
+  {id:'scenic',n:'桃源胜境',ic:'🏞️',d:'旅游收入 +30%，景观 +10',tour:1.3,scenic:10},
+  {id:'green',n:'生态原乡',ic:'🌿',d:'污染 -35%，农产品品质溢价 +10%',eco:.65,quality:.1},
+  {id:'scholar',n:'耕读传家',ic:'📚',d:'声望获取 +25%，教育幸福 +8%',fame:1.25,edu:8},
+  {id:'builder',n:'营造世家',ic:'🏗️',d:'建造速度 +30%，建材产出 +15%',build:.7,mat:1.15},
+  {id:'harvest',n:'五谷丰登',ic:'🧺',d:'全产业生产 +12%，暂存上限 +1',all:1.12,hold:1},
+  {id:'frugal',n:'勤俭持家',ic:'🧮',d:'维护费 -25%，仓储上限 +150',upkeep:.75,cap:150},
+  {id:'water',n:'水利世家',ic:'💧',d:'水分效率 +20%，旱涝损失减半',water:1.2,drought:.5},
+  {id:'market',n:'市井烟火',ic:'🏪',d:'全资源售价 +12%，集市收益 +15%',price:1.12}
+];
+function runCard(id){for(const c of RUN_CARDS)if(c.id===id)return c;return null;}
+function runCardMul(cat){
+  let m=1;
+  for(const id of (S.runCards||[])){
+    const c=runCard(id);if(!c)continue;
+    if(c.all)m*=c.all;
+    if(c.prod&&c.prod[cat])m*=c.prod[cat];
+  }
+  return m;
+}
+function runFlag(key){
+  let v=null;
+  for(const id of (S.runCards||[])){
+    const c=runCard(id);if(!c)continue;
+    if(c[key]!=null){if(v==null)v=c[key];else if(typeof v==='number')v=Math.min(v,c[key]);}
+  }
+  return v;
+}
+function runSum(key){
+  let v=0;
+  for(const id of (S.runCards||[])){const c=runCard(id);if(c&&c[key]!=null)v+=c[key];}
+  return v;
+}
+function rollRunCards(n){
+  const pool=RUN_CARDS.filter(c=>(S.runCards||[]).indexOf(c.id)<0);
+  const out=[];
+  for(let k=0;k<(n||3)&&pool.length;k++)out.push(pool.splice(Math.floor(Math.random()*pool.length),1)[0].id);
+  return out;
+}
 function buyMetaUpgrade(id){
   const def=metaDef(id);if(!def)return;
   const lv=metaLevel(id);if(lv>=def.max){toast('该传承已满级','info');return;}
@@ -1100,9 +1224,37 @@ function performPrestige(gain){
   CAM.tx=CAM.x=(START.x+START.w/2)*TILE;CAM.ty=CAM.y=(START.y+START.h/2)*TILE;CAM.tz=CAM.z=1;
   reveal(14,11,12);markMiniDirty();clampCam();
   S.paused=false;recalc();
+  S.pendingCards=rollRunCards(3);
   renderTabs();renderSide();syncHUD();applySkinFx();updateToolChip();dbSave();
+  if(S.pendingCards.length)setTimeout(openRunCardModal,120);
   return gain;
 }
+function openRunCardModal(){
+  if(!S.pendingCards||!S.pendingCards.length)return;
+  const box=$('rcChoices');if(!box)return;
+  $('rcTitle').textContent='🏮 新村落 · 选择一张村运卡';
+  $('rcText').textContent='每次迁村都会带来不同的开局机遇，选择一张永久作用于本座村庄（迁村后重置）。';
+  box.innerHTML='';
+  for(const id of S.pendingCards){
+    const c=runCard(id);if(!c)continue;
+    const b=document.createElement('button');b.className='btn';b.style.textAlign='left';
+    b.innerHTML='<b style="font-size:14px">'+esc(c.ic)+' '+esc(c.n)+'</b><div class="mut" style="font-size:11px;margin-top:3px">'+esc(c.d)+'</div>';
+    b.onclick=()=>chooseRunCard(id);
+    box.appendChild(b);
+  }
+  openModal('modalRunCard');
+}
+function chooseRunCard(id){
+  const c=runCard(id);if(!c)return;
+  S.runCards=Array.isArray(S.runCards)?S.runCards:[];
+  if(S.runCards.indexOf(id)<0)S.runCards.push(id);
+  S.pendingCards=[];
+  S.codex=S.codex||{};S.codex.card=S.codex.card||{};S.codex.card[id]=true;
+  closeModals();
+  toast('🃏 村运卡生效：'+c.ic+' '+c.n+' · '+c.d,'ok');sfx('level');
+  recalc();dbSave();renderSide();syncHUD();
+}
+function skipRunCard(){S.pendingCards=[];closeModals();toast('已跳过村运卡','info');dbSave();}
 function doPrestige(){
   const info=prestigeInfo();
   if(!info.eligible){toast('尚未达到迁村条件（需四星村庄或完成全部主线）','warn');return;}
@@ -1128,6 +1280,72 @@ function shareVillage(){
   dbSave();
   return code;
 }
+/* 异步社交：村庄快照与拜访 */
+function snapshotCode(){
+  const c=villageCard();
+  const topBuilds=Object.entries(D.byId||{}).sort((a,b)=>b[1]-a[1]).slice(0,5).map(x=>x[0]).join(',');
+  const code='XZ2-'+c.score+'.'+c.stars+'.'+c.year+'.'+topBuilds+'.'+(c.landmarks||0)+'.'+c.fame+'.'+btoa(c.name).slice(0,20);
+  return code;
+}
+function visitVillage(code){
+  if(!code||!code.startsWith('XZ2-')){toast('无效的拜访码','warn');return null;}
+  try{
+    const p=code.slice(4).split('.');
+    const data={score:+p[0],stars:+p[1],year:+p[2],builds:p[3]?p[3].split(','):[],landmarks:+p[4],fame:+p[5],name:atob(p[6]||'')||'未知村庄'};
+    S.codex=S.codex||{};S.codex.event=S.codex.event||{};S.codex.event['visit_'+data.name]=true;
+    return data;
+  }catch(e){toast('解析拜访码失败','warn');return null;}
+}
+function openVisitModal(){
+  const code=prompt('请输入拜访码（XZ2-...）');
+  if(!code)return;
+  const data=visitVillage(code);
+  if(!data)return;
+  const lines=[
+    '🏘️ 拜访：'+data.name,
+    '年份：'+data.year+' | 评分：'+data.score+' | 星级：'+data.stars+'★',
+    '声望：'+data.fame+' | 地标：'+data.landmarks,
+    '主要建筑：'+(data.builds.length?data.builds.join('、'):'无')
+  ];
+  $('vsBody').innerHTML=lines.join('<br>');
+  openModal('modalVisit');
+}
+/* 图鉴系统 */
+function codexUnlock(cat,id){
+  S.codex=S.codex||{};S.codex[cat]=S.codex[cat]||{};S.codex[cat][id]=true;
+}
+function codexCount(cat){return Object.keys(S.codex?.[cat]||{}).length;}
+function renderCodex(){
+  let h='<h3>📚 图鉴与编年史</h3>';
+  h+='<div class="row"><span>建筑</span><b>'+codexCount('build')+'/'+Object.keys(B).length+'</b></div>';
+  h+='<div class="row"><span>产物</span><b>'+codexCount('res')+'/'+allResKeys().length+'</b></div>';
+  h+='<div class="row"><span>地标</span><b>'+codexCount('landmark')+'/'+Object.keys(PROJECTS).length+'</b></div>';
+  h+='<div class="row"><span>事件</span><b>'+codexCount('event')+'/'+(Object.keys(EVENTS).length+Object.keys(EVENTS_EXT).length)+'</b></div>';
+  h+='<div class="row"><span>皮肤</span><b>'+codexCount('skin')+'/'+SKINS.length+'</b></div>';
+  h+='<div class="row"><span>村运卡</span><b>'+codexCount('card')+'/'+RUN_CARDS.length+'</b></div>';
+  h+='<div class="hr"></div><h4>📜 年度报告</h4>';
+  if(S.annuals&&S.annuals.length){
+    for(let i=S.annuals.length-1;i>=0;i--){
+      const a=S.annuals[i];
+      h+='<div class="card"><b>第 '+a.year+' 年</b><br>人口 '+a.pop+' 金币 '+a.coin+' 声望 '+a.fame+' 粮食 '+a.grain+' 加工品 '+a.goods+'<br>评分：'+a.scores.total+'（农 '+a.scores.farm+' 游 '+a.scores.tour+' 工 '+a.scores.tech+' 生 '+a.scores.eco+' 声 '+a.scores.fame+' 教 '+a.scores.edu+')<br>任期：通过 '+a.tenurePass+' 警告 '+a.tenureStrikes+'</div>';
+    }
+  }else h+='<p class="mut">暂无年度报告，每年新年会自动生成。</p>';
+  return h;
+}
+function renderChallenge(){
+  let h='<h3>🏁 挑战模式</h3>';
+  const board=getChallengeBoard();
+  if(S.challenge&&S.challenge.active){
+    const score=villageScores().total*S.year+(S.fame||0)*10;
+    h+='<div class="card"><b>进行中 · '+S.challenge.theme+'</b><br>当前得分：'+score+' / 目标：'+S.challenge.target+'<br>开始：第 '+S.challenge.startYear+' 年 第 '+S.challenge.startDay+' 天</div>';
+    h+=btn('🏁 结束挑战（结算）','endChallenge','win','pri')+btn('🚫 放弃挑战','endChallenge','lose','small');
+  }else{
+    h+='<p class="mut">挑战模式：固定年景主题，竞争最高分。每次挑战生成唯一种子，可反复挑战刷新纪录。</p>';
+    h+=btn('🚀 开始新挑战','startChallenge',null,'pri');
+    if(board.best)h+='<div class="hr"><b>🏆 历史最佳：'+board.best+' 分</b>（'+(board.theme||'未知')+'）</div>';
+  }
+  return h;
+}
 /* ============================ 3. 状态与存档 ============================ */
 function fresh(scenario){
   return {
@@ -1138,7 +1356,7 @@ function fresh(scenario){
     tiles:new Array(N).fill(null),terrain:makeTerrain(),fog:new Array(N).fill(0),land:0,
     speed:1,paused:false,sideTab:'info',cat:'farm',tool:null,sel:-1,
     orders:[],nextOrder:12,growClock:0,lastTax:0,
-    tech:{seed:0,trade:0,craft:0},qi:0,ach:{},stats:{built:0,harvest:0,earned:0,orders:0,collected:0,tourists:0,festivals:0},
+    tech:{seed:0,trade:0,craft:0},qi:0,ach:{},stats:{built:0,harvest:0,earned:0,orders:0,collected:0,tourists:0,festivals:0,sold:0,contracts:0,explores:0,breeds:0},
     mute:false,lastSave:Date.now(),totalTime:0,
     customRes:{},customBuilds:[],customNames:{},customSeeds:[],customResSeq:0,customBuildSeq:0,customSeedSeq:0,discoveredLandmarks:[],worldStyle:5,autoCollect:false,lastOffline:null,nightFx:true,
     overlay:0,paint:false,music:false,
@@ -1151,8 +1369,13 @@ function fresh(scenario){
     festivals:{},villageRules:{style:'balanced'},oralHistory:[],
     prices:{},forecast:[],lastForecastTerm:-1,foodVariety:0,foodStyle:'balanced',hunger:0,
     projects:{},landmarkProjects:{},dailyTasks:[],dailyTaskDay:0,pendingEvent:null,eventDay:0,
-    yearTheme:'normal',villagers:[],lastShareCode:'',famePaid:1,arrears:0,dividendBonus:0,festBuff:0,market:{shares:{},prices:{},day:0},skin:{id:null,expires:0},skinOwned:{},
-    scenario:scenario||'standard',villageName:'青禾村'
+    yearTheme:'normal',villagers:[],lastShareCode:'',famePaid:1,arrears:0,dividendBonus:0,festBuff:0,market:{shares:{},prices:{},day:0},skin:{id:null,expires:0},skinOwned:{},skinPerm:{},
+    scenario:scenario||'standard',villageName:'青禾村',
+    runCards:[],pendingCards:[],tenureStart:1,tenureStrikes:0,tenurePass:0,lastKPI:null,
+    climate:0,eventChain:{},contracts:[],contractSeq:0,
+    weeklyKey:'',weeklyTasks:[],
+    codex:{build:{},res:{},landmark:{},event:{},skin:{},card:{}},
+    annuals:[],breedPick:[],challenge:{seed:0,active:false,best:0,target:0,startDay:0,startYear:1}
   };
 }
 let S=fresh(),db=null;
@@ -1424,6 +1647,30 @@ function finalizeDerived(){
     if(D.pollution[ni]>2)polluted++;
   }
   D.scenic=clamp(Math.round(D.scenicBuild+waterTiles*.12+forestTiles*.08-polluted*.18+(hasProject('qinling')?10:0)+(hasVillageProject('beauty')?8:0)+(hasVillageProject('eco')?12:0)+(hasVillageProject('metropolis')?15:0)+(hasVillageProject('archway')?20:0)+(hasVillageProject('garden')?30:0)+(hasVillageProject('ancestral')?40:0)),0,100);
+  /* 街区主题加成：相邻城市建筑簇 */
+  let districtBonus=0;
+  const cityTiles=[];
+  for(const i of homes){
+    const t=S.tiles[i];if(!t||!B[t.b])continue;
+    const d=B[t.b];if(d.cat==='city'||d.cat==='seed')cityTiles.push(i);
+  }
+  const visited=new Set();
+  for(const i of cityTiles){
+    if(visited.has(i))continue;
+    const cluster=[i];visited.add(i);
+    for(let k=0;k<cluster.length;k++){
+      const ci=cluster[k];
+      for(const ni of adj4(ci)){
+        if(cityTiles.includes(ni)&&!visited.has(ni)){
+          visited.add(ni);cluster.push(ni);
+        }
+      }
+    }
+    if(cluster.length>=3){
+      districtBonus+=Math.min(.1,(cluster.length-2)*.02);
+    }
+  }
+  D.districtBonus=clamp(districtBonus,0,.3);
   const policy=(S.villageRules&&S.villageRules.style)||'balanced';
   let sum=0,count=0;
   for(const i of homes){
@@ -1520,14 +1767,15 @@ function rateParts(i){
     boost:1+Math.min(.6,D.boost[i]||0),
     road:D.roadFactor[i]||.5,dist:D.roadDist[i],worker:workerMul(),tech:techMul(d.cat,t.b),
     rotation:crop?rotationMul(i,t.b):1,variety:crop?varietyMul(i,t.b):1,
-    policy:prodPolicyMul(),meta:metaProdMul(),theme:themeProdMul(),drought:crop?varietyDroughtMul(i):1,landmark:landmarkMul(i,d),paused:!!t.paused,fallow:!!t.fallow};
+    policy:prodPolicyMul(),meta:metaProdMul()*metaBranchMul(d.cat),theme:themeProdMul(),card:runCardMul(d.cat),
+    drought:crop?varietyDroughtMul(i):1,landmark:landmarkMul(i,d),paused:!!t.paused,fallow:!!t.fallow};
 }
 function rateOf(i){
   const t=S.tiles[i];if(!t||!B[t.b])return 0;
   const d=B[t.b];if(!(d.time>0)||t.build>0||t.paused||t.fallow||(t.hc||0)>=HOLD_MAX)return 0;
   if(d.in&&!canAfford(d.in))return 0;
   const p=rateParts(i);if(!p)return 0;
-  let r=p.base*p.solar*p.weather*p.terrain*p.soil*p.water*p.boost*p.road*p.worker*p.tech*p.rotation*p.variety*p.policy*p.meta*p.theme*p.landmark;
+  let r=p.base*p.solar*p.weather*p.terrain*p.soil*p.water*p.boost*p.road*p.worker*p.tech*p.rotation*p.variety*p.policy*p.meta*p.theme*p.card*p.landmark;
   if(S.weather===2)r*=p.drought;
   return r;
 }
@@ -1694,12 +1942,56 @@ function applyCert(id){
   toast('📜 获得'+c.n+' · '+c.bonus,'ok');sfx('cert');
   dbSave();renderSide();syncHUD();checkAch();
 }
+/* 每日/每周任务池 + 挑战种子排行榜 */
+const DAILY_POOL=[
+  {id:'harvest',n:'完成 5 次生产',type:'harvest',need:5,rw:{coin:120}},
+  {id:'order',n:'完成 1 笔客商订单',type:'orders',need:1,rw:{fame:8}},
+  {id:'build',n:'新建 1 座建筑',type:'built',need:1,rw:{mat:12}},
+  {id:'sell',n:'出售 3 次资源',type:'sold',need:3,rw:{coin:80}},
+  {id:'contract',n:'完成 1 份长期合约',type:'contracts',need:1,rw:{fame:10}},
+  {id:'tourist',n:'接待 20 位游客',type:'tourists',need:20,rw:{coin:100}},
+  {id:'festival',n:'参与 1 次节庆',type:'festivals',need:1,rw:{fame:15}},
+  {id:'collect',n:'收取 10 次产出',type:'collected',need:10,rw:{mat:10}},
+  {id:'explore',n:'探索 1 处新区域',type:'explores',need:1,rw:{coin:150}},
+  {id:'breed',n:'完成 1 次杂交选育',type:'breeds',need:1,rw:{fame:20,seed:5}},
+  {id:'cert',n:'申请 1 项认证',type:'cert',need:1,rw:{cert:10}},
+  {id:'tech',n:'研发 1 项科技',type:'tech',need:1,rw:{fame:10}}
+];
+const WEEKLY_POOL=[
+  {id:'weekProd',n:'本周完成 30 次生产',type:'harvest',need:30,rw:{coin:500,mat:50}},
+  {id:'weekOrder',n:'本周完成 5 笔订单',type:'orders',need:5,rw:{fame:50,coin:300}},
+  {id:'weekBuild',n:'本周新建 5 座建筑',type:'built',need:5,rw:{mat:80,stone:20}},
+  {id:'weekSell',n:'本周出售 20 次资源',type:'sold',need:20,rw:{coin:400}},
+  {id:'weekContract',n:'本周完成 3 份合约',type:'contracts',need:3,rw:{fame:60,coin:500}},
+  {id:'weekTour',n:'本周接待 100 位游客',type:'tourists',need:100,rw:{coin:800,fame:30}},
+  {id:'weekExplore',n:'本周探索 5 处新区域',type:'explores',need:5,rw:{coin:1000}},
+  {id:'weekBreed',n:'本周完成 2 次杂交',type:'breeds',need:2,rw:{fame:80,seed:20}},
+  {id:'weekCert',n:'本周获得 2 项认证',type:'cert',need:2,rw:{cert:50,fame:40}}
+];
+function weekKey(){return S.year*52+Math.floor((S.day-1)/7);}
 function makeDailyTasks(){
-  return [
-    {id:'harvest',n:'完成 5 次生产',type:'harvest',need:5,base:S.stats.harvest||0,rw:{coin:120}},
-    {id:'order',n:'完成 1 笔客商订单',type:'orders',need:1,base:S.stats.orders||0,rw:{fame:8}},
-    {id:'build',n:'新建 1 座建筑',type:'built',need:1,base:S.stats.built||0,rw:{mat:12}}
-  ];
+  const pool=[...DAILY_POOL];
+  const out=[];
+  for(let k=0;k<3&&pool.length;k++){
+    const idx=Math.floor(Math.random()*pool.length);
+    const t=pool.splice(idx,1)[0];
+    out.push({...t,base:S.stats[t.type]||0,claimed:false});
+  }
+  return out;
+}
+function makeWeeklyTasks(){
+  const wk=weekKey();
+  if(S.weeklyKey===wk&&Array.isArray(S.weeklyTasks)&&S.weeklyTasks.length)return S.weeklyTasks;
+  const pool=[...WEEKLY_POOL];
+  const out=[];
+  for(let k=0;k<3&&pool.length;k++){
+    const idx=Math.floor(Math.random()*pool.length);
+    const t=pool.splice(idx,1)[0];
+    out.push({...t,base:S.stats[t.type]||0,claimed:false});
+  }
+  S.weeklyKey=wk;
+  S.weeklyTasks=out;
+  return out;
 }
 function taskProgress(t){return Math.max(0,Math.min(t.need,(S.stats[t.type]||0)-(t.base||0)));}
 function claimTask(idx){
@@ -1708,6 +2000,41 @@ function claimTask(idx){
   t.claimed=true;grant(t.rw);
   toast('✅ 完成每日任务：'+t.n+' · '+rwText(t.rw),'ok');sfx('coin');
   dbSave();renderSide();syncHUD();
+}
+function claimWeekly(idx){
+  const t=S.weeklyTasks&&S.weeklyTasks[idx];if(!t||t.claimed)return;
+  if(taskProgress(t)<t.need){toast('任务尚未完成','warn');return;}
+  t.claimed=true;grant(t.rw);
+  toast('🏆 完成每周任务：'+t.n+' · '+rwText(t.rw),'ok');sfx('level');
+  dbSave();renderSide();syncHUD();
+}
+/* 挑战模式：固定种子排行榜 */
+const CHALLENGE_KEY='xiangzhang_challenge';
+function startChallenge(){
+  if(S.challenge&&S.challenge.active){toast('已在挑战中','warn');return;}
+  const seed=Date.now()%1000000;
+  S.challenge={seed:seed,active:true,best:0,target:10000,startDay:S.day,startYear:S.year};
+  // 强制年景为特定主题
+  const themes=['bumper','drought','flood','marketBoom','techBoom'];
+  S.yearTheme=themes[seed%themes.length];
+  S.day=1;S.year=1;S.coin=1000;S.mat=20;S.grain=40;S.fruit=20;
+  S.fame=0;S.pop=6;S.seed=0;
+  recalc();
+  toast('🏁 挑战模式开启：'+S.yearTheme+' · 目标 10000 分','ok');sfx('level');
+  dbSave();renderSide();syncHUD();
+}
+function endChallenge(win){
+  if(!S.challenge||!S.challenge.active)return;
+  const score=villageScores().total*S.year+(S.fame||0)*10;
+  S.challenge.active=false;
+  S.challenge.best=Math.max(S.challenge.best||0,score);
+  try{localStorage.setItem(CHALLENGE_KEY,JSON.stringify({best:S.challenge.best,seed:S.challenge.seed,theme:S.yearTheme}));}catch(e){}
+  if(win)toast('🏆 挑战完成！得分 '+score+' · 纪录 '+S.challenge.best,'ok');
+  else toast('🏁 挑战结束，得分 '+score+' · 纪录 '+S.challenge.best,'info');
+  dbSave();renderSide();syncHUD();
+}
+function getChallengeBoard(){
+  try{return JSON.parse(localStorage.getItem(CHALLENGE_KEY)||'{}');}catch(e){return {};}
 }
 function grant(rw){
   if(!rw)return;
@@ -2044,7 +2371,7 @@ function genOrder(silent){
   const raw=Math.max(rare?1:4,Math.round(base+lv*(rare?1:(res==='goods'?3:5))+rnd(0,rare?3:8)));
   const amt=Math.max(1,Math.min(raw,ORDER_CAP[res]||999));
   const aeroBonus=res==='aero'&&S.tech.aerospace?1.25:1;
-  const coin=Math.round(amt*priceOf(res)*(1+lv*.12)*(1+(S.tech.trade?.2:0))*(festName()?1.5:1)*(hasProject('yangtze')?1.1:1)*(hasVillageProject('highspeed')?1.2:1)*(hasVillageProject('spaceport')?1.25:1)*aeroBonus);
+  const coin=Math.round(amt*priceOf(res)*(1+lv*.12)*(1+(S.tech.trade?.2:0))*(festName()?1.5:1)*(hasProject('yangtze')?1.1:1)*(hasVillageProject('highspeed')?1.2:1)*(hasVillageProject('spaceport')?1.25:1)*aeroBonus*metaOrderMul()*(runFlag('order')||1)*qualityMul(res));
   const fame=Math.round(4+lv*1.5);
   S.orders.push({res:res,amt:amt,left:Math.round((100+lv*15)*(rare?2.2:1)),coin:coin,fame:fame});
   if(S.orders.length>4)S.orders.shift();
@@ -2060,6 +2387,49 @@ function deliver(idx){
   S.orders.splice(idx,1);
   toast('✅ 订单完成 +'+o.coin+'🪙 +'+o.fame+'⭐','ok');sfx('coin');
   dbSave();checkQuests();checkAch();renderSide();syncHUD();
+}
+/* ---------- 产业链品质与长期合约 ---------- */
+function qualityTier(res){
+  if(['goods','grain','fruit','fish','meat','seed'].indexOf(res)<0)return 1;
+  let t=1;
+  if(S.certifications&&S.certifications.organic)t++;
+  if(S.certifications&&S.certifications.green)t++;
+  if(hasVillageProject&&hasVillageProject('eco'))t++;
+  if((S.cert||0)>=20)t++;
+  return clamp(t,1,4);
+}
+function qualityMul(res){return 1+(qualityTier(res)-1)*.08+runSum('quality');}
+function qualityName(res){return ['普通','优质','精品','珍品'][qualityTier(res)-1]||'普通';}
+function genContract(silent){
+  if(!Array.isArray(S.contracts))S.contracts=[];
+  if(S.contracts.length>=3)return;
+  const pool=allResKeys().filter(k=>isTradeable(k)&&hasProduced(k));
+  if(!pool.length)pool.push('grain');
+  const res=pool[Math.floor(Math.random()*pool.length)];
+  const lv=fameLevel();
+  const amt=Math.max(8,Math.round((18+lv*7)*(1+Math.random()*.6)));
+  const days=30+Math.floor(Math.random()*31);
+  const coin=Math.round(amt*priceOf(res)*1.6*(1+lv*.1)*metaOrderMul()*qualityMul(res));
+  const fame=Math.round(8+lv*2);
+  S.contractSeq=Math.max(0,Math.floor(S.contractSeq||0))+1;
+  S.contracts.push({id:S.contractSeq,res:res,amt:amt,coin:coin,fame:fame,deadline:S.day+days,created:S.day});
+  if(!silent)toast('📜 新长期合约：'+resIcon(res)+' '+resName(res)+' ×'+amt+'（'+days+'天内）','info');
+  if(S.sideTab==='orders')renderSide();
+}
+function deliverContract(idx){
+  const c=S.contracts&&S.contracts[idx];if(!c)return;
+  if(S.day>c.deadline){S.contracts.splice(idx,1);toast('合约已逾期失效','warn');renderSide();return;}
+  if((S[c.res]||0)<c.amt){toast('库存不足：还需要 '+resName(c.res)+' ×'+(c.amt-(S[c.res]||0)),'warn');sfx('error');return;}
+  S[c.res]-=c.amt;S.coin+=c.coin;S.fame+=c.fame;S.stats.contracts=(S.stats.contracts||0)+1;
+  S.contracts.splice(idx,1);
+  toast('📜 合约完成 +'+c.coin+'🪙 +'+c.fame+'⭐','ok');sfx('coin');
+  dbSave();checkQuests();checkAch();renderSide();syncHUD();
+}
+function pruneContracts(){
+  if(!Array.isArray(S.contracts))return;
+  const before=S.contracts.length;
+  S.contracts=S.contracts.filter(c=>c&&S.day<=c.deadline&&isTradeable(c.res)&&c.amt>0);
+  if(before!==S.contracts.length&&S.sideTab==='orders')renderSide();
 }
 function setTab(t){S.sideTab=t;renderTabs();renderSide();}
 function setCat(c){S.cat=c;renderDrawerTabs();renderDrawerItems();}
@@ -2210,10 +2580,10 @@ function tourismTick(silent){
   if(D.tourismCap>0&&S.pop>0&&D.happiness>=35){
     const fest=festName()?1.45:1;
     const lmTour=(hasProject('coast')||hasProject('hainan'))?1.1:1;
-    const visitors=Math.max(0,Math.round(D.tourismCap*(.30+D.happiness/180)*(1+Math.min(1.2,(t.reputation||0)/180))*tourismPolicyMul()*themeTourMul()*fest*lmTour));
+    const visitors=Math.max(0,Math.round(D.tourismCap*(.30+D.happiness/180)*(1+Math.min(1.2,(t.reputation||0)/180))*tourismPolicyMul()*themeTourMul()*fest*lmTour*metaTourMul()));
     t.visitors=(t.visitors||0)+visitors;
-    t.reputation=clamp((t.reputation||0)+visitors*.025-.02,0,100);
-    const income=Math.round(visitors*(2+(t.reputation||0)/22));
+    t.reputation=clamp((t.reputation||0)+visitors*.025*(1+.02*metaLevel('tourism'))-.02,0,100);
+    const income=Math.round(visitors*(2+(t.reputation||0)/22)*(runFlag('tour')||1));
     S.coin+=income;S.fame+=visitors*.02;S.stats.tourists=(S.stats.tourists||0)+visitors;
     if(!silent&&visitors>0&&performance.now()-taxToastAt>9000)toast('🏞️ 游客 '+visitors+' 人 · +'+income+'🪙','ok');
   }else{
@@ -2243,6 +2613,57 @@ const EVENTS={
   market:{n:'📈 市场行情',d:'客商带来消息：近期加工品价格可能有波动。',choices:[
     {n:'囤货待涨：加工品行情 +18%',act:()=>{ensurePrices();S.prices.goods=clamp((S.prices.goods||1)+.18,.68,1.38);toast('加工品行情上涨','ok');return true;}},
     {n:'趁高抛售一半加工品',act:()=>{const amt=Math.floor((S.goods||0)/2);if(amt<=0){toast('没有加工品可卖','warn');return false;}const gain=Math.round(amt*priceOf('goods')*1.2);S.goods-=amt;S.coin+=gain;toast('抛售加工品 +'+gain+'🪙','ok');return true;}}
+  ]}
+};
+/* 事件链：多阶段剧情事件 */
+const EVENT_CHAINS={
+  locust:{stages:['locust','locust2','locust3']},
+  flood:{stages:['storm','floodRelief','floodRebuild']},
+  youth:{stages:['youth','youth2','youth3']},
+  market:{stages:['market','market2','market3']},
+  climate:{stages:['drySpell','heatWave','coldSnap']}
+};
+const EVENTS_EXT={
+  locust2:{n:'🐛 蝗灾后续',d:'蝗群虽退，但留下卵窝，来年春天可能再次爆发。',choices:[
+    {n:'深翻耕作：损失 10% 粮食，-20% 蝗灾概率',act:()=>{lossRes('grain',.1);S.eventChain=S.eventChain||{};S.eventChain.locust='locust3';toast('深翻清理卵窝','ok');return true;}},
+    {n:'引入天敌：花费 200🪙，-35% 蝗灾概率',act:()=>{if(!spend(200,0))return false;S.eventChain=S.eventChain||{};S.eventChain.locust='locust3';toast('鸭群入田，生物防治','ok');return true;}}
+  ]},
+  locust3:{n:'🐛 蝗灾终局',d:'经过治理，蝗灾隐患基本解除，田间生态恢复。',choices:[
+    {n:'庆祝丰收：声望 +8，幸福 +5',act:()=>{S.fame+=8;if(D.happiness<100)D.happiness=clamp(D.happiness+5,0,100);S.eventChain=S.eventChain||{};delete S.eventChain.locust;toast('村民欢庆，蝗灾彻底结束','ok');return true;}}
+  ]},
+  floodRelief:{n:'🌊 洪水救援',d:'洪水退去，村庄受损，需紧急救灾。',choices:[
+    {n:'动用储备：损失 20% 粮食/建材，声望 +10',act:()=>{lossRes('grain',.2);lossRes('mat',.2);S.fame+=10;S.eventChain=S.eventChain||{};S.eventChain.flood='floodRebuild';toast('应急储备保住民生','ok');return true;}},
+    {n:'向上级申请：花费 500🪙，声望 +15，获救灾物资',act:()=>{if(!spend(500,0))return false;S.fame+=15;S.mat+=30;S.grain+=20;S.eventChain=S.eventChain||{};S.eventChain.flood='floodRebuild';toast('救灾物资到位','ok');return true;}}
+  ]},
+  floodRebuild:{n:'🏗️ 灾后重建',d:'基础设施受损，需全村合力重建。',choices:[
+    {n:'全民重建：建材 -30，所有建筑进度 +20%',act:()=>{S.mat=Math.max(0,(S.mat||0)-30);for(let i=0;i<N;i++){const t=S.tiles[i];if(t&&t.build>0)t.build=Math.max(0,t.build-t.time*.2);}delete S.eventChain.flood;toast('万众一心，灾后重建完成','ok');return true;}},
+    {n:'分批修缮：建材 -15，随机 3 栋建筑完成',act:()=>{S.mat=Math.max(0,(S.mat||0)-15);const cons=[];for(let i=0;i<N;i++){const t=S.tiles[i];if(t&&t.build>0)cons.push(i);}for(let k=0;k<3&&cons.length;k++){const i=cons.splice(Math.floor(Math.random()*cons.length),1)[0];S.tiles[i].build=0;}delete S.eventChain.flood;toast('重点修缮完成','ok');return true;}}
+  ]},
+  youth2:{n:'🧑‍🌾 青年创业',d:'返乡青年想办农产品电商，需要前期投入。',choices:[
+    {n:'支持电商：花费 300🪙，订单金币 +15% 持久',act:()=>{if(!spend(300,0))return false;S.villageRules=S.villageRules||{};S.villageRules.ecom=true;S.eventChain=S.eventChain||{};S.eventChain.youth='youth3';toast('电商直播带货起步','ok');return true;}},
+    {n:'办采摘园：花费 200🪙，旅游 +10%，果园产量 +10%',act:()=>{if(!spend(200,0))return false;S.villageRules=S.villageRules||{};S.villageRules.pick=true;S.eventChain=S.eventChain||{};S.eventChain.youth='youth3';toast('采摘园开业','ok');return true;}}
+  ]},
+  youth3:{n:'🌟 青年成才',d:'青年事业有成，带动村庄发展。',choices:[
+    {n:'授予荣誉：声望 +20，人口上限 +2',act:()=>{S.fame+=20;S.popBonus=(S.popBonus||0)+2;S.pop+=2;delete S.eventChain.youth;toast('青年成才，村庄添丁','ok');return true;}}
+  ]},
+  market2:{n:'📈 行情波动',d:'市场传来新消息，价格可能大幅波动。',choices:[
+    {n:'囤货待涨：加工品/种子行情 +25%',act:()=>{ensurePrices();S.prices.goods=clamp((S.prices.goods||1)+.25,.68,1.38);S.prices.seed=clamp((S.prices.seed||1)+.25,.68,1.38);S.eventChain=S.eventChain||{};S.eventChain.market='market3';toast('囤货待涨','ok');return true;}},
+    {n:'趁高抛售：全部加工品/种子 1.4 倍出售',act:()=>{const gain=Math.round((S.goods||0)*priceOf('goods')*1.4)+Math.round((S.seed||0)*priceOf('seed')*1.4);S.goods=0;S.seed=0;S.coin+=gain;S.eventChain=S.eventChain||{};S.eventChain.market='market3';toast('抛售获利 +'+gain+'🪙','ok');return true;}}
+  ]},
+  market3:{n:'📉 市场回调',d:'经过一轮波动，市场逐渐回归理性。',choices:[
+    {n:'稳健经营：行情恢复正常，声望 +5',act:()=>{ensurePrices();S.prices.goods=1;S.prices.seed=1;S.fame+=5;delete S.eventChain.market;toast('市场回归理性','ok');return true;}}
+  ]},
+  drySpell:{n:'☀️ 干旱预警',d:'气象部门预警未来可能持续干旱。',choices:[
+    {n:'提前蓄水：水权 -5，地下水位 +15',act:()=>{S.waterRights=Math.max(0,(S.waterRights||0)-5);S.waterTable=clamp((S.waterTable||80)+15,10,200);S.eventChain=S.eventChain||{};S.eventChain.climate='heatWave';toast('蓄水准备充分','ok');return true;}},
+    {n:'种耐旱作物：下季农田自动推广耐旱品种',act:()=>{S.villageRules=S.villageRules||{};S.villageRules.droughtCrop=true;S.eventChain=S.eventChain||{};S.eventChain.climate='heatWave';toast('已安排耐旱品种','ok');return true;}}
+  ]},
+  heatWave:{n:'🔥 高温热浪',d:'持续高温，作物面临枯萎风险。',choices:[
+    {n:'应急灌溉：水权 -10，损失减半',act:()=>{S.waterRights=Math.max(0,(S.waterRights||0)-10);S.weatherT=Math.max(2,S.weatherT);S.eventChain=S.eventChain||{};S.eventChain.climate='coldSnap';toast('应急灌溉缓解旱情','ok');return true;}},
+    {n:'遮阳网覆盖：建材 -20，损失减半',act:()=>{S.mat=Math.max(0,(S.mat||0)-20);S.weatherT=Math.max(2,S.weatherT);S.eventChain=S.eventChain||{};S.eventChain.climate='coldSnap';toast('遮阳网覆盖农田','ok');return true;}}
+  ]},
+  coldSnap:{n:'❄️ 寒潮来袭',d:'突降寒潮，需防冻保苗。',choices:[
+    {n:'烟熏防冻：建材 -15，农田免疫寒害',act:()=>{S.mat=Math.max(0,(S.mat||0)-15);S.villageRules=S.villageRules||{};S.villageRules.frostFree=true;delete S.eventChain.climate;toast('烟熏防冻生效','ok');return true;}},
+    {n:'温室育苗：花费 400🪙，下季育种速度 +20%',act:()=>{if(!spend(400,0))return false;S.villageRules=S.villageRules||{};S.villageRules.greenhouse=true;delete S.eventChain.climate;toast('温室育苗建成','ok');return true;}}
   ]}
 };
 const VILLAGER_DEFS=[
@@ -2278,7 +2699,33 @@ function fulfillVillager(idx){
 }
 function triggerEvent(){
   if(S.pendingEvent)return;
-  const ids=Object.keys(EVENTS),ev=EVENTS[ids[Math.floor(Math.random()*ids.length)]];
+  S.eventChain=S.eventChain||{};
+  // 优先推进进行中的事件链
+  let chainId=null,nextStage=null;
+  for(const [cid,stage] of Object.entries(S.eventChain)){
+    if(EVENT_CHAINS[cid]&&EVENT_CHAINS[cid].stages.includes(stage)){
+      const idx=EVENT_CHAINS[cid].stages.indexOf(stage);
+      if(idx>=0&&idx<EVENT_CHAINS[cid].stages.length-1){
+        chainId=cid;nextStage=EVENT_CHAINS[cid].stages[idx+1];
+        break;
+      }
+    }
+  }
+  let ev;
+  if(chainId&&Math.random()<.7){
+    ev=EVENTS_EXT[nextStage]||EVENTS[nextStage];
+    S.eventChain[chainId]=nextStage;
+  }else{
+    // 30% 概率启动新气候链
+    if(!S.eventChain.climate&&Math.random()<.3){
+      S.eventChain.climate='drySpell';
+      ev=EVENTS_EXT.drySpell;
+    }else{
+      const allIds=[...Object.keys(EVENTS)];
+      const evId=allIds[Math.floor(Math.random()*allIds.length)];
+      ev=EVENTS[evId];
+    }
+  }
   S.pendingEvent=ev.n;
   $('evTitle').textContent=ev.n;$('evText').textContent=ev.d;
   const wrap=$('evChoices');wrap.innerHTML='';
@@ -2292,20 +2739,95 @@ function triggerEvent(){
   wrap.appendChild(skip);
   openModal('modalEvent');
 }
+/* 气候趋势更新 */
+function updateClimate(){
+  S.climate=clamp((S.climate||0)+rnd(-1,1),-3,3);
+  // 气候影响天气权重
+  const bias=S.climate>0?0.15:S.climate<0?-0.15:0;
+  if(Math.random()<0.1+bias)pickWeather(true);
+}
 let taxToastAt=0;
 function advanceTerm(silent){
   S.solarTermProgress+=DAY_LEN/TERM_LEN;
   if(S.solarTermProgress>=1){
     S.solarTermProgress=0;
     S.solarTermIdx=(S.solarTermIdx+1)%24;
-    if(S.solarTermIdx===0){S.year++;rollYearTheme(silent);spawnVillagerRequest(silent);marketDividend();if(!silent)toast('🎉 新年快乐！进入第 '+S.year+' 年','ok');}
+    if(S.solarTermIdx===0){
+      S.year++;
+      rollYearTheme(silent);
+      spawnVillagerRequest(silent);
+      marketDividend();
+      updateClimate();
+      genContract(true);
+      pruneContracts();
+      tenureReview(silent);
+      if(!silent)yearReport();
+      if(!silent)toast('🎉 新年快乐！进入第 '+S.year+' 年','ok');
+    }
     if(!silent){const term=SOLAR_TERMS[S.solarTermIdx];toast('🌱 '+term.n+'：'+term.farm+' — '+term.desc,'info');}
   }
+}
+/* 任期制与 KPI 考核 */
+function tenureReview(silent){
+  if(!S.tenureStart)S.tenureStart=1;
+  const termYears=S.year-S.tenureStart;
+  if(termYears<3)return;
+  S.tenureStart=S.year;
+  const rs=villageScores();
+  const pass=rs.total>=45||rs.fame>=60||rs.eco>=50||rs.tour>=40||rs.tech>=40||rs.edu>=30;
+  if(pass){
+    S.tenurePass=(S.tenurePass||0)+1;
+    S.tenureStrikes=0;
+    const reward=200+S.tenurePass*100;
+    S.coin+=reward;S.fame+=5+S.tenurePass*2;
+    S.codex=S.codex||{};S.codex.event=S.codex.event||{};S.codex.event['tenure_pass_'+S.year]=true;
+    if(!silent)toast('🏆 任期考核通过！金币 +'+reward+'，声望 +'+(5+S.tenurePass*2),'ok');
+  }else{
+    S.tenureStrikes=(S.tenureStrikes||0)+1;
+    const penalty=100*S.tenureStrikes;
+    S.coin=Math.max(0,(S.coin||0)-penalty);
+    S.fame=Math.max(0,(S.fame||0)-5*S.tenureStrikes);
+    S.pop=Math.max(1,(S.pop||1)-S.tenureStrikes);
+    S.arrears=Math.min(30,(S.arrears||0)+S.tenureStrikes);
+    S.codex=S.codex||{};S.codex.event=S.codex.event||{};S.codex.event['tenure_fail_'+S.year]=true;
+    if(!silent)toast('⚠️ 任期考核未通过（'+S.tenureStrikes+'/3），金币 -'+penalty+'，声望 -'+5*S.tenureStrikes+'，人口 -'+S.tenureStrikes,'warn');
+    if(S.tenureStrikes>=3){
+      if(!silent)toast('📢 连续三届考核不合格，上级调研组将介入...','warn');
+      S.tenureStrikes=0;
+      S.coin=Math.max(0,(S.coin||0)-500);
+      S.fame=Math.max(0,(S.fame||0)-15);
+      S.pop=Math.max(1,(S.pop||1)-2);
+    }
+  }
+  dbSave();
+}
+function yearReport(){
+  const rs=villageScores();
+  const report={
+    year:S.year,
+    pop:S.pop,coin:S.coin,fame:S.fame,grain:S.grain,goods:S.goods,
+    scores:rs,
+    events:(S.oralHistory||[]).slice(-5),
+    tenurePass:S.tenurePass||0,tenureStrikes:S.tenureStrikes||0
+  };
+  S.annuals=S.annuals||[];
+  S.annuals.push(report);
+  if(S.annuals.length>10)S.annuals.shift();
+  const lines=[
+    '📜 第 '+S.year+' 年年度报告',
+    '人口 '+S.pop+' | 金币 '+S.coin+' | 声望 '+S.fame+' | 粮食 '+S.grain+' | 加工品 '+S.goods,
+    '评分：农业 '+rs.farm+' 旅游 '+rs.tour+' 工业 '+rs.tech+' 生态 '+rs.eco+' 声望 '+rs.fame+' 教育 '+rs.edu+' 总分 '+rs.total,
+    '任期：通过 '+(S.tenurePass||0)+' 届 | 警告 '+(S.tenureStrikes||0)+' 次'
+  ];
+  const body=lines.join('<br>');
+  $('rpBody').innerHTML=body;
+  openModal('modalReport');
 }
 function dayAdvance(silent){
   S.day=(S.day||1)+1;
   applySkinFx();
   if(!Array.isArray(S.dailyTasks)||S.dailyTaskDay!==S.day){S.dailyTaskDay=S.day;S.dailyTasks=makeDailyTasks();}
+  if(!Array.isArray(S.weeklyTasks)||S.weeklyKey!==weekKey())makeWeeklyTasks();
   const oldB=D.foodBonus||0,oldP=D.hungerPenalty||0;
   foodTick(silent);
   D.foodBonus=foodBonusOf();
@@ -2322,7 +2844,7 @@ function dayAdvance(silent){
   if(!silent&&!S.pendingEvent&&S.day>3&&Math.random()<.045*themeEventMul())triggerEvent();
   if(S.pop<=0)return;
   const gross=Math.round(S.pop*3*(.4+D.happiness/100)*(1+(S.tech.trade?.2:0))*(festName()?1.2:1));
-  const gross2=gross+Math.round(D.floorTax||0);
+  const gross2=gross+Math.round((D.floorTax||0)*(1+(D.districtBonus||0)));
   const net=gross2-D.upkeep;
   const prev=S.coin;
   S.coin=Math.max(0,S.coin+net);S.lastTax=net;
@@ -3030,7 +3552,7 @@ function renderGoal(){
   else el.textContent='🎉 主线目标全部完成，继续打造你的美丽乡村';
   const hint=$('hint');if(hint)hint.textContent=TIPS[Math.min(S.qi,TIPS.length-1)];
 }
-const TABS=[['info','详情'],['orders','订单'],['quests','任务'],['meta','传承'],['market','证市'],['skin','外观'],['tech','科技'],['land','拓荒'],['farm','农事'],['seed','种业'],['tour','旅游'],['custom','自定义'],['idle','挂机'],['city','城建']];
+const TABS=[['info','详情'],['orders','订单'],['quests','任务'],['meta','传承'],['market','证市'],['skin','外观'],['tech','科技'],['land','拓荒'],['farm','农事'],['seed','种业'],['tour','旅游'],['custom','自定义'],['idle','挂机'],['city','城建'],['codex','图鉴'],['challenge','挑战']];
 function renderTabs(){
   const wrap=$('sideTabs');if(!wrap)return;
   const scroll=wrap.scrollLeft||0;
@@ -3099,6 +3621,8 @@ function renderSide(){
   else if(S.sideTab==='tour')h=renderTour();
   else if(S.sideTab==='custom')h=renderCustom();
   else if(S.sideTab==='idle')h=renderIdle();
+  else if(S.sideTab==='codex')h=renderCodex();
+  else if(S.sideTab==='challenge')h=renderChallenge();
   else h=renderCity();
   el.innerHTML=h;el.scrollTop=st;
 }
@@ -3254,6 +3778,29 @@ function renderOrders(){
     h+='</div>';
   });
   h+='<p class="mut">完成订单可积累声望，声望升级会解锁更高级建筑。订单价格会随集市行情浮动。</p>';
+  /* 长期合约 */
+  h+='<div class="hr"></div><h4>📜 长期合约</h4>';
+  if(!S.contracts||!S.contracts.length)h+='<p class="mut">暂无长期合约，每年或新开局会自动生成。完成合约可获得更高声望与金币。</p>';
+  else S.contracts.forEach((c,i)=>{
+    const have=S[c.res]||0,ok=have>=c.amt,expired=S.day>c.deadline;
+    h+='<div class="card'+(expired?'':' hi')+'"><div class="row"><span>'+resHtml(c.res)+' ×'+c.amt+'</span><b style="color:'+(expired?'var(--red)':ok?'var(--green)':'var(--red)')+'">'+(expired?'已逾期':ok?'可交付':'库存 '+have)+'</b></div>';
+    h+='<div class="mut">截止 '+c.deadline+' 天 · 品质 '+qualityName(c.res)+'</div>';
+    h+='<div class="row"><span class="mut">剩 '+Math.max(0,c.deadline-S.day)+' 天</span><b>+'+c.coin+'🪙 +'+c.fame+'⭐</b></div>';
+    h+=btn(expired?'已逾期':ok?'✅ 履约':'库存不足','deliverContract',i,expired?'':ok?'pri':'');
+    h+='</div>';
+  });
+  /* 每周任务 */
+  makeWeeklyTasks();
+  h+='<div class="hr"></div><h4>📅 每周挑战</h4>';
+  if(!S.weeklyTasks||!S.weeklyTasks.length)h+='<p class="mut">暂无周任务，下周一刷新。</p>';
+  else S.weeklyTasks.forEach((t,i)=>{
+    const pr=taskProgress(t),ok=pr>=t.need;
+    h+='<div class="card'+(t.claimed?'':' hi')+'"><div class="row"><span>'+(t.claimed?'✅ ':'')+t.n+'</span><b>'+pr+'/'+t.need+'</b></div>';
+    h+='<div class="mut">奖励：'+rwText(t.rw)+'</div>';
+    if(!t.claimed)h+=btn(ok?'领取奖励':'进行中','claimWeekly',i,ok?'pri':'');
+    h+='</div>';
+  });
+  /* 集市行情 */
   ensurePrices();
   h+='<div class="hr"></div><h4>🏪 集市行情</h4>';
   h+='<div class="mut">行情每日波动，建集市可全价出售，否则只有 80% 价格。工业品与自定义产物也能在这里出售。</div>';
@@ -3456,6 +4003,27 @@ function renderSeed(){
     else h+='<div class="tag ok">已选育</div>';
     h+='</div>';
   }
+  h+='<div class="hr"></div><h4>🧬 杂交选育</h4>';
+  h+='<p class="mut">选择两个已选育品种，消耗 16🌱 + 500🪙，后代有几率继承双亲性状并提升代数。需育种试验站。</p>';
+  const allVars=Object.keys(S.seedVarieties||{});
+  if(allVars.length>=2){
+    const a=S.breedPick?S.breedPick[0]:null,b=S.breedPick?S.breedPick[1]:null;
+    h+='<div class="row"><span>亲本 A</span><b>'+(a?esc(S.seedVarieties[a].name):'未选择')+'</b></div>';
+    h+='<div class="row"><span>亲本 B</span><b>'+(b?esc(S.seedVarieties[b].name):'未选择')+'</b></div>';
+    if(a&&b){
+      const va=S.seedVarieties[a],vb=S.seedVarieties[b];
+      const allT=[...new Set([...(va.traits||[]),...(vb.traits||[])])];
+      const preview=allT.length?allT.map(t=>{const td=TRAIT_DEFS[t];return td?td.ic+' '+td.n:t;}).join('、'):'无特殊性状';
+      h+='<div class="mut">预期可能继承：'+preview+' · 代数 '+(Math.max(va.generation||1,vb.generation||1)+1)+'</div>';
+    }
+    h+='<div class="btnRow">';
+    for(const id of allVars){
+      const va=S.seedVarieties[id];
+      h+=btn((a===id?'✓ ':'')+va.name,'pickBreed',id,'small');
+    }
+    h+='</div>';
+    if(a&&b&&a!==b)h+=btn('🧬 开始杂交','crossBreed','cross','pri');
+  }else h+='<p class="mut">至少需要两个已选育品种才能杂交。</p>';
   return h;
 }
 function renderTour(){
@@ -3638,31 +4206,44 @@ function renderMarket(){
 function renderSkin(){
   const cur=activeSkin(),featured=featuredSkin();
   let h='<h3>✨ 村庄外观</h3>';
-  h+='<p class="mut">外观均为限时体验，到期后自动恢复原貌；想继续展示需要续费。稀有度越高，持续天数越短、续费越贵。</p>';
+  h+='<p class="mut">外观可永久收藏：支付 2 倍价格即可永久拥有，随时免费启用。未收藏的外观为限时租用，到期需续费。</p>';
   if(cur){
     const left=Math.max(0,cur.expires-S.day);
-    h+='<div class="card hi"><div class="row"><span>'+cur.ic+' '+cur.n+'（'+RARITY_NAME[cur.rarity]+'）</span><b>剩 '+left+' 天</b></div>';
-    h+='<div class="mut">到期日：第 '+cur.expires+' 年/日 · 当前正在展示</div>';
-    h+='<div class="btnRow">'+btn('续费 '+cur.days+' 天（'+skinCost(cur,true,1)+'🪙）','skinbuy',cur.id+':1','pri small')+btn('续费 3 期（'+skinCost(cur,true,3)+'🪙）','skinbuy',cur.id+':3','small')+btn('卸下','skinoff',null,'small')+'</div></div>';
-    if(left<=3)h+='<div class="tag bad">即将到期，请及时续费</div>';
+    const perm=!!(S.skinPerm&&S.skinPerm[cur.id]);
+    h+='<div class="card hi"><div class="row"><span>'+cur.ic+' '+cur.n+(perm?' 🏆':'')+'（'+RARITY_NAME[cur.rarity]+'）</span><b>'+(perm?'永久拥有':'剩 '+left+' 天')+'</b></div>';
+    h+='<div class="mut">'+(perm?'已永久收藏':'到期日：第 '+cur.expires+' 年/日')+' · 当前正在展示</div>';
+    if(!perm){
+      h+='<div class="btnRow">'+btn('续费 '+cur.days+' 天（'+skinCost(cur,true,1)+'🪙）','skinbuy',cur.id+':1','pri small')+btn('续费 3 期（'+skinCost(cur,true,3)+'🪙）','skinbuy',cur.id+':3','small')+btn('永久收藏（'+cur.price*2+'🪙）','unlockSkin',cur.id+':1','small')+btn('卸下','skinoff',null,'small')+'</div></div>';
+      if(left<=3)h+='<div class="tag bad">即将到期，请及时续费或永久收藏</div>';
+    }else{
+      h+='<div class="btnRow">'+btn('卸下','skinoff',null,'small')+'</div></div>';
+    }
   }else if(S.skin&&S.skin.id){
     const def=skinDef(S.skin.id);
-    h+='<div class="card"><div class="row"><span>'+(def?def.ic+' '+def.n:'外观')+'</span><b class="mut">已到期</b></div>'+btn('续费重新展示','skinbuy',S.skin.id+':1','pri')+'</div>';
+    h+='<div class="card"><div class="row"><span>'+(def?def.ic+' '+def.n:'外观')+'</span><b class="mut">已到期</b></div>'+btn('续费重新展示','skinbuy',S.skin.id+':1','pri')+btn('永久收藏（'+def.price*2+'🪙）','unlockSkin',def.id+':1','small')+'</div>';
   }else h+='<p class="mut">当前未使用外观，村庄保持原貌。</p>';
   h+='<div class="hr"></div><h4>🛍️ 外观商店</h4>';
   if(featured){
-    const ok=skinReqOk(featured),owned=!!(S.skinOwned&&S.skinOwned[featured.id]);
-    h+='<div class="card hi"><div class="row"><span>🌟 本年度限定：'+featured.ic+' '+featured.n+'</span><b>'+RARITY_NAME[featured.rarity]+' · 8 折</b></div>';
-    h+='<div class="mut">'+featured.d+' · '+featured.days+' 天/期</div>';
-    h+=ok?btn((owned?'续费':'购买')+'（'+skinCost(featured,owned,1)+'🪙）','skinbuy',featured.id+':1','pri small'):'<div class="tag bad">需更高声望等级</div>';
+    const ok=skinReqOk(featured),owned=!!(S.skinOwned&&S.skinOwned[featured.id]),perm=!!(S.skinPerm&&S.skinPerm[featured.id]);
+    h+='<div class="card hi"><div class="row"><span>🌟 本年度限定：'+featured.ic+' '+featured.n+(perm?' 🏆':'')+'</span><b>'+RARITY_NAME[featured.rarity]+' · 8 折</b></div>';
+    h+='<div class="mut">'+featured.d+' · '+featured.days+' 天/期 · '+(perm?'已永久收藏':(owned?'已拥有':'未拥有'))+'</div>';
+    if(perm)h+='<div class="btnRow">'+btn('启用（免费）','skinbuy',featured.id+':12','pri small')+'</div>';
+    else h+=ok?btn((owned?'续费/启用':'购买')+'（'+skinCost(featured,owned,1)+'🪙）','skinbuy',featured.id+':1','pri small')+btn('永久收藏（'+featured.price*2+'🪙）','unlockSkin',featured.id+':1','small'):'<div class="tag bad">需更高声望等级</div>';
     h+='</div>';
   }
   for(const def of SKINS){
-    const owned=!!(S.skinOwned&&S.skinOwned[def.id]),ok=skinReqOk(def);
-    h+='<div class="card"><div class="row"><span>'+def.ic+' '+def.n+'</span><b>'+RARITY_NAME[def.rarity]+' · '+def.days+' 天</b></div>';
-    h+='<div class="mut">'+def.d+' · 购买 '+def.price+'🪙 / 续费 '+def.renew+'🪙</div>';
+    const owned=!!(S.skinOwned&&S.skinOwned[def.id]),perm=!!(S.skinPerm&&S.skinPerm[def.id]),ok=skinReqOk(def);
+    h+='<div class="card"><div class="row"><span>'+def.ic+' '+def.n+(perm?' 🏆':'')+'</span><b>'+RARITY_NAME[def.rarity]+' · '+def.days+' 天</b></div>';
+    h+='<div class="mut">'+def.d+' · '+(perm?'已永久收藏':(owned?'已拥有':'未拥有'))+' · 购买 '+def.price+'🪙 / 续费 '+def.renew+'🪙</div>';
     if(!ok)h+='<div class="tag bad">需 '+({rare:'Lv.4',epic:'Lv.6',legendary:'Lv.8'}[def.rarity]||'')+' 声望</div>';
-    else h+=btn(owned?'启用/续费 '+def.days+' 天（'+skinCost(def,true,1)+'🪙）':'购买 '+def.days+' 天（'+def.price+'🪙）','skinbuy',def.id+':1',owned?'pri small':'small');
+else{
+      if(perm)h+='<div class="btnRow">'+btn('启用（免费）','skinbuy',def.id+':12','pri small')+'</div>';
+      else{
+        const label=owned?'启用/续费 '+def.days+' 天（'+skinCost(def,true,1)+'🪙)':'购买 '+def.days+' 天（'+def.price+'🪙)';
+        const cls=owned?'pri small':'small';
+        h+=btn(label,'skinbuy',def.id+':1',cls)+btn('永久收藏（'+def.price*2+'🪙)','unlockSkin',def.id+':1','small');
+      }
+    }
     h+='</div>';
   }
   return h;
@@ -3919,8 +4500,33 @@ function breed(id){
   if(!spend(Math.round(d.cost*inputPriceMul()),0))return;
   S.seed-=d.seed;
   S.seedBank[id]=true;
-  S.seedVarieties[id]={name:d.name,trait:d.trait,purity:95,generation:1};
-  toast('🌱 育种成功：'+d.name+' · '+d.trait,'ok');sfx('level');dbSave();renderSide();syncHUD();
+  const traits=[];
+  if(/高产|增产|产量/.test(d.trait))traits.push('highYield');
+  if(/抗旱|耐旱/.test(d.trait))traits.push('drought');
+  if(/优质|品质/.test(d.trait))traits.push('quality');
+  if(/早熟|缩短|周期/.test(d.trait))traits.push('early');
+  if(/抗病|病虫/.test(d.trait))traits.push('disease');
+  S.seedVarieties[id]={name:d.name,trait:d.trait,purity:95,generation:1,traits:traits};
+  toast('🌱 育种成功：'+d.name+' · '+d.trait+(traits.length?' ['+traitText(traits)+']':''),'ok');sfx('level');dbSave();renderSide();syncHUD();
+}
+function crossBreed(aId,bId){
+  const va=S.seedVarieties[aId],vb=S.seedVarieties[bId];
+  if(!va||!vb){toast('请选择两个已有品种','warn');return;}
+  if(!hasB('breedingStation')){toast('需要育种试验站','warn');return;}
+  if((S.seed||0)<16){toast('种子不足，需要 16 🌱','warn');return;}
+  if(!spend(500,0))return;
+  S.seed-=16;
+  const allTraits=[...new Set([...(va.traits||[]),...(vb.traits||[])])];
+  const childTraits=[];
+  for(const t of allTraits)if(Math.random()<.7)childTraits.push(t);
+  if(childTraits.length===0&&allTraits.length>0)childTraits.push(allTraits[0]);
+  const gen=Math.max(va.generation||1,vb.generation||1)+1;
+  const name=(va.name.slice(0,2)+vb.name.slice(-2)+'系').slice(0,12);
+  const id='u_x'+(++S.customSeedSeq);
+  S.seedVarieties[id]={name:name,trait:traitText(childTraits)||'杂交特性',purity:90,generation:gen,traits:childTraits};
+  S.customSeeds.push({id:id,name:name,trait:traitText(childTraits)||'杂交特性'});
+  S.stats.breeds=(S.stats.breeds||0)+1;
+  toast('🧬 杂交选育成功：'+name+' · '+traitText(childTraits)+'（第'+gen+'代）','ok');sfx('level');dbSave();renderSide();syncHUD();
 }
 function saveName(){
   const id=$('cnTarget').value,nm=cleanName($('cnName').value),ic=$('cnIcon').value.trim().slice(0,4);
@@ -4077,11 +4683,31 @@ $('sideBody').addEventListener('click',e=>{
   else if(act==='delBuild')deleteCustomBuild(b.dataset.i);
   else if(act==='addSeed')addSeed();
   else if(act==='delSeed')deleteCustomSeed(b.dataset.i);
+  else if(act==='pickBreed'){
+    const id=b.dataset.i;
+    if(!S.breedPick)S.breedPick=[];
+    if(S.breedPick.indexOf(id)>=0){S.breedPick=S.breedPick.filter(x=>x!==id);}
+    else if(S.breedPick.length<2)S.breedPick.push(id);
+    else S.breedPick=[id];
+    renderSide();syncHUD();
+  }
+  else if(act==='crossBreed'){crossBreed();}
   else if(act==='pickEmoji'){
     const p=String(b.dataset.i).split(':'),el=p[0]&&$(p[0]);
     if(el&&p[1]){el.value=p[1];customDraft[p[0]]=p[1];toast('已选择 '+p[1],'info');}
   }
   else if(act==='deliver')deliver(i);
+  else if(act==='deliverContract')deliverContract(i);
+  else if(act==='claimWeekly')claimWeekly(i);
+  else if(act==='startChallenge')startChallenge();
+  else if(act==='endChallenge'){
+    const win=b.dataset.i==='win';
+    endChallenge(win);
+  }
+  else if(act==='openVisit')openVisitModal();
+  else if(act==='unlockSkin'){
+    const p=String(b.dataset.i).split(':');unlockSkin(p[0]);
+  }
   else if(act==='tech')buyTech(b.dataset.i);
   renderSide();syncHUD();
 });
@@ -4102,6 +4728,9 @@ document.querySelectorAll('.modal').forEach(m=>{
 });
 $('hClose').onclick=()=>closeModals();
 $('mClose').onclick=()=>closeModals();
+$('rcSkip').onclick=skipRunCard;
+$('rpClose').onclick=()=>closeModals();
+$('vsClose').onclick=()=>closeModals();
 $('mHelp').onclick=()=>openModal('modalHelp');
 $('mSave').onclick=()=>{dbSave();toast('💾 已保存到本机','ok');};
 $('mMute').onclick=()=>{S.mute=!S.mute;$('mMute').textContent=S.mute?'🔇 音效关':'🔊 音效开';toast(S.mute?'已关闭音效':'已开启音效','info');dbSave();};
@@ -4402,7 +5031,22 @@ function applySave(d){
   S.villagers=Array.isArray(src.villagers)?src.villagers.filter(v=>v&&villagerDef(v.vid)).map(v=>({vid:v.vid,res:v.res,amt:Math.max(0,Math.floor(num(v.amt,0))),coin:Math.max(0,Math.floor(num(v.coin,0))),fame:Math.max(0,Math.floor(num(v.fame,0))),mat:Math.max(0,Math.floor(num(v.mat,0))),left:Math.max(0,Math.floor(num(v.left,0))),d:typeof v.d==='string'?v.d.slice(0,80):''})).slice(0,3):[];
   ensureMarket();
   S.skinOwned=(src.skinOwned&&typeof src.skinOwned==='object')?src.skinOwned:{};
+  S.skinPerm=(src.skinPerm&&typeof src.skinPerm==='object')?src.skinPerm:{};
   S.skin=(src.skin&&skinDef(src.skin.id))?{id:src.skin.id,expires:Math.max(0,Math.floor(num(src.skin.expires,0)))}:{id:null,expires:0};
+  S.runCards=Array.isArray(src.runCards)?src.runCards.slice():[];
+  S.pendingCards=Array.isArray(src.pendingCards)?src.pendingCards.slice():[];
+  S.tenureStart=Math.max(1,Math.floor(num(src.tenureStart,1)));
+  S.tenureStrikes=clamp(Math.floor(num(src.tenureStrikes,0)),0,3);
+  S.tenurePass=Math.max(0,Math.floor(num(src.tenurePass,0)));
+  S.climate=clamp(Math.floor(num(src.climate,0)),-3,3);
+  S.eventChain=(src.eventChain&&typeof src.eventChain==='object')?src.eventChain:{};
+  S.contracts=Array.isArray(src.contracts)?src.contracts.filter(c=>c&&c.id!=null):[];
+  S.contractSeq=Math.max(0,Math.floor(num(src.contractSeq,0)));
+  S.weeklyKey=typeof src.weeklyKey==='string'?src.weeklyKey:'';
+  S.weeklyTasks=Array.isArray(src.weeklyTasks)?src.weeklyTasks:makeWeeklyTasks();
+  S.codex=(src.codex&&typeof src.codex==='object')?src.codex:{build:{},res:{},landmark:{},event:{},skin:{},card:{}};
+  S.annuals=Array.isArray(src.annuals)?src.annuals.slice():[];
+  S.challenge=(src.challenge&&typeof src.challenge==='object')?src.challenge:{seed:0,active:false,best:0,target:0,startDay:0,startYear:1};
   refreshForecast();
   CAM.tz=CAM.z=clamp(num(src.zoom,1),.35,2.2);
   CAM.tx=num(src.camX,(START.x+START.w/2)*TILE);
@@ -4466,7 +5110,7 @@ document.addEventListener('visibilitychange',()=>{
 });
 window.addEventListener('pagehide',dbSave);
 window.addEventListener('beforeunload',dbSave);
-window.__xz={get S(){return S;},get D(){return D;},get CAM(){return CAM;},get META(){return META;},get BOARD(){return BOARD;},get dims(){return {CW,CH,N,offX,offY};},get view(){return {VW,VH,scale:VIEW.scale,ox:VIEW.ox,oy:VIEW.oy};},b2i,i2x,i2y,getSoil,canPlaceRect,footOf,tileAnchor,townFloorCost,rateParts,recalc,flushIncremental,simulateConstruction,collectAll,place,demolish,upgrade,addFloor,applySave,offlineGain,genOrder,hasProduced,isTradeable,allResKeys,dayAdvance,advanceTerm,certReqOk,techMul,resize,renderInfo,renderSide,setTab,yearTheme,themeProdMul,themePriceMul,themeTourMul,rollYearTheme,metaLevel,metaProdMul,buyMetaUpgrade,prestigeInfo,performPrestige,doPrestige,spawnVillagerRequest,fulfillVillager,shareVillage,villageCard,loadBoard,buildVillageProject,holdFestival,payPromotion,promoteInfo,fameLevel,fameDonation,dividendCost,payDividend,MARKET_DEFS,marketDef,ensureMarket,marketTick,marketDividend,marketValue,buyShares,sellShares,expandCost,festivalCost,inputPriceMul,SKINS,skinDef,featuredSkin,skinReqOk,activeSkin,skinCost,activateSkin,removeSkin,skinCat,applySkinFx};
+window.__xz={get S(){return S;},get D(){return D;},get CAM(){return CAM;},get META(){return META;},get BOARD(){return BOARD;},get dims(){return {CW,CH,N,offX,offY};},get view(){return {VW,VH,scale:VIEW.scale,ox:VIEW.ox,oy:VIEW.oy};},b2i,i2x,i2y,getSoil,canPlaceRect,footOf,tileAnchor,townFloorCost,rateParts,recalc,flushIncremental,simulateConstruction,collectAll,place,demolish,upgrade,addFloor,applySave,offlineGain,genOrder,hasProduced,isTradeable,allResKeys,dayAdvance,advanceTerm,certReqOk,techMul,resize,renderInfo,renderSide,setTab,yearTheme,themeProdMul,themePriceMul,themeTourMul,rollYearTheme,metaLevel,metaProdMul,metaBranchMul,buyMetaUpgrade,prestigeInfo,performPrestige,doPrestige,spawnVillagerRequest,fulfillVillager,shareVillage,villageCard,loadBoard,buildVillageProject,holdFestival,payPromotion,promoteInfo,fameLevel,fameDonation,dividendCost,payDividend,MARKET_DEFS,marketDef,ensureMarket,marketTick,marketDividend,marketValue,buyShares,sellShares,expandCost,festivalCost,inputPriceMul,SKINS,skinDef,featuredSkin,skinReqOk,activeSkin,skinCost,activateSkin,removeSkin,unlockSkin,skinCat,applySkinFx,runCardMul,rollRunCards,chooseRunCard,genContract,deliverContract,pruneContracts,qualityTier,qualityMul,qualityName,traitMul,traitText,crossBreed,codexUnlock,codexCount,renderCodex,startChallenge,endChallenge,getChallengeBoard,snapshotCode,visitVillage,openVisitModal,tenureReview,yearReport,makeDailyTasks,makeWeeklyTasks,claimTask,claimWeekly};
 boot();
 })();
 </script>
