@@ -260,6 +260,7 @@ background:rgba(10,18,12,.72);border:1px solid var(--gold);color:var(--gold2);po
     <button class="btn" id="mHelp">📖 玩法说明</button>
     <button class="btn" id="mExport">📤 导出存档</button>
     <button class="btn" id="mImport">📥 导入存档</button>
+    <button class="btn" id="mRecover">🕰️ 找回本地旧存档</button>
   </div>
   <textarea id="saveBox" spellcheck="false" placeholder="导出后存档会显示在这里；也可以粘贴存档后点击「导入存档」。"></textarea>
   <div class="grid2">
@@ -269,6 +270,23 @@ background:rgba(10,18,12,.72);border:1px solid var(--gold);color:var(--gold2);po
   <div class="hr"></div>
   <p class="mut">版本 2 · 自动保存 + 离线收益 + 导出备份。所有数据仅保存在本机。</p>
   <button class="btn" id="mClose">关闭</button>
+</div></div>
+<div class="modal" id="modalLoadErr"><div class="mBox" style="max-width:560px">
+  <h2>⚠️ 存档载入异常</h2>
+  <div id="leBody"></div>
+  <div class="btnRow" style="margin-top:10px">
+    <button class="btn pri" id="leRestore">尝试备份恢复</button>
+    <button class="btn" id="leExport">导出原始存档</button>
+    <button class="btn small" id="leClose">关闭</button>
+  </div>
+</div></div>
+<div class="modal" id="modalAltSave"><div class="mBox" style="max-width:520px">
+  <h2>🕰️ 发现另一份本地存档</h2>
+  <div id="alBody"></div>
+  <div class="btnRow" style="margin-top:10px">
+    <button class="btn pri" id="alRestore">恢复这份存档</button>
+    <button class="btn small" id="alKeep">保留当前</button>
+  </div>
 </div></div>
 <div class="modal" id="modalEvent"><div class="mBox" style="max-width:520px">
   <h2 id="evTitle">事件</h2>
@@ -1411,6 +1429,31 @@ function unpackRLE(str,n,def){
   }
   return arr;
 }
+/* 存档安全：读取失败时隔离写入，绝不覆盖原存档 */
+let saveKey='main',lsKey='tiaoqi-xiangzhang';
+const BACKUP_KEY='tiaoqi-xiangzhang-backup';
+let loadHadError=false;
+function quarantineSave(){
+  saveKey='main-quarantine';lsKey='tiaoqi-xiangzhang-quarantine';
+  try{localStorage.setItem(BACKUP_KEY,localStorage.getItem('tiaoqi-xiangzhang')||'');}catch(e){}
+}
+function restoreFromBackup(){
+  let raw=null;
+  try{raw=localStorage.getItem(BACKUP_KEY);}catch(e){}
+  if(!raw){toast('没有可用的备份','warn');return false;}
+  let data=null;try{data=JSON.parse(raw);}catch(e){}
+  if(!data){toast('备份数据损坏','warn');return false;}
+  try{
+    if(applySave(data)){
+      saveKey='main';lsKey='tiaoqi-xiangzhang';loadHadError=false;
+      dbSave();
+      toast('✅ 已从备份恢复','ok');
+      renderTabs();renderSide();syncHUD();applySkinFx();
+      return true;
+    }
+  }catch(e){console.error('备份恢复失败',e);}
+  toast('备份恢复失败','warn');return false;
+}
 function serialize(){
   S.cw=CW;S.ch=CH;S.offX=offX;S.offY=offY;
   S.camX=CAM.tx;S.camY=CAM.ty;S.zoom=CAM.tz;S.v=8;S.lastSave=Date.now();
@@ -1438,29 +1481,30 @@ function dbSave(){
   const data=serialize();
   let done=false;
   if(db){try{
-    const t=db.transaction('save','readwrite'),req=t.objectStore('save').put(data,'main');
+    const t=db.transaction('save','readwrite'),req=t.objectStore('save').put(data,saveKey);
     req.onsuccess=()=>{done=true;saveErrCount=0;};
     const fail=()=>{
       if(done)return;done=true;
-      try{localStorage.setItem('tiaoqi-xiangzhang',data);saveErrCount=0;}
+      try{localStorage.setItem(lsKey,data);saveErrCount=0;}
       catch(e){saveFail();}
     };
     req.onerror=fail;t.onerror=fail;t.onabort=fail;
     return;
   }catch(e){}}
-  try{localStorage.setItem('tiaoqi-xiangzhang',data);saveErrCount=0;}
+  try{localStorage.setItem(lsKey,data);saveErrCount=0;}
   catch(e){saveFail();}
 }
-function dbLoad(cb){
-  const fromLS=()=>{
-    try{const v=localStorage.getItem('tiaoqi-xiangzhang');if(v){cb(JSON.parse(v));return;}}catch(e){}
-    cb(null);
-  };
+/* 只返回原始字符串（或 null），解析与应用交由调用方统一 try/catch，避免加载异常被吞后误开新档 */
+function dbLoad(cb,key,lskey){
+  key=key||'main';lskey=lskey||'tiaoqi-xiangzhang';
+  let delivered=false;
+  const deliver=raw=>{if(delivered)return;delivered=true;cb(typeof raw==='string'?raw:null);};
+  const fromLS=()=>{try{deliver(localStorage.getItem(lskey));}catch(e){deliver(null);}};
   if(db){
     try{
-      const t=db.transaction('save','readonly'),r=t.objectStore('save').get('main');
-      r.onsuccess=()=>{if(r.result){try{cb(JSON.parse(r.result));return;}catch(e){}}fromLS();};
-      r.onerror=()=>fromLS();
+      const t=db.transaction('save','readonly'),r=t.objectStore('save').get(key);
+      r.onsuccess=()=>{if(typeof r.result==='string'&&r.result)deliver(r.result);else fromLS();};
+      r.onerror=fromLS;
     }catch(e){fromLS();}
   }else fromLS();
 }
@@ -1649,25 +1693,25 @@ function finalizeDerived(){
   D.scenic=clamp(Math.round(D.scenicBuild+waterTiles*.12+forestTiles*.08-polluted*.18+(hasProject('qinling')?10:0)+(hasVillageProject('beauty')?8:0)+(hasVillageProject('eco')?12:0)+(hasVillageProject('metropolis')?15:0)+(hasVillageProject('archway')?20:0)+(hasVillageProject('garden')?30:0)+(hasVillageProject('ancestral')?40:0)),0,100);
   /* 街区主题加成：相邻城市建筑簇 */
   let districtBonus=0;
-  const cityTiles=[];
-  for(const i of homes){
+  const citySet=new Set();
+  for(const i of active){
     const t=S.tiles[i];if(!t||!B[t.b])continue;
-    const d=B[t.b];if(d.cat==='city'||d.cat==='seed')cityTiles.push(i);
+    const d=B[t.b];if(d.cat==='city'||d.cat==='seed')citySet.add(i);
   }
-  const visited=new Set();
-  for(const i of cityTiles){
-    if(visited.has(i))continue;
-    const cluster=[i];visited.add(i);
-    for(let k=0;k<cluster.length;k++){
-      const ci=cluster[k];
-      for(const ni of adj4(ci)){
-        if(cityTiles.includes(ni)&&!visited.has(ni)){
-          visited.add(ni);cluster.push(ni);
-        }
+  if(citySet.size>=3){
+    const visited=new Set();
+    for(const i of citySet){
+      if(visited.has(i))continue;
+      let size=0;const stack=[i];visited.add(i);
+      while(stack.length){
+        const ci=stack.pop();size++;
+        const x=i2x(ci),y=i2y(ci);
+        if(x>offX){const n=ci-1;if(citySet.has(n)&&!visited.has(n)){visited.add(n);stack.push(n);}}
+        if(x<offX+CW-1){const n=ci+1;if(citySet.has(n)&&!visited.has(n)){visited.add(n);stack.push(n);}}
+        if(y>offY){const n=ci-CW;if(citySet.has(n)&&!visited.has(n)){visited.add(n);stack.push(n);}}
+        if(y<offY+CH-1){const n=ci+CW;if(citySet.has(n)&&!visited.has(n)){visited.add(n);stack.push(n);}}
       }
-    }
-    if(cluster.length>=3){
-      districtBonus+=Math.min(.1,(cluster.length-2)*.02);
+      if(size>=3)districtBonus+=Math.min(.1,(size-2)*.02);
     }
   }
   D.districtBonus=clamp(districtBonus,0,.3);
@@ -4731,6 +4775,19 @@ $('mClose').onclick=()=>closeModals();
 $('rcSkip').onclick=skipRunCard;
 $('rpClose').onclick=()=>closeModals();
 $('vsClose').onclick=()=>closeModals();
+$('leRestore').onclick=()=>{try{restoreFromBackup();}catch(e){console.error(e);}};
+$('leExport').onclick=()=>{
+  const raw=window.__xzRawSave||'';
+  if(!raw){toast('没有可导出的原始存档','warn');return;}
+  openModal('modalMenu');
+  $('saveBox').value=raw;
+  try{$('saveBox').select();document.execCommand('copy');toast('📤 原始存档已复制，请妥善保存','ok');}
+  catch(e){toast('📤 原始存档已放入文本框，请手动复制','info');}
+};
+$('leClose').onclick=()=>closeModals();
+$('alRestore').onclick=()=>{const raw=window.__xzAltRaw||'';if(raw&&restoreFromRaw(raw))closeModals();};
+$('alKeep').onclick=()=>closeModals();
+$('mRecover').onclick=()=>openAltSaveFromLS();
 $('mHelp').onclick=()=>openModal('modalHelp');
 $('mSave').onclick=()=>{dbSave();toast('💾 已保存到本机','ok');};
 $('mMute').onclick=()=>{S.mute=!S.mute;$('mMute').textContent=S.mute?'🔇 音效关':'🔊 音效开';toast(S.mute?'已关闭音效':'已开启音效','info');dbSave();};
@@ -5076,24 +5133,124 @@ function frame(now){
   if(saveT>12){saveT=0;dbSave();}
   requestAnimationFrame(frame);
 }
+function finishBoot(had,showHelp){
+  S.paused=false;
+  if(!Array.isArray(S.fog))S.fog=new Array(N).fill(0);
+  reveal(14,11,12);
+  CAM.x=CAM.tx;CAM.y=CAM.ty;CAM.z=CAM.tz;
+  syncHUD();applySkinFx();renderTabs();renderSide();updateToolChip();
+  $('mMute').textContent=S.mute?'🔇 音效关':'🔊 音效开';
+  $('mMusic').textContent=S.music?'🎵 音乐开':'🎵 音乐关';
+  if(had)dbSave();
+  else if(showHelp!==false)openModal('modalHelp');
+}
+/* 从任意原始字符串恢复存档（用于找回浏览器里残留的另一份存档） */
+function restoreFromRaw(raw){
+  let d=null;try{d=JSON.parse(raw);}catch(e){}
+  if(!d||typeof d!=='object'){toast('该存档无法解析','warn');return false;}
+  try{
+    if(applySave(d)){
+      saveKey='main';lsKey='tiaoqi-xiangzhang';loadHadError=false;
+      dbSave();
+      renderTabs();renderSide();syncHUD();applySkinFx();updateToolChip();
+      toast('✅ 已恢复存档','ok');
+      return true;
+    }
+  }catch(e){console.error('恢复存档失败',e);}
+  toast('恢复存档失败','warn');return false;
+}
+function openAltSaveFromLS(){
+  let lsRaw=null;try{lsRaw=localStorage.getItem('tiaoqi-xiangzhang');}catch(e){}
+  if(!lsRaw){toast('本地没有另一份备份存档','info');return;}
+  let d=null;try{d=JSON.parse(lsRaw);}catch(e){}
+  if(!d||typeof d!=='object'){toast('本地备份存档已损坏','warn');return;}
+  try{window.__xzAltRaw=lsRaw;}catch(e){}
+  const body=$('alBody');
+  if(body)body.innerHTML='本地备份存档：<br><b>第 '+(d.year||1)+' 年 · 人口 '+(d.pop||0)+' · 金币 '+Math.floor(d.coin||0)+' · 声望 '+(d.fame||0)+' · 建筑 '+(Array.isArray(d.tiles)?d.tiles.filter(Boolean).length:Object.keys(d.tilesSparse||{}).length)+'</b><br>点击「恢复这份存档」将覆盖当前进度。';
+  openModal('modalAltSave');
+}
+function progressScore(d){
+  if(!d||typeof d!=='object')return -1;
+  return (Math.max(1,d.year||1))*100000+(d.pop||0)*2000+Math.max(0,d.fame||0)+Math.min(99999,Math.floor((d.coin||0)/10));
+}
+let recoveryOffered=false;
+function maybeOfferLocalRecovery(usedRaw){
+  if(recoveryOffered)return;recoveryOffered=true;
+  let lsRaw=null;try{lsRaw=localStorage.getItem('tiaoqi-xiangzhang');}catch(e){}
+  if(!lsRaw||lsRaw===usedRaw)return;
+  let d=null;try{d=JSON.parse(lsRaw);}catch(e){return;}
+  if(!d||typeof d!=='object')return;
+  if(isFinite(+d.v)&&(+d.v)<3)return;
+  let keep=-1;try{keep=usedRaw?progressScore(JSON.parse(usedRaw)):progressScore(S);}catch(e){keep=progressScore(S);}
+  const alt=progressScore(d);
+  if(alt<=keep+50)return;
+  try{window.__xzAltRaw=lsRaw;}catch(e){}
+  const body=$('alBody');
+  if(body)body.innerHTML='浏览器里还保留着另一份村庄存档：<br><b>第 '+(d.year||1)+' 年 · 人口 '+(d.pop||0)+' · 金币 '+Math.floor(d.coin||0)+' · 声望 '+(d.fame||0)+'</b><br>比当前进度更靠前。是否用它替换当前进度？';
+  openModal('modalAltSave');
+}
+function tryApplyRaw(raw){
+  // 返回 {ok,data,err}；ok=false 表示有数据但解析/应用失败
+  let data=null,err=null;
+  if(raw){try{data=JSON.parse(raw);}catch(e){err=e;}}
+  if(data){
+    try{ if(applySave(data)) return {ok:true,data:data,err:null}; }
+    catch(e){ err=e; console.error('存档应用失败',e); }
+  }
+  return {ok:false,data:data,err:err};
+}
+function onLoadError(raw,err){
+  // 关键：原封不动保留主存档，后续写入隔离键，绝不覆盖
+  quarantineSave();loadHadError=true;
+  try{localStorage.setItem(BACKUP_KEY,raw||'');}catch(e){}
+  try{window.__xzRawSave=raw||'';}catch(e){}
+  S=fresh();ensurePrices();refreshForecast();
+  try{recalc();}catch(e){console.error(e);}
+  const body=$('leBody');
+  if(body){
+    const msg=err&&err.message?String(err.message).slice(0,160):'未知错误';
+    body.innerHTML='<p class="mut">本机存在旧存档，但载入时发生异常。为保护数据，已<b>停止写入原存档</b>（当前新进度写入隔离存档，不会覆盖旧档）。</p>'+
+      '<p class="mut">处理建议：先点「导出原始存档」把旧档字符串保存下来，再尝试「尝试备份恢复」。如仍无效，把导出的字符串发给开发者修复。</p>'+
+      '<div class="mut">错误：'+esc(msg)+'</div>';
+  }
+  finishBoot(true,false);
+  openModal('modalLoadErr');
+}
 function boot(){
   loadBoard();
   buildStats();renderTabs();renderGoal();resize();
   setTimeout(resize,60);
   if(window.ResizeObserver)try{new ResizeObserver(()=>resize()).observe($('boardWrap'));}catch(e){}
   openDB().then(()=>{
-    dbLoad(d=>{
-      const had=applySave(d);
-      if(!had){S=fresh();ensurePrices();refreshForecast();recalc();}
-      S.paused=false;
-      if(!Array.isArray(S.fog))S.fog=new Array(N).fill(0);
-      reveal(14,11,12);
-      CAM.x=CAM.tx;CAM.y=CAM.ty;CAM.z=CAM.tz;
-      syncHUD();applySkinFx();renderTabs();renderSide();updateToolChip();
-      $('mMute').textContent=S.mute?'🔇 音效关':'🔊 音效开';
-      $('mMusic').textContent=S.music?'🎵 音乐开':'🎵 音乐关';
-      if(had)dbSave();
-      else openModal('modalHelp');
+    dbLoad(raw=>{
+      if(raw){
+        const r=tryApplyRaw(raw);
+        if(r.ok){
+          saveKey='main';lsKey='tiaoqi-xiangzhang';loadHadError=false;
+          try{localStorage.setItem(BACKUP_KEY,raw);}catch(e){}
+          finishBoot(true);
+          maybeOfferLocalRecovery(raw);
+          return;
+        }
+        // 主存档失败：尝试隔离存档（此前会话的进度）
+        dbLoad(q=>{
+          if(q){
+            const qr=tryApplyRaw(q);
+            if(qr.ok){ saveKey='main-quarantine';lsKey='tiaoqi-xiangzhang-quarantine';finishBoot(true);maybeOfferLocalRecovery(q); return; }
+          }
+          onLoadError(raw,r.err);
+        },'main-quarantine','tiaoqi-xiangzhang-quarantine');
+        return;
+      }
+      // 主存档为空：尝试隔离存档
+      dbLoad(q=>{
+        if(q){
+          const qr=tryApplyRaw(q);
+          if(qr.ok){ saveKey='main-quarantine';lsKey='tiaoqi-xiangzhang-quarantine';finishBoot(true);maybeOfferLocalRecovery(q); return; }
+        }
+        S=fresh();ensurePrices();refreshForecast();recalc();
+        finishBoot(false,true);
+      },'main-quarantine','tiaoqi-xiangzhang-quarantine');
     });
   });
   requestAnimationFrame(frame);
@@ -5110,7 +5267,7 @@ document.addEventListener('visibilitychange',()=>{
 });
 window.addEventListener('pagehide',dbSave);
 window.addEventListener('beforeunload',dbSave);
-window.__xz={get S(){return S;},get D(){return D;},get CAM(){return CAM;},get META(){return META;},get BOARD(){return BOARD;},get dims(){return {CW,CH,N,offX,offY};},get view(){return {VW,VH,scale:VIEW.scale,ox:VIEW.ox,oy:VIEW.oy};},b2i,i2x,i2y,getSoil,canPlaceRect,footOf,tileAnchor,townFloorCost,rateParts,recalc,flushIncremental,simulateConstruction,collectAll,place,demolish,upgrade,addFloor,applySave,offlineGain,genOrder,hasProduced,isTradeable,allResKeys,dayAdvance,advanceTerm,certReqOk,techMul,resize,renderInfo,renderSide,setTab,yearTheme,themeProdMul,themePriceMul,themeTourMul,rollYearTheme,metaLevel,metaProdMul,metaBranchMul,buyMetaUpgrade,prestigeInfo,performPrestige,doPrestige,spawnVillagerRequest,fulfillVillager,shareVillage,villageCard,loadBoard,buildVillageProject,holdFestival,payPromotion,promoteInfo,fameLevel,fameDonation,dividendCost,payDividend,MARKET_DEFS,marketDef,ensureMarket,marketTick,marketDividend,marketValue,buyShares,sellShares,expandCost,festivalCost,inputPriceMul,SKINS,skinDef,featuredSkin,skinReqOk,activeSkin,skinCost,activateSkin,removeSkin,unlockSkin,skinCat,applySkinFx,runCardMul,rollRunCards,chooseRunCard,genContract,deliverContract,pruneContracts,qualityTier,qualityMul,qualityName,traitMul,traitText,crossBreed,codexUnlock,codexCount,renderCodex,startChallenge,endChallenge,getChallengeBoard,snapshotCode,visitVillage,openVisitModal,tenureReview,yearReport,makeDailyTasks,makeWeeklyTasks,claimTask,claimWeekly};
+window.__xz={get S(){return S;},get D(){return D;},get CAM(){return CAM;},get META(){return META;},get BOARD(){return BOARD;},get dims(){return {CW,CH,N,offX,offY};},get view(){return {VW,VH,scale:VIEW.scale,ox:VIEW.ox,oy:VIEW.oy};},b2i,i2x,i2y,getSoil,canPlaceRect,footOf,tileAnchor,townFloorCost,rateParts,recalc,flushIncremental,simulateConstruction,collectAll,place,demolish,upgrade,addFloor,applySave,offlineGain,genOrder,hasProduced,isTradeable,allResKeys,dayAdvance,advanceTerm,certReqOk,techMul,resize,renderInfo,renderSide,setTab,yearTheme,themeProdMul,themePriceMul,themeTourMul,rollYearTheme,metaLevel,metaProdMul,metaBranchMul,buyMetaUpgrade,prestigeInfo,performPrestige,doPrestige,spawnVillagerRequest,fulfillVillager,shareVillage,villageCard,loadBoard,buildVillageProject,holdFestival,payPromotion,promoteInfo,fameLevel,fameDonation,dividendCost,payDividend,MARKET_DEFS,marketDef,ensureMarket,marketTick,marketDividend,marketValue,buyShares,sellShares,expandCost,festivalCost,inputPriceMul,SKINS,skinDef,featuredSkin,skinReqOk,activeSkin,skinCost,activateSkin,removeSkin,unlockSkin,skinCat,applySkinFx,runCardMul,rollRunCards,chooseRunCard,genContract,deliverContract,pruneContracts,qualityTier,qualityMul,qualityName,traitMul,traitText,crossBreed,codexUnlock,codexCount,renderCodex,startChallenge,endChallenge,getChallengeBoard,snapshotCode,visitVillage,openVisitModal,tenureReview,yearReport,makeDailyTasks,makeWeeklyTasks,claimTask,claimWeekly,restoreFromBackup,restoreFromRaw,openAltSaveFromLS,quarantineSave,maybeOfferLocalRecovery,progressScore,get saveKey(){return saveKey;},get loadHadError(){return loadHadError;}};
 boot();
 })();
 </script>

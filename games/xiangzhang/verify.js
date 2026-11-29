@@ -218,6 +218,27 @@ setImmediate(()=>{
   check((xz.META.villages||0)===villagesBefore+1,'迁村次数未累计');
   const expected=5+Math.min(20,Math.floor(prestigeCoin/10000));
   check((xz.META.points||0)===pointsBefore+expected,'迁村未获得政绩点');
+
+  // 回归：城建街区加成曾经调用未定义的 adj4，导致读档 recalc 抛错 → 误判无存档 → 覆盖旧档
+  const SX=xz.S;
+  SX.tiles=new Array(xz.dims.N).fill(null);
+  function cityTile(b,x,y){return {b:b,lv:1,prog:0,build:0,pendLv:0,h:{},hc:0,paused:false,fallow:false,variety:null,anchor:true,ax:x,ay:y,w:1,ftH:1,floors:1,pendingFloor:0};}
+  SX.tiles[xz.b2i(20,20)]=cityTile('townHouse',20,20);
+  SX.tiles[xz.b2i(21,20)]=cityTile('townShop',21,20);
+  SX.tiles[xz.b2i(20,21)]=cityTile('townHouse',20,21);
+  let recalcThrew=false,recalcErr=null;
+  try{xz.recalc();}catch(e){recalcThrew=true;recalcErr=e;}
+  check(!recalcThrew,'城市建筑簇 recalc 抛错（adj4 回归）：'+(recalcErr&&recalcErr.message));
+  check((xz.D.districtBonus||0)>0,'街区主题加成未生效');
+
+  // 回归：旧存档缺少任何新字段时，applySave 必须成功且补全默认值
+  const legacy={v:6,coin:1234,fame:50,year:5,pop:20,day:40,
+    tiles:[],terrain:[],fog:[],stats:{built:1,harvest:2},prices:{grain:1}};
+  let legacyOk=false,legacyErr=null;
+  try{legacyOk=xz.applySave(legacy);}catch(e){legacyErr=e;}
+  check(legacyOk===true,'旧存档缺新字段时 applySave 未返回 true：'+(legacyErr&&legacyErr.message));
+  check(xz.S.coin===1234,'旧存档金币未恢复');
+  check(Array.isArray(xz.S.runCards)&&Array.isArray(xz.S.contracts)&&Array.isArray(xz.S.annuals),'旧存档新字段未补默认值');
   finish();
 });
 function finish(){
