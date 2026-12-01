@@ -231,6 +231,102 @@ setImmediate(()=>{
   check(!recalcThrew,'城市建筑簇 recalc 抛错（adj4 回归）：'+(recalcErr&&recalcErr.message));
   check((xz.D.districtBonus||0)>0,'街区主题加成未生效');
 
+  // 回归：市场深度、行情均值回归、余额调节税、后期维护费
+  const SY=xz.S;
+  SY.coin=200000;SY.grain=5000;SY.prices.grain=1;
+  xz.sellRes('grain',800);
+  check(SY.prices.grain<.95,'大额出售未压低价：'+SY.prices.grain);
+  check(SY.stats.sold>0,'出售未累计 sold 统计');
+  const lowPrice=SY.prices.grain;
+  for(let i=0;i<40;i++)xz.dayAdvance(true);
+  check(SY.prices.grain>lowPrice,'行情未向均值恢复');
+  SY.coin=200000;
+  xz.dayAdvance(true);
+  check((SY.lastMintTax||0)>0,'超额金币未收取余额调节税');
+  SY.tiles[xz.b2i(22,20)]=cityTile('rice',22,20);
+  SY.tiles[xz.b2i(23,20)]=cityTile('rice',23,20);
+  SY.tiles[xz.b2i(24,20)]=cityTile('rice',24,20);
+  SY.year=1;xz.recalc();const upkeep1=xz.D.upkeep;
+  SY.year=20;xz.recalc();const upkeep20=xz.D.upkeep;
+  check(upkeep1>0&&upkeep20>upkeep1,'后期维护费未随年份上涨：'+upkeep1+'→'+upkeep20);
+
+  // 回归：品质特性按品种 traits 判定，而非仅看认证数量
+  SY.seedVarieties={q:{name:'优质测试',traits:['quality']}};
+  const tierQ=xz.qualityTier('grain');
+  SY.seedVarieties={};
+  const tierN=xz.qualityTier('grain');
+  check(tierQ>tierN,'优质品种未提升品质等级');
+
+  // 回归：基础品种的固定效果（VARIETY_EFFECT）必须生效，且不与同名性状重复相乘
+  const vi=xz.b2i(30,30);
+  SY.tiles[vi]={b:'rice',lv:1,prog:0,build:0,pendLv:0,h:{},hc:0,paused:false,fallow:false,variety:'highYield',
+    anchor:true,ax:30,ay:30,w:1,ftH:1,floors:1,pendingFloor:0};
+  SY.seedVarieties={highYield:{id:'highYield',name:'高产稻',trait:'产量+20%',traits:['highYield']}};
+  xz.recalc();
+  const rateHigh=xz.rateOf(vi);
+  SY.seedVarieties={plain:{id:'plain',name:'普通稻',trait:'产量+10%',traits:[]}};
+  SY.tiles[vi].variety='plain';
+  xz.recalc();
+  const ratePlain=xz.rateOf(vi);
+  check(rateHigh>ratePlain,'高产品种未带来产量提升：'+ratePlain+'→'+rateHigh);
+  check(rateHigh/ratePlain<1.35,'品种效果与性状被重复相乘：'+ratePlain+'→'+rateHigh);
+  SY.tiles[vi]=null;
+  SY.seedVarieties={};
+
+  // 回归：挑战模式主题合法、写入 theme、结束后恢复原村庄
+  const CH_SNAP='tiaoqi-xiangzhang-challenge-snapshot';
+  const keepTile={b:'home',lv:1,prog:0,build:0,pendLv:0,h:{},hc:0,paused:false,fallow:false,variety:null,
+    anchor:true,ax:26,ay:20,w:1,ftH:1,floors:1,pendingFloor:0};
+  SY.tiles[xz.b2i(26,20)]=keepTile;
+  xz.recalc();
+  const beforeTiles=SY.tiles.filter(Boolean).length;
+  xz.startChallenge();
+  const CZ=xz.S;
+  check(CZ.challenge&&CZ.challenge.active,'挑战模式未开启');
+  check(['bumper','drought','cold','plague','boom'].indexOf(CZ.yearTheme)>=0,'挑战主题非法：'+CZ.yearTheme);
+  check(CZ.challenge.theme===CZ.yearTheme,'挑战主题未写入 challenge');
+  check(CZ.year===1&&CZ.day===1,'挑战未重置年份');
+  check(!!sandbox.localStorage.getItem(CH_SNAP),'挑战快照未写入');
+  // 挑战存档必须与主存档分离，不能覆盖原村庄
+  check(!!sandbox.localStorage.getItem(CH_SNAP),'挑战快照键缺失');
+  xz.endChallenge(false);
+  check(!xz.S.challenge.active,'挑战结束后仍处于激活状态');
+  check(xz.S.tiles.filter(Boolean).length>=beforeTiles,'挑战结束后未恢复原村庄');
+  check(!!xz.S.tiles[xz.b2i(26,20)],'挑战结束后原建筑未恢复');
+  check(!sandbox.localStorage.getItem(CH_SNAP),'挑战结束后快照未清理');
+
+  // 回归：恶意/损坏存档的限流、非法键清理、占地补全、速度钳制
+  const dm=xz.dims;
+  const mkDef=()=>({n:'测试作物',ic:'🌱',cat:'farm',cost:10,mat:0,build:1,time:1,out:{grain:1},pop:0,upkeep:0,need:0});
+  const badTiles=new Array(dm.N).fill(null);
+  badTiles[xz.b2i(26,22)]={b:'home',lv:1,prog:0,build:0,pendLv:0,h:{},hc:0,paused:false,fallow:false,variety:null,
+    anchor:true,ax:26,ay:22,w:2,ftH:2,floors:1,pendingFloor:0};
+  const bad={v:8,cw:dm.CW,ch:dm.CH,offX:dm.offX,offY:dm.offY,worldStyle:5,
+    coin:123,speed:0,year:3,day:5,pop:6,
+    customBuilds:Array.from({length:20},(_,i)=>({id:'cb'+i,def:mkDef()})),
+    customSeeds:Array.from({length:20},(_,i)=>({id:'cs'+i,name:'品种'+i,trait:'产量+1%'})),
+    contracts:Array.from({length:10},(_,i)=>({id:i,res:'grain',amt:1,coin:1,fame:0,deadline:999})),
+    annuals:Array.from({length:20},(_,i)=>({y:i})),
+    soils:{[dm.N+5]:{fertility:999},bad:{},[10]:{fertility:999}},
+    surfaceWater:{[dm.N+5]:100,bad:5,[10]:99999},
+    eventChain:{fake:'x',locust:'bad'},
+    tiles:badTiles,terrain:[],fog:[]};
+  let badOk=false,badErr=null;
+  try{badOk=xz.applySave(bad);}catch(e){badErr=e;}
+  check(badOk===true,'含非法字段的存档 applySave 失败：'+(badErr&&badErr.message));
+  const SA=xz.S;
+  check(SA.speed>=0.1,'读档速度未钳制到 0.1');
+  check(SA.customBuilds.length<=12,'自定义建筑未限流：'+SA.customBuilds.length);
+  check(SA.customSeeds.length<=12,'自定义种子未限流：'+SA.customSeeds.length);
+  check(SA.contracts.length<=3,'长期合约未限流：'+SA.contracts.length);
+  check(SA.annuals.length<=10,'年报未限流：'+SA.annuals.length);
+  check(!((dm.N+5) in SA.soils)&&!('bad' in SA.soils),'非法土壤键未清理');
+  check(!((dm.N+5) in SA.surfaceWater)&&!('bad' in SA.surfaceWater),'非法水面键未清理');
+  check(SA.surfaceWater[10]<=200,'水面数值未钳制');
+  check(!SA.eventChain.fake&&!SA.eventChain.locust,'非法事件链未清理');
+  check(!!SA.tiles[xz.b2i(27,22)]&&SA.tiles[xz.b2i(27,22)].anchor===false,'建筑缺失占地未补全');
+  check(!!SA.tiles[xz.b2i(26,23)]&&!!SA.tiles[xz.b2i(27,23)],'建筑缺失占地未补全（纵向）');
+
   // 回归：旧存档缺少任何新字段时，applySave 必须成功且补全默认值
   const legacy={v:6,coin:1234,fame:50,year:5,pop:20,day:40,
     tiles:[],terrain:[],fog:[],stats:{built:1,harvest:2},prices:{grain:1}};

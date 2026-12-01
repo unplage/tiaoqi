@@ -197,7 +197,7 @@ background:rgba(10,18,12,.72);border:1px solid var(--gold);color:var(--gold2);po
     <button class="btn gold" id="bCollect">🧺 一键收成</button>
     <button class="btn" id="bOrders">📨 订单</button>
     <button class="btn" id="bSpeed">⏩ ×1</button>
-    <span id="speedWrap"><input type="range" id="speedRange" min="0" max="5" step="0.1" value="1" aria-label="时间速度"><b id="speedVal">×1</b></span>
+    <span id="speedWrap"><input type="range" id="speedRange" min="0.1" max="5" step="0.1" value="1" aria-label="时间速度"><b id="speedVal">×1</b></span>
     <button class="btn" id="bPause">⏸️ 暂停</button>
     <button class="btn small" id="bZoomOut">－</button>
     <button class="btn small" id="bZoomIn">＋</button>
@@ -641,23 +641,29 @@ function varietyMul(i,id){
   const t=S.tiles[i],v=t&&t.variety&&S.seedVarieties&&S.seedVarieties[t.variety];
   if(!v)return 1;
   const e=VARIETY_EFFECT[v.id];
-  if(e&&e.yield)return e.yield*traitMul('prod',v.traits);
+  // 基础品种自带固定效果，不再与其同名性状重复相乘
+  if(e&&e.yield)return e.yield;
   const tr=String(v.trait||'');
+  const tp=traitMul('prod',v.traits);
+  if(tp!==1)return tp;
   let m=1;
   if(/产量|高产|增产|甜度|品质/.test(tr))m=1.12;
   else m=1.05;
-  return m*traitMul('prod',v.traits);
+  return m;
 }
 function varietyDroughtMul(i){
   const t=S.tiles[i],v=t&&t.variety&&S.seedVarieties&&S.seedVarieties[t.variety];
   if(!v)return 1;
   const e=VARIETY_EFFECT[v.id];
-  let m=e&&e.drought?e.drought:(/抗旱|耐旱/.test(String(v.trait||''))?1.25:1);
+  if(e&&e.drought)return e.drought;
+  const m=/抗旱|耐旱/.test(String(v.trait||''))?1.25:1;
   return m*traitMul('drought',v.traits);
 }
+/* 品种品质带来的溢价乘数（与全局品质等级口径一致） */
 function varietyQualityMul(v){
   if(!v)return 1;
-  return traitMul('quality',v.traits);
+  const tier=traitMul('quality',v.traits);
+  return 1+.08*Math.max(0,tier-1);
 }
 let active=[],prodActive=[],constructing=[],waterWorks=[],homes=[];
 let buildingCounts={total:0,byCat:{},byId:{}};
@@ -692,7 +698,7 @@ function rebuildActive(){
     active.push(i);
     if(d.time>0)prodActive.push(i);
     if(t.build>0)constructing.push(i);
-    if(d.waterCap||d.waterLift||d.drainRate||d.waterEff)waterWorks.push(i);
+    if(d.waterCap||d.waterLift||d.drainRate||d.waterEff||d.id==='well'||d.id==='canal')waterWorks.push(i);
     const contributes=t.build<=0||t.pendLv||t.pendingFloor;
     if(contributes&&isHomeDef(d))homes.push(i);
     if(t.build<=0)countBuilding(d);
@@ -719,7 +725,12 @@ function reveal(x,y,r){
     }
   }
 }
-function revealCamera(){reveal(Math.floor(CAM.x/TILE),Math.floor(CAM.y/TILE),2);}
+let lastRevX=1e9,lastRevY=1e9;
+function revealCamera(){
+  const x=Math.floor(CAM.x/TILE),y=Math.floor(CAM.y/TILE);
+  if(x===lastRevX&&y===lastRevY)return;
+  lastRevX=x;lastRevY=y;reveal(x,y,2);
+}
 function gotoLandmark(id){
   const lm=LANDMARKS.find(o=>o.id===id);if(!lm)return;
   const found=(S.discoveredLandmarks||[]).indexOf(lm.id)>=0;
@@ -727,6 +738,7 @@ function gotoLandmark(id){
   CAM.tx=lm.x*TILE;CAM.ty=lm.y*TILE;
   clampCam();
   reveal(lm.x,lm.y,8);
+  if(!found)S.stats.explores=(S.stats.explores||0)+1;
   toast('🧭 已前往：'+lm.ic+' '+lm.n,'ok');
   dbSave();renderSide();syncHUD();
 }
@@ -734,7 +746,7 @@ function exploreArea(){
   const cost=20;if(!spend(cost,0))return;
   const cx=Math.floor(CAM.x/TILE),cy=Math.floor(CAM.y/TILE);
   reveal(cx,cy,12);
-  S.fame+=1;
+  S.fame+=1;S.stats.explores=(S.stats.explores||0)+1;
   toast('🔭 已探索周边区域，声望 +1','ok');sfx('explore');dbSave();renderSide();syncHUD();
 }
 
@@ -1159,6 +1171,19 @@ function traitMul(cat,traits){
   return m;
 }
 function traitText(traits){if(!Array.isArray(traits))return '';return traits.map(t=>{const td=TRAIT_DEFS[t];return td?td.ic+' '+td.n:t;}).join('、');}
+/* 从品种描述文本解析可继承的性状 */
+function traitsFromText(tr){
+  const t=String(tr||''),out=[];
+  if(/高产|增产|产量/.test(t))out.push('highYield');
+  if(/抗旱|耐旱/.test(t))out.push('drought');
+  if(/优质|品质/.test(t))out.push('quality');
+  if(/早熟|缩短|周期/.test(t))out.push('early');
+  if(/抗病|病虫/.test(t))out.push('disease');
+  if(/耐寒|抗寒|寒冷/.test(t))out.push('cool');
+  if(/增甜|糖分|甜度/.test(t))out.push('sweet');
+  if(/丰肥|肥力|土壤/.test(t))out.push('fertile');
+  return out;
+}
 function metaDef(id){for(const d of META_UPGRADES)if(d.id===id)return d;return null;}
 function metaCost(id){const def=metaDef(id);return def?def.cost*(metaLevel(id)+1):0;}
 function metaProdMul(){return 1+.05*metaLevel('prod');}
@@ -1358,12 +1383,14 @@ function renderChallenge(){
   const board=getChallengeBoard();
   if(S.challenge&&S.challenge.active){
     const score=villageScores().total*S.year+(S.fame||0)*10;
-    h+='<div class="card"><b>进行中 · '+S.challenge.theme+'</b><br>当前得分：'+score+' / 目标：'+S.challenge.target+'<br>开始：第 '+S.challenge.startYear+' 年 第 '+S.challenge.startDay+' 天</div>';
+    h+='<div class="card"><b>进行中 · '+(S.challenge.theme||'未知主题')+'</b><br>当前得分：'+score+' / 目标：'+S.challenge.target+'<br>开始：第 '+S.challenge.startYear+' 年 第 '+S.challenge.startDay+' 天</div>';
     h+=btn('🏁 结束挑战（结算）','endChallenge','win','pri')+btn('🚫 放弃挑战','endChallenge','lose','small');
   }else{
     h+='<p class="mut">挑战模式：固定年景主题，竞争最高分。每次挑战生成唯一种子，可反复挑战刷新纪录。</p>';
     h+=btn('🚀 开始新挑战','startChallenge',null,'pri');
+    if(challengeSaveRaw)h+=btn('⏩ 继续未完成的挑战','resumeChallenge',null,'small');
     if(board.best)h+='<div class="hr"><b>🏆 历史最佳：'+board.best+' 分</b>（'+(board.theme||'未知')+'）</div>';
+    if(hasChallengeSnapshot())h+='<div class="hr">'+btn('♻️ 恢复挑战前的村庄','restoreChallengeSnapshot',null,'small')+'</div>';
   }
   return h;
 }
@@ -1376,8 +1403,8 @@ function fresh(scenario){
     cw:320,ch:256,offX:-135,offY:-120,landType:0,plotW:3,plotH:5,
     tiles:new Array(N).fill(null),terrain:makeTerrain(),fog:new Array(N).fill(0),land:0,
     speed:1,paused:false,sideTab:'info',cat:'farm',tool:null,sel:-1,
-    orders:[],nextOrder:12,growClock:0,lastTax:0,
-    tech:{seed:0,trade:0,craft:0},qi:0,ach:{},stats:{built:0,harvest:0,earned:0,orders:0,collected:0,tourists:0,festivals:0,sold:0,contracts:0,explores:0,breeds:0},
+    orders:[],nextOrder:12,growClock:0,lastTax:0,lastMintTax:0,mintThreshold:60000,
+    tech:{seed:0,trade:0,craft:0},qi:0,ach:{},stats:{built:0,harvest:0,earned:0,orders:0,collected:0,tourists:0,festivals:0,sold:0,contracts:0,explores:0,breeds:0,cert:0,tech:0},
     mute:false,lastSave:Date.now(),totalTime:0,
     customRes:{},customBuilds:[],customNames:{},customSeeds:[],customResSeq:0,customBuildSeq:0,customSeedSeq:0,discoveredLandmarks:[],worldStyle:5,autoCollect:false,lastOffline:null,nightFx:true,
     overlay:0,paint:false,music:false,
@@ -1396,7 +1423,7 @@ function fresh(scenario){
     climate:0,eventChain:{},contracts:[],contractSeq:0,
     weeklyKey:'',weeklyTasks:[],
     codex:{build:{},res:{},landmark:{},event:{},skin:{},card:{}},
-    annuals:[],breedPick:[],challenge:{seed:0,active:false,best:0,target:0,startDay:0,startYear:1}
+    annuals:[],breedPick:[],challenge:{seed:0,active:false,best:0,target:0,startDay:0,startYear:1,theme:''}
   };
 }
 let S=fresh(),db=null;
@@ -1482,19 +1509,21 @@ function dbSave(){
   savePending=false;
   S.lastSave=Date.now();
   const data=serialize();
+  // 挑战进行中时写入独立存档槽，绝不覆盖主存档（原村庄安全）
+  const target=(S.challenge&&S.challenge.active)?{key:CHALLENGE_SAVE_KEY,ls:CHALLENGE_SAVE_LS}:{key:saveKey,ls:lsKey};
   let done=false;
   if(db){try{
-    const t=db.transaction('save','readwrite'),req=t.objectStore('save').put(data,saveKey);
+    const t=db.transaction('save','readwrite'),req=t.objectStore('save').put(data,target.key);
     req.onsuccess=()=>{done=true;saveErrCount=0;};
     const fail=()=>{
       if(done)return;done=true;
-      try{localStorage.setItem(lsKey,data);saveErrCount=0;}
+      try{localStorage.setItem(target.ls,data);saveErrCount=0;}
       catch(e){saveFail();}
     };
     req.onerror=fail;t.onerror=fail;t.onabort=fail;
     return;
   }catch(e){}}
-  try{localStorage.setItem(lsKey,data);saveErrCount=0;}
+  try{localStorage.setItem(target.ls,data);saveErrCount=0;}
   catch(e){saveFail();}
 }
 /* 只返回原始字符串（或 null），解析与应用交由调用方统一 try/catch，避免加载异常被吞后误开新档 */
@@ -1529,7 +1558,7 @@ function roadTile(i){
   if(S.terrain[i]===3)return true;
   const t=S.tiles[i];return !!(t&&B[t.b]&&B[t.b].road);
 }
-function lvMul(lv){return 1+.22*((lv||1)-1);}
+function lvMul(lv){return 1+.2*((lv||1)-1);}
 function resetDerived(){
   D.boost.fill(0);D.pollution.fill(0);
   D.homeH.fill(0);D.homeE.fill(0);D.homeS.fill(0);D.homeP.fill(0);
@@ -1758,6 +1787,11 @@ function recalc(){
   if(hasVillageProject('highspeed'))D.upkeep+=60;
   if(hasVillageProject('metropolis'))D.upkeep+=90;
   if(hasVillageProject('spaceport'))D.upkeep+=150;
+  // 后期资产维护费随年份温和上涨，形成持续金币消耗
+  const era=Math.max(0,(S.year||1)-1);
+  if(D.upkeep>0&&era>0)D.upkeep=Math.round(D.upkeep*(1+Math.min(1.2,era*.025)));
+  // 拓荒土地产生的基础维护费：地越多越大
+  D.upkeep+=Math.round((S.land||0)*2);
   finalizeDerived();
   roadDirty=false;derivedDirty=false;
 }
@@ -1809,11 +1843,17 @@ function rateParts(i){
   const t=S.tiles[i];if(!t||!B[t.b])return null;
   const d=B[t.b];if(!(d.time>0))return null;
   const crop=isCropCat(d.cat),soilCrop=d.cat==='farm'||d.cat==='orchard';
+  const v=t.variety&&S.seedVarieties?S.seedVarieties[t.variety]:null,traits=v&&v.traits||[];
   return {base:lvMul(t.lv),solar:crop?cropSeasonMul(i,t.b,d.cat):1,weather:crop?weatherMul(d.cat):1,
     terrain:crop?terrainMul(d.cat,S.terrain[i]):1,soil:soilCrop?soilMul(i):1,water:crop?waterMul(i):1,
     boost:1+Math.min(.6,D.boost[i]||0),
     road:D.roadFactor[i]||.5,dist:D.roadDist[i],worker:workerMul(),tech:techMul(d.cat,t.b),
-    rotation:crop?rotationMul(i,t.b):1,variety:crop?varietyMul(i,t.b):1,
+    rotation:d.cat==='farm'?rotationMul(i,t.b):1,variety:crop?varietyMul(i,t.b):1,
+    early:crop?1/Math.max(.5,traitMul('speed',traits)):1,
+    cold:(crop&&S.solarTermIdx>=18)?traitMul('cold',traits):1,
+    sweet:(crop&&d.out&&d.out.fruit)?traitMul('sweet',traits):1,
+    disease:crop?1+.15*(1-Math.max(.7,traitMul('disease',traits))):1,
+    qualityYield:crop?1+.08*Math.max(0,traitMul('quality',traits)-1):1,
     policy:prodPolicyMul(),meta:metaProdMul()*metaBranchMul(d.cat),theme:themeProdMul(),card:runCardMul(d.cat),
     drought:crop?varietyDroughtMul(i):1,landmark:landmarkMul(i,d),paused:!!t.paused,fallow:!!t.fallow};
 }
@@ -1822,7 +1862,7 @@ function rateOf(i){
   const d=B[t.b];if(!(d.time>0)||t.build>0||t.paused||t.fallow||(t.hc||0)>=HOLD_MAX)return 0;
   if(d.in&&!canAfford(d.in))return 0;
   const p=rateParts(i);if(!p)return 0;
-  let r=p.base*p.solar*p.weather*p.terrain*p.soil*p.water*p.boost*p.road*p.worker*p.tech*p.rotation*p.variety*p.policy*p.meta*p.theme*p.card*p.landmark;
+  let r=p.base*p.solar*p.weather*p.terrain*p.soil*p.water*p.boost*p.road*p.worker*p.tech*p.rotation*p.variety*p.policy*p.meta*p.theme*p.card*p.landmark*p.early*p.cold*p.sweet*p.disease*p.qualityYield;
   if(S.weather===2)r*=p.drought;
   return r;
 }
@@ -1899,7 +1939,7 @@ const ACH={
   landmark:{n:'走遍神州（10 处地标）',rw:{fame:40},chk:()=>(S.discoveredLandmarks||[]).length>=10},
   industry:{n:'智造乡村（建成芯片封装厂）',rw:{fame:50},chk:()=>hasB('chipFab')},
   city:{n:'高楼林立（10 层集镇楼）',rw:{coin:1000},chk:()=>{
-    for(let i=0;i<N;i++){const t=S.tiles[i];if(t&&isAnchor(t)&&B[t.b]&&B[t.b].cat==='city'&&(t.floors||1)>=10)return true;}
+    for(const i of active){const t=S.tiles[i];if(t&&isAnchor(t)&&B[t.b]&&B[t.b].cat==='city'&&(t.floors||1)>=10)return true;}
     return false;
   }}
 };
@@ -1953,7 +1993,13 @@ function villageScores(){
   const tour=clamp((t.reputation||0)*.75+Math.log10(1+(t.visitors||0))*13+(hasVillageProject('tourism')?12:0),0,100);
   const total=Math.round(econ*.2+happy*.25+eco*.2+culture*.15+tour*.2);
   const stars=total>=88?5:total>=72?4:total>=55?3:total>=38?2:1;
-  return {econ:Math.round(econ),happy:Math.round(happy),eco:Math.round(eco),culture:Math.round(culture),tour:Math.round(tour),total,stars};
+  const byCat=buildingCounts.byCat||{},byId=buildingCounts.byId||{};
+  const farm=clamp((byCat.farm||0)*4+(byCat.orchard||0)*5+(byCat.pond||0)*5+(byCat.live||0)*5,0,100);
+  const tech=clamp((byCat.proc||0)*6+(byCat.ind||0)*10+(byCat.seed||0)*5,0,100);
+  const fameScore=clamp(fameLevel()*12+(S.stats.festivals||0)*2,0,100);
+  const edu=clamp((byId.kindergarten||0)*8+(byId.school||0)*12+(byId.middleSchool||0)*18+(byId.university||0)*25,0,100);
+  return {econ:Math.round(econ),happy:Math.round(happy),eco:Math.round(eco),culture:Math.round(culture),tour:Math.round(tour),
+    farm:Math.round(farm),tech:Math.round(tech),fame:Math.round(fameScore),edu:Math.round(edu),total,stars};
 }
 function ratingTitle(stars){return ['','起步村','整洁村','示范村','明星村','五好乡村'][stars]||'乡村';}
 const CERTS={
@@ -1985,7 +2031,7 @@ function applyCert(id){
   if(!spend(c.cost,0))return;
   S.cert-=c.cert;
   S.certifications[id]=true;
-  S.fame+=20;
+  S.fame+=20;S.stats.cert=(S.stats.cert||0)+1;
   toast('📜 获得'+c.n+' · '+c.bonus,'ok');sfx('cert');
   dbSave();renderSide();syncHUD();checkAch();
 }
@@ -2057,31 +2103,147 @@ function claimWeekly(idx){
 }
 /* 挑战模式：固定种子排行榜 */
 const CHALLENGE_KEY='xiangzhang_challenge';
+const CHALLENGE_SNAPSHOT_KEY='tiaoqi-xiangzhang-challenge-snapshot';
+const CHALLENGE_SNAPSHOT_DB='challenge-snapshot';
+const CHALLENGE_SAVE_KEY='challenge';
+const CHALLENGE_SAVE_LS='tiaoqi-xiangzhang-challenge';
+let challengeSnapshot=null;
+let challengeSnapshotDB=null;
+/* 挑战快照同时写入 IndexedDB，避免 localStorage 被清理后原村庄无法恢复 */
+function dbPutChallengeSnapshot(raw){
+  if(!db||!raw)return;
+  try{
+    const t=db.transaction('save','readwrite');
+    t.objectStore('save').put(raw,CHALLENGE_SNAPSHOT_DB);
+  }catch(e){}
+}
+function dbGetChallengeSnapshot(cb){
+  if(!db){cb(null);return;}
+  try{
+    const t=db.transaction('save','readonly');
+    const rq=t.objectStore('save').get(CHALLENGE_SNAPSHOT_DB);
+    rq.onsuccess=()=>cb(typeof rq.result==='string'?rq.result:null);
+    rq.onerror=()=>cb(null);
+  }catch(e){cb(null);}
+}
+function dbDelChallengeSnapshot(){
+  if(!db)return;
+  try{
+    const t=db.transaction('save','readwrite');
+    t.objectStore('save').delete(CHALLENGE_SNAPSHOT_DB);
+  }catch(e){}
+}
+function dbDelChallengeSave(){
+  if(!db)return;
+  try{
+    const t=db.transaction('save','readwrite');
+    t.objectStore('save').delete(CHALLENGE_SAVE_KEY);
+  }catch(e){}
+}
+/* 挑战存档（与主存档分离）：刷新后可继续未完成的挑战 */
+let challengeSaveRaw=null;
+function resumeChallenge(){
+  if(S.challenge&&S.challenge.active){toast('已在挑战中','warn');return;}
+  if(!challengeSaveRaw){toast('没有找到未完成的挑战存档','warn');return;}
+  try{
+    const d=JSON.parse(challengeSaveRaw);
+    if(d&&applySave(d)){
+      challengeSaveRaw=null;
+      dbSave();renderTabs();renderSide();syncHUD();
+      toast('⏩ 已继续未完成的挑战','ok');
+    }else toast('挑战存档已损坏','warn');
+  }catch(e){toast('挑战存档已损坏','warn');}
+}
 function startChallenge(){
   if(S.challenge&&S.challenge.active){toast('已在挑战中','warn');return;}
   const seed=Date.now()%1000000;
-  S.challenge={seed:seed,active:true,best:0,target:10000,startDay:S.day,startYear:S.year};
-  // 强制年景为特定主题
-  const themes=['bumper','drought','flood','marketBoom','techBoom'];
-  S.yearTheme=themes[seed%themes.length];
-  S.day=1;S.year=1;S.coin=1000;S.mat=20;S.grain=40;S.fruit=20;
-  S.fame=0;S.pop=6;S.seed=0;
-  recalc();
-  toast('🏁 挑战模式开启：'+S.yearTheme+' · 目标 10000 分','ok');sfx('level');
-  dbSave();renderSide();syncHUD();
+  const themes=['bumper','drought','cold','plague','boom'];
+  const theme=themes[seed%themes.length];
+  const prevBest=(S.challenge&&S.challenge.best)||0;
+  // 进入挑战前保存当前村庄，结束后原样恢复，避免挑战重置造成数据丢失
+  try{challengeSnapshot=serialize();}catch(e){challengeSnapshot=null;}
+  if(!challengeSnapshot){toast('无法创建挑战快照，请检查浏览器存储空间','warn');return;}
+  try{localStorage.setItem(CHALLENGE_SNAPSHOT_KEY,challengeSnapshot);}catch(e){}
+  dbPutChallengeSnapshot(challengeSnapshot);
+  const keep={villageName:S.villageName,music:S.music,nightFx:S.nightFx,scenario:S.scenario,autoCollect:S.autoCollect,overlay:S.overlay,speed:S.speed,
+    skin:S.skin,skinOwned:S.skinOwned,skinPerm:S.skinPerm,
+    customRes:S.customRes,customBuilds:S.customBuilds,customNames:S.customNames,customSeeds:S.customSeeds,
+    customResSeq:S.customResSeq,customBuildSeq:S.customBuildSeq,customSeedSeq:S.customSeedSeq};
+  S=Object.assign(fresh(keep.scenario),keep);
+  S.speed=clamp(S.speed||1,0.1,5);
+  S.challenge={seed:seed,active:true,best:prevBest,target:10000,startDay:1,startYear:1,theme:theme};
+  S.yearTheme=theme;
+  ensurePrices();refreshForecast();
+  rebuildD();recalc();
+  reveal(Math.floor(START.x+START.w/2),Math.floor(START.y+START.h/2),12);
+  CAM.x=CAM.tx=(START.x+START.w/2)*TILE;CAM.y=CAM.ty=(START.y+START.h/2)*TILE;
+  clampCam();
+  toast('🏁 挑战模式开启：'+theme+' · 目标 10000 分','ok');sfx('level');
+  dbSave();renderTabs();renderSide();syncHUD();
 }
 function endChallenge(win){
   if(!S.challenge||!S.challenge.active)return;
   const score=villageScores().total*S.year+(S.fame||0)*10;
+  const best=Math.max(S.challenge.best||0,score);
+  try{localStorage.setItem(CHALLENGE_KEY,JSON.stringify({best:best,seed:S.challenge.seed,theme:S.challenge.theme||S.yearTheme}));}catch(e){}
+  let snap=null;try{snap=localStorage.getItem(CHALLENGE_SNAPSHOT_KEY)||challengeSnapshot;}catch(e){snap=challengeSnapshot;}
+  if(snap){finishChallenge(snap,win,score,best);return;}
+  dbGetChallengeSnapshot(raw=>finishChallenge(raw,win,score,best));
+}
+function finishChallenge(snap,win,score,best){
+  let restored=false;
+  if(snap){
+    try{
+      const d=JSON.parse(snap);
+      // 恢复时不结算挑战期间的离线收益，避免时间被重复计算
+      d.lastSave=Date.now();
+      if(d&&applySave(d))restored=true;
+    }catch(e){restored=false;}
+  }
+  S.challenge=S.challenge||{};
   S.challenge.active=false;
-  S.challenge.best=Math.max(S.challenge.best||0,score);
-  try{localStorage.setItem(CHALLENGE_KEY,JSON.stringify({best:S.challenge.best,seed:S.challenge.seed,theme:S.yearTheme}));}catch(e){}
-  if(win)toast('🏆 挑战完成！得分 '+score+' · 纪录 '+S.challenge.best,'ok');
-  else toast('🏁 挑战结束，得分 '+score+' · 纪录 '+S.challenge.best,'info');
-  dbSave();renderSide();syncHUD();
+  S.challenge.best=Math.max(S.challenge.best||0,best);
+  challengeSnapshot=null;challengeSnapshotDB=null;
+  challengeSaveRaw=null;
+  try{localStorage.removeItem(CHALLENGE_SAVE_LS);}catch(e){}
+  dbDelChallengeSave();
+  if(restored){
+    try{localStorage.removeItem(CHALLENGE_SNAPSHOT_KEY);}catch(e){}
+    dbDelChallengeSnapshot();
+  }
+  if(win)toast('🏆 挑战完成！得分 '+score+' · 纪录 '+S.challenge.best+(restored?' · 已恢复原村庄':' · 恢复失败，原村庄快照仍保留'),'ok');
+  else toast('🏁 挑战结束，得分 '+score+' · 纪录 '+S.challenge.best+(restored?' · 已恢复原村庄':' · 恢复失败，原村庄快照仍保留'),'info');
+  dbSave();renderTabs();renderSide();syncHUD();
 }
 function getChallengeBoard(){
   try{return JSON.parse(localStorage.getItem(CHALLENGE_KEY)||'{}');}catch(e){return {};}
+}
+function hasChallengeSnapshot(){
+  try{if(localStorage.getItem(CHALLENGE_SNAPSHOT_KEY))return true;}catch(e){}
+  return !!challengeSnapshot||!!challengeSnapshotDB;
+}
+/* 手动恢复挑战前的村庄（挑战中断或恢复失败时使用） */
+function restoreChallengeSnapshot(){
+  let raw=null;
+  try{raw=localStorage.getItem(CHALLENGE_SNAPSHOT_KEY)||challengeSnapshot;}catch(e){raw=challengeSnapshot;}
+  if(raw){doRestoreChallengeSnapshot(raw);return;}
+  dbGetChallengeSnapshot(r=>{if(r)doRestoreChallengeSnapshot(r);else toast('没有可恢复的原村庄快照','warn');});
+}
+function doRestoreChallengeSnapshot(raw){
+  try{
+    const d=JSON.parse(raw);
+    d.lastSave=Date.now();
+    if(d&&applySave(d)){
+      S.challenge=S.challenge||{};
+      S.challenge.active=false;
+      challengeSnapshot=null;challengeSnapshotDB=null;challengeSaveRaw=null;
+      try{localStorage.removeItem(CHALLENGE_SNAPSHOT_KEY);}catch(e){}
+      dbDelChallengeSnapshot();dbDelChallengeSave();
+      try{localStorage.removeItem(CHALLENGE_SAVE_LS);}catch(e){}
+      dbSave();renderTabs();renderSide();syncHUD();
+      toast('✅ 已恢复挑战前的村庄','ok');
+    }else toast('快照恢复失败','warn');
+  }catch(e){toast('快照恢复失败：'+String(e.message||e).slice(0,60),'warn');}
 }
 function grant(rw){
   if(!rw)return;
@@ -2089,8 +2251,10 @@ function grant(rw){
   if(rw.mat)S.mat=clamp(S.mat+rw.mat,0,capOf());
   if(rw.stone)S.stone=clamp(S.stone+rw.stone,0,capOf());
   if(rw.fame)S.fame+=rw.fame;
+  if(rw.seed)addRes('seed',rw.seed);
+  if(rw.cert)addRes('cert',rw.cert);
 }
-function rwText(rw){const a=[];if(rw.coin)a.push('+'+rw.coin+'🪙');if(rw.mat)a.push('+'+rw.mat+'🧱');if(rw.stone)a.push('+'+rw.stone+'🪨');if(rw.fame)a.push('+'+rw.fame+'⭐');return a.join(' ')||'奖励';}
+function rwText(rw){const a=[];if(rw.coin)a.push('+'+rw.coin+'🪙');if(rw.mat)a.push('+'+rw.mat+'🧱');if(rw.stone)a.push('+'+rw.stone+'🪨');if(rw.fame)a.push('+'+rw.fame+'⭐');if(rw.seed)a.push('+'+rw.seed+'🌱');if(rw.cert)a.push('+'+rw.cert+'📜');return a.join(' ')||'奖励';}
 function checkQuests(){
   let changed=false;
   while(S.qi<QUESTS.length&&QUESTS[S.qi].chk()){
@@ -2212,7 +2376,7 @@ function place(i,id){
   active.push(i);
   if(d.time>0)prodActive.push(i);
   if(t.build>0)constructing.push(i);
-  if(d.waterCap||d.waterLift||d.drainRate||d.waterEff)waterWorks.push(i);
+  if(d.waterCap||d.waterLift||d.drainRate||d.waterEff||d.id==='well'||d.id==='canal')waterWorks.push(i);
   if(d.cat==='city')adjustUrban(i,1);
   if(t.build<=0){
     applyBuilding(i,1);
@@ -2404,7 +2568,7 @@ function buyTech(id){
   if(S.tech[id]){toast('这项科技已经研究完成','info');return;}
   if(fameLevel()<t.need){toast('需要声望等级 '+t.need,'warn');return;}
   if(!spend(t.cost,t.mat,t.stone||0))return;
-  S.tech[id]=1;
+  S.tech[id]=1;S.stats.tech=(S.stats.tech||0)+1;
   toast('🔬 科技完成：'+t.n+' · '+t.d,'ok');sfx('level');
   recalc();dbSave();renderSide();checkAch();
 }
@@ -2431,18 +2595,26 @@ function deliver(idx){
   if(isSpecialRes(o.res)){S.orders.splice(idx,1);toast('该订单已失效','warn');return;}
   if((S[o.res]||0)<o.amt){toast('库存不足：还需要 '+resName(o.res)+' ×'+(o.amt-(S[o.res]||0)),'warn');sfx('error');return;}
   S[o.res]-=o.amt;S.coin+=o.coin;S.fame+=o.fame;S.stats.orders++;
+  applyMarketImpact(o.res,o.amt,.6);
   S.orders.splice(idx,1);
   toast('✅ 订单完成 +'+o.coin+'🪙 +'+o.fame+'⭐','ok');sfx('coin');
   dbSave();checkQuests();checkAch();renderSide();syncHUD();
 }
 /* ---------- 产业链品质与长期合约 ---------- */
+function hasVarietyTrait(trait){
+  for(const id in (S.seedVarieties||{})){
+    const v=S.seedVarieties[id];
+    if(v&&Array.isArray(v.traits)&&v.traits.indexOf(trait)>=0)return true;
+  }
+  return false;
+}
 function qualityTier(res){
   if(['goods','grain','fruit','fish','meat','seed'].indexOf(res)<0)return 1;
   let t=1;
   if(S.certifications&&S.certifications.organic)t++;
   if(S.certifications&&S.certifications.green)t++;
   if(hasVillageProject&&hasVillageProject('eco'))t++;
-  if((S.cert||0)>=20)t++;
+  if(hasVarietyTrait('quality'))t++;
   return clamp(t,1,4);
 }
 function qualityMul(res){return 1+(qualityTier(res)-1)*.08+runSum('quality');}
@@ -2468,6 +2640,7 @@ function deliverContract(idx){
   if(S.day>c.deadline){S.contracts.splice(idx,1);toast('合约已逾期失效','warn');renderSide();return;}
   if((S[c.res]||0)<c.amt){toast('库存不足：还需要 '+resName(c.res)+' ×'+(c.amt-(S[c.res]||0)),'warn');sfx('error');return;}
   S[c.res]-=c.amt;S.coin+=c.coin;S.fame+=c.fame;S.stats.contracts=(S.stats.contracts||0)+1;
+  applyMarketImpact(c.res,c.amt,.45);
   S.contracts.splice(idx,1);
   toast('📜 合约完成 +'+c.coin+'🪙 +'+c.fame+'⭐','ok');sfx('coin');
   dbSave();checkQuests();checkAch();renderSide();syncHUD();
@@ -2511,7 +2684,18 @@ function ensurePrices(){
   if(!S.prices||typeof S.prices!=='object')S.prices={};
   const keys=['grain','fruit','fish','meat','goods','seed','silicon','wafer','chip','steel','vehicle','device','aero'];
   if(S.customRes)for(const k in S.customRes)keys.push(k);
-  for(const k of keys)if(!isFinite(+S.prices[k])||+S.prices[k]<=0)S.prices[k]=1;
+  for(const k of keys){
+    let v=+S.prices[k];
+    if(!isFinite(v)||v<=0)v=1;
+    S.prices[k]=clamp(v,.55,1.38);
+  }
+}
+/* 市场深度：大额抛售会压低行情，抑制后期无脑卖资源刷金币 */
+function applyMarketImpact(k,amt,factor){
+  if(!isTradeable(k))return;
+  amt=Math.max(0,+amt||0);
+  const impact=Math.min(.30,amt/(amt+180))*(factor||1);
+  S.prices[k]=clamp((S.prices[k]||1)*(1-impact),.55,1.38);
 }
 function certBonus(){
   const c=S.certifications||{};
@@ -2521,13 +2705,18 @@ function priceOf(k){
   ensurePrices();
   let p=basePrice(k)*(S.prices[k]||1)*themePriceMul();
   if(k==='grain'||k==='fruit'||k==='goods'||k==='fish'||k==='meat')p*=certBonus();
+  if(k==='fruit'&&hasVarietyTrait('sweet'))p*=1.1;
   return Math.max(1,Math.round(p*10)/10);
 }
 function fluctuatePrices(){
   ensurePrices();
-  for(const k in S.prices)S.prices[k]=clamp((S.prices[k]||1)+rnd(-.09,.09),.68,1.38);
-  if(S.weather===2)S.prices.grain=clamp((S.prices.grain||1)+.08,.68,1.38);
-  if(S.weather===1)S.prices.fruit=clamp((S.prices.fruit||1)-.04,.68,1.38);
+  for(const k in S.prices){
+    const p=S.prices[k]||1;
+    // 向 1 缓慢回归，避免抛售压价永久化
+    S.prices[k]=clamp(p+(1-p)*.08+rnd(-.07,.07),.55,1.38);
+  }
+  if(S.weather===2)S.prices.grain=clamp((S.prices.grain||1)+.08,.55,1.38);
+  if(S.weather===1)S.prices.fruit=clamp((S.prices.fruit||1)-.04,.55,1.38);
 }
 function refreshForecast(){
   if(!Array.isArray(S.forecast))S.forecast=[];
@@ -2547,7 +2736,8 @@ function sellRes(k,amt){
   if(amt<=0||have<amt){toast('库存不足，无法出售','warn');sfx('error');return;}
   const mul=hasB('market')?1:.8;
   const gain=Math.round(amt*priceOf(k)*mul);
-  S[k]-=amt;S.coin+=gain;S.stats.earned+=gain;
+  S[k]-=amt;S.coin+=gain;S.stats.earned+=gain;S.stats.sold=(S.stats.sold||0)+1;
+  applyMarketImpact(k,amt,1.2);
   toast('💰 出售 '+resName(k)+' ×'+amt+' +'+gain+'🪙'+(mul<1?'（无集市，价格 80%）':''),'ok');sfx('coin');
   dbSave();renderSide();syncHUD();
 }
@@ -2644,7 +2834,7 @@ const EVENTS={
     {n:'购买生物农药：花费 150🪙',act:()=>{if(!spend(150,0))return false;S.fame+=3;toast('生物防治保住了庄稼','ok');return true;}}
   ]},
   caravan:{n:'🐫 远方商队',d:'一支商队路过村庄，想和你做笔生意。',choices:[
-    {n:'出售全部加工品（1.3 倍价）',act:()=>{const gain=Math.round((S.goods||0)*priceOf('goods')*1.3);if(gain<=0){toast('没有加工品可卖','warn');return false;}S.goods=0;S.coin+=gain;toast('商队收购加工品 +'+gain+'🪙','ok');return true;}},
+    {n:'出售全部加工品（1.3 倍价）',act:()=>{const sold=Math.floor(S.goods||0);const gain=Math.round(sold*priceOf('goods')*1.3);if(gain<=0){toast('没有加工品可卖','warn');return false;}S.goods=0;S.coin+=gain;applyMarketImpact('goods',sold,1);toast('商队收购加工品 +'+gain+'🪙','ok');return true;}},
     {n:'购买良种：花费 120🪙，种子 +20',act:()=>{if(!spend(120,0))return false;S.seed=clamp((S.seed||0)+20,0,D.seedCap||100);toast('购入一批良种','ok');return true;}},
     {n:'婉言谢绝：继续赶路',act:()=>{toast('商队继续赶路了','info');return true;}}
   ]},
@@ -2658,8 +2848,8 @@ const EVENTS={
     {n:'安排务工：建材 +15，人口上限 +1、人口 +1',act:()=>{S.mat=clamp((S.mat||0)+15,0,capOf());S.popBonus=(S.popBonus||0)+1;S.pop+=1;toast('年轻人先到工地帮忙并安家','ok');return true;}}
   ]},
   market:{n:'📈 市场行情',d:'客商带来消息：近期加工品价格可能有波动。',choices:[
-    {n:'囤货待涨：加工品行情 +18%',act:()=>{ensurePrices();S.prices.goods=clamp((S.prices.goods||1)+.18,.68,1.38);toast('加工品行情上涨','ok');return true;}},
-    {n:'趁高抛售一半加工品',act:()=>{const amt=Math.floor((S.goods||0)/2);if(amt<=0){toast('没有加工品可卖','warn');return false;}const gain=Math.round(amt*priceOf('goods')*1.2);S.goods-=amt;S.coin+=gain;toast('抛售加工品 +'+gain+'🪙','ok');return true;}}
+    {n:'囤货待涨：加工品行情 +18%',act:()=>{ensurePrices();S.prices.goods=clamp((S.prices.goods||1)+.18,.55,1.38);toast('加工品行情上涨','ok');return true;}},
+    {n:'趁高抛售一半加工品',act:()=>{const amt=Math.floor((S.goods||0)/2);if(amt<=0){toast('没有加工品可卖','warn');return false;}const gain=Math.round(amt*priceOf('goods')*1.2);S.goods-=amt;S.coin+=gain;applyMarketImpact('goods',amt,.8);toast('抛售加工品 +'+gain+'🪙','ok');return true;}}
   ]}
 };
 /* 事件链：多阶段剧情事件 */
@@ -2694,8 +2884,8 @@ const EVENTS_EXT={
     {n:'授予荣誉：声望 +20，人口上限 +2',act:()=>{S.fame+=20;S.popBonus=(S.popBonus||0)+2;S.pop+=2;delete S.eventChain.youth;toast('青年成才，村庄添丁','ok');return true;}}
   ]},
   market2:{n:'📈 行情波动',d:'市场传来新消息，价格可能大幅波动。',choices:[
-    {n:'囤货待涨：加工品/种子行情 +25%',act:()=>{ensurePrices();S.prices.goods=clamp((S.prices.goods||1)+.25,.68,1.38);S.prices.seed=clamp((S.prices.seed||1)+.25,.68,1.38);S.eventChain=S.eventChain||{};S.eventChain.market='market3';toast('囤货待涨','ok');return true;}},
-    {n:'趁高抛售：全部加工品/种子 1.4 倍出售',act:()=>{const gain=Math.round((S.goods||0)*priceOf('goods')*1.4)+Math.round((S.seed||0)*priceOf('seed')*1.4);S.goods=0;S.seed=0;S.coin+=gain;S.eventChain=S.eventChain||{};S.eventChain.market='market3';toast('抛售获利 +'+gain+'🪙','ok');return true;}}
+    {n:'囤货待涨：加工品/种子行情 +25%',act:()=>{ensurePrices();S.prices.goods=clamp((S.prices.goods||1)+.25,.55,1.38);S.prices.seed=clamp((S.prices.seed||1)+.25,.55,1.38);S.eventChain=S.eventChain||{};S.eventChain.market='market3';toast('囤货待涨','ok');return true;}},
+    {n:'趁高抛售：全部加工品/种子 1.4 倍出售',act:()=>{const gain=Math.round((S.goods||0)*priceOf('goods')*1.4)+Math.round((S.seed||0)*priceOf('seed')*1.4);const soldG=Math.floor(S.goods||0),soldS=Math.floor(S.seed||0);S.goods=0;S.seed=0;S.coin+=gain;applyMarketImpact('goods',soldG,.8);applyMarketImpact('seed',soldS,.6);S.eventChain=S.eventChain||{};S.eventChain.market='market3';toast('抛售获利 +'+gain+'🪙','ok');return true;}}
   ]},
   market3:{n:'📉 市场回调',d:'经过一轮波动，市场逐渐回归理性。',choices:[
     {n:'稳健经营：行情恢复正常，声望 +5',act:()=>{ensurePrices();S.prices.goods=1;S.prices.seed=1;S.fame+=5;delete S.eventChain.market;toast('市场回归理性','ok');return true;}}
@@ -2756,29 +2946,41 @@ function triggerEvent(){
         chainId=cid;nextStage=EVENT_CHAINS[cid].stages[idx+1];
         break;
       }
+      // 终章链未清理时视为已结束，避免永久占位
+      if(idx>=EVENT_CHAINS[cid].stages.length-1)delete S.eventChain[cid];
     }
   }
-  let ev;
+  let ev=null,advance=null;
   if(chainId&&Math.random()<.7){
     ev=EVENTS_EXT[nextStage]||EVENTS[nextStage];
-    S.eventChain[chainId]=nextStage;
+    advance={cid:chainId,stage:nextStage};
   }else{
-    // 30% 概率启动新气候链
-    if(!S.eventChain.climate&&Math.random()<.3){
-      S.eventChain.climate='drySpell';
-      ev=EVENTS_EXT.drySpell;
+    // 从未进行的链中按权重启动，保证五条链都有机会出现
+    const idleChains=Object.keys(EVENT_CHAINS).filter(cid=>!S.eventChain[cid]);
+    if(idleChains.length&&Math.random()<.55){
+      const cid=idleChains[Math.floor(Math.random()*idleChains.length)];
+      const first=EVENT_CHAINS[cid].stages[0];
+      ev=EVENTS_EXT[first]||EVENTS[first];
+      advance={cid:cid,stage:first};
     }else{
       const allIds=[...Object.keys(EVENTS)];
       const evId=allIds[Math.floor(Math.random()*allIds.length)];
       ev=EVENTS[evId];
     }
   }
+  if(!ev)return;
+  const prevStage=advance?S.eventChain[advance.cid]:undefined;
   S.pendingEvent=ev.n;
   $('evTitle').textContent=ev.n;$('evText').textContent=ev.d;
   const wrap=$('evChoices');wrap.innerHTML='';
   ev.choices.forEach(c=>{
     const b=document.createElement('button');b.className='btn';b.textContent=c.n;
-    b.onclick=()=>{if(c.act()===false)return;S.pendingEvent=null;closeModals();recalc();dbSave();renderSide();syncHUD();};
+    b.onclick=()=>{
+      if(c.act()===false)return;
+      // 选项未自行推进/清理链时才提交，避免终章被重新写回
+      if(advance&&S.eventChain[advance.cid]===prevStage)S.eventChain[advance.cid]=advance.stage;
+      S.pendingEvent=null;closeModals();recalc();dbSave();renderSide();syncHUD();
+    };
     wrap.appendChild(b);
   });
   const skip=document.createElement('button');skip.className='btn small';skip.textContent='跳过事件';
@@ -2793,7 +2995,7 @@ function updateClimate(){
   const bias=S.climate>0?0.15:S.climate<0?-0.15:0;
   if(Math.random()<0.1+bias)pickWeather(true);
 }
-let taxToastAt=0;
+let taxToastAt=0,mintToastAt=0;
 function advanceTerm(silent){
   S.solarTermProgress+=DAY_LEN/TERM_LEN;
   if(S.solarTermProgress>=1){
@@ -2801,6 +3003,7 @@ function advanceTerm(silent){
     S.solarTermIdx=(S.solarTermIdx+1)%24;
     if(S.solarTermIdx===0){
       S.year++;
+      recalc();
       rollYearTheme(silent);
       spawnVillagerRequest(silent);
       marketDividend();
@@ -2895,6 +3098,14 @@ function dayAdvance(silent){
   const net=gross2-D.upkeep;
   const prev=S.coin;
   S.coin=Math.max(0,S.coin+net);S.lastTax=net;
+  // 余额调节：对超高金币余额收取少量“铸币税”，防止后期无限囤币
+  const threshold=Math.min(300000,60000+4000*Math.max(0,(S.year||1)-1));
+  const excess=Math.max(0,(S.coin||0)-threshold);
+  if(excess>0){
+    const mintTax=Math.max(1,Math.floor(excess*.0012));
+    S.coin=Math.max(0,S.coin-mintTax);S.lastMintTax=mintTax;S.mintThreshold=threshold;
+    if(!silent&&performance.now()-mintToastAt>9000){mintToastAt=performance.now();toast('🏦 余额调节 -'+mintTax+'🪙','info');}
+  }else{S.lastMintTax=0;S.mintThreshold=threshold;}
   if(net<0&&prev+net<0)S.arrears=Math.min(30,(S.arrears||0)+1);
   else S.arrears=Math.max(0,(S.arrears||0)-1);
   if(S.festBuff>0)S.festBuff--;
@@ -2919,9 +3130,11 @@ function environmentTick(dt){
       }
     }
     if(!t || t.build>0 || !B[t.b] || !B[t.b].time || t.paused || t.fallow){
-      s.fertility=clamp(s.fertility + dt*0.1, 0, 100);
-      s.organic=clamp(s.organic + dt*0.02, 0, 5);
-      s.compaction=clamp(s.compaction - dt*0.02, 0, 100);
+      const v=t&&t.variety&&S.seedVarieties?S.seedVarieties[t.variety]:null;
+      const rec=traitMul('soil',v&&v.traits||[]);
+      s.fertility=clamp(s.fertility + dt*0.1*rec, 0, 100);
+      s.organic=clamp(s.organic + dt*0.02*rec, 0, 5);
+      s.compaction=clamp(s.compaction - dt*0.02*rec, 0, 100);
     }
     s.pH=clamp(s.pH + (6.5-s.pH)*dt*0.01, 4, 9);
     if(S.weather===1)s.salinity=clamp(s.salinity - dt*0.05, 0, 100);
@@ -3392,6 +3605,7 @@ function drawGhost(){
     ctx.strokeRect(x+W/2-rad*TILE,y+H/2-rad*TILE,(rad*2+1)*TILE,(rad*2+1)*TILE);ctx.setLineDash([]);
   }
 }
+let ambientVg=null,ambientVgKey='';
 function ambient(){
   if(!S.nightFx)return;
   const h=S.clock;
@@ -3400,9 +3614,13 @@ function ambient(){
   else if(h<9)tint='rgba(255,190,120,.045)';
   else if(h>=17)tint='rgba(255,140,80,.05)';
   if(tint){ctx.fillStyle=tint;ctx.fillRect(0,0,VW,VH);}
-  const vg=ctx.createRadialGradient(VW/2,VH/2,VH*.35,VW/2,VH/2,VH*.9);
-  vg.addColorStop(0,'rgba(0,0,0,0)');vg.addColorStop(1,'rgba(0,0,0,.10)');
-  ctx.fillStyle=vg;ctx.fillRect(0,0,VW,VH);
+  const key=VW+'x'+VH;
+  if(!ambientVg||ambientVgKey!==key){
+    ambientVg=ctx.createRadialGradient(VW/2,VH/2,VH*.35,VW/2,VH/2,VH*.9);
+    ambientVg.addColorStop(0,'rgba(0,0,0,0)');ambientVg.addColorStop(1,'rgba(0,0,0,.10)');
+    ambientVgKey=key;
+  }
+  ctx.fillStyle=ambientVg;ctx.fillRect(0,0,VW,VH);
 }
 let lastLightsAt=0;
 function drawLights(){
@@ -3472,7 +3690,10 @@ function draw(){
   const x1=Math.min(offX+CW-1,Math.ceil((CAM.x+VW/2/CAM.z)/TILE)+1);
   const y0=Math.max(offY,Math.floor((CAM.y-VH/2/CAM.z)/TILE)-1);
   const y1=Math.min(offY+CH-1,Math.ceil((CAM.y+VH/2/CAM.z)/TILE)+1);
-  for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++)drawTerrain(x*TILE,y*TILE,b2i(x,y));
+  for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+    const ci=b2i(x,y);
+    if(!S.fog||S.fog[ci])drawTerrain(x*TILE,y*TILE,ci);
+  }
   if(S.overlay)drawOverlay(x0,x1,y0,y1);
   if(S.fog){
     ctx.fillStyle='rgba(5,10,7,.94)';
@@ -3791,6 +4012,7 @@ function renderInfo(){
   h+='<div class="row"><span>劳力占用</span><b style="color:'+(workers>S.pop?'var(--red)':'var(--green)')+'">'+workers+' / '+S.pop+'</b></div>';
   h+='<div class="row"><span>维护 / 预计税收</span><b>-'+D.upkeep+' / +'+Math.round(S.pop*3*(.4+D.happiness/100)*(1+(S.tech.trade?.2:0))*(festName()?1.2:1))+'/日</b></div>';
   h+='<div class="row"><span>昨日净税收</span><b>'+Math.round(S.lastTax||0)+'🪙</b></div>';
+  if((S.lastMintTax||0)>0)h+='<div class="row"><span>余额调节</span><b>-'+Math.round(S.lastMintTax)+'🪙/日（超 '+Math.round(S.mintThreshold||0)+' 部分）</b></div>';
   h+='<div class="row"><span>建筑 / 可收成</span><b>'+countBuildings()+' 座 · '+ready+' 处</b></div>';
   h+='<div class="row"><span>地图 / 拓荒</span><b>'+CW+'×'+CH+' 格 · '+S.land+' 次</b></div>';
   const rs=villageScores();
@@ -3837,7 +4059,7 @@ function renderOrders(){
     h+='</div>';
   });
   /* 每周任务 */
-  makeWeeklyTasks();
+  if(!Array.isArray(S.weeklyTasks)||!S.weeklyTasks.length)makeWeeklyTasks();
   h+='<div class="hr"></div><h4>📅 每周挑战</h4>';
   if(!S.weeklyTasks||!S.weeklyTasks.length)h+='<p class="mut">暂无周任务，下周一刷新。</p>';
   else S.weeklyTasks.forEach((t,i)=>{
@@ -3850,7 +4072,7 @@ function renderOrders(){
   /* 集市行情 */
   ensurePrices();
   h+='<div class="hr"></div><h4>🏪 集市行情</h4>';
-  h+='<div class="mut">行情每日波动，建集市可全价出售，否则只有 80% 价格。工业品与自定义产物也能在这里出售。</div>';
+  h+='<div class="mut">行情每日波动并缓慢回归基准；大额抛售会压低该产物行情（批量卖出降幅更大），次日逐步回升。建集市可全价出售，否则只有 80% 价格。工业品与自定义产物也能在这里出售。</div>';
   const produced=producedRes();
   const tradeKeys=allResKeys().filter(k=>isTradeable(k)&&
     ((S[k]||0)>0||produced[k]||['grain','fruit','fish','meat','goods','seed'].indexOf(k)>=0));
@@ -4442,7 +4664,7 @@ $('bSpeed').onclick=()=>{
   toast('时间速度 '+fmtSpeed(S.speed),'info');syncHUD();
 };
 $('speedRange').addEventListener('input',e=>{
-  S.speed=clamp(Math.round((+e.target.value)*10)/10,0,5);
+  S.speed=clamp(Math.round((+e.target.value)*10)/10,0.1,5);
   syncHUD();
 });
 $('bPause').onclick=()=>setPaused(!S.paused);
@@ -4547,19 +4769,15 @@ function breed(id){
   if(!spend(Math.round(d.cost*inputPriceMul()),0))return;
   S.seed-=d.seed;
   S.seedBank[id]=true;
-  const traits=[];
-  if(/高产|增产|产量/.test(d.trait))traits.push('highYield');
-  if(/抗旱|耐旱/.test(d.trait))traits.push('drought');
-  if(/优质|品质/.test(d.trait))traits.push('quality');
-  if(/早熟|缩短|周期/.test(d.trait))traits.push('early');
-  if(/抗病|病虫/.test(d.trait))traits.push('disease');
-  S.seedVarieties[id]={name:d.name,trait:d.trait,purity:95,generation:1,traits:traits};
+  const traits=traitsFromText(d.trait);
+  S.seedVarieties[id]={id:id,name:d.name,trait:d.trait,purity:95,generation:1,traits:traits};
   toast('🌱 育种成功：'+d.name+' · '+d.trait+(traits.length?' ['+traitText(traits)+']':''),'ok');sfx('level');dbSave();renderSide();syncHUD();
 }
 function crossBreed(aId,bId){
   const va=S.seedVarieties[aId],vb=S.seedVarieties[bId];
   if(!va||!vb){toast('请选择两个已有品种','warn');return;}
-  if(!hasB('breedingStation')){toast('需要育种试验站','warn');return;}
+  if((S.customSeeds||[]).length>=CUSTOM_LIMITS.seed){toast('自定义品种数量已达上限','warn');return;}
+  if(!hasB('seedBank')||!hasB('breedingStation')){toast('需要种质资源库与育种试验站','warn');return;}
   if((S.seed||0)<16){toast('种子不足，需要 16 🌱','warn');return;}
   if(!spend(500,0))return;
   S.seed-=16;
@@ -4570,8 +4788,9 @@ function crossBreed(aId,bId){
   const gen=Math.max(va.generation||1,vb.generation||1)+1;
   const name=(va.name.slice(0,2)+vb.name.slice(-2)+'系').slice(0,12);
   const id='u_x'+(++S.customSeedSeq);
-  S.seedVarieties[id]={name:name,trait:traitText(childTraits)||'杂交特性',purity:90,generation:gen,traits:childTraits};
+  S.seedVarieties[id]={id:id,name:name,trait:traitText(childTraits)||'杂交特性',purity:90,generation:gen,traits:childTraits};
   S.customSeeds.push({id:id,name:name,trait:traitText(childTraits)||'杂交特性'});
+  S.seedBank[id]=true;
   S.stats.breeds=(S.stats.breeds||0)+1;
   toast('🧬 杂交选育成功：'+name+' · '+traitText(childTraits)+'（第'+gen+'代）','ok');sfx('level');dbSave();renderSide();syncHUD();
 }
@@ -4650,7 +4869,7 @@ function addSeed(){
   S.seed-=8;
   const id='u_s'+(++S.customSeedSeq);
   S.customSeeds.push({id:id,name:nm,trait:tr});
-  S.seedVarieties[id]={name:nm,trait:tr,purity:95,generation:1};
+  S.seedVarieties[id]={id:id,name:nm,trait:tr,purity:95,generation:1,traits:traitsFromText(tr)};
   customDraft.csName='';customDraft.csTrait='';
   toast('🧬 已保存良种：'+nm,'ok');sfx('level');dbSave();renderSide();syncHUD();
 }
@@ -4747,6 +4966,8 @@ $('sideBody').addEventListener('click',e=>{
   else if(act==='deliverContract')deliverContract(i);
   else if(act==='claimWeekly')claimWeekly(i);
   else if(act==='startChallenge')startChallenge();
+  else if(act==='resumeChallenge')resumeChallenge();
+  else if(act==='restoreChallengeSnapshot')restoreChallengeSnapshot();
   else if(act==='endChallenge'){
     const win=b.dataset.i==='win';
     endChallenge(win);
@@ -4851,8 +5072,17 @@ $('importFile').onchange=e=>{
 };
 $('mReset').onclick=()=>askConfirm('重新开始','将清空当前村庄与所有进度，且无法恢复，确定吗？',()=>{
   try{
-    if(db){const t=db.transaction('save','readwrite');t.objectStore('save').delete('main');}
+    if(db){const t=db.transaction('save','readwrite');const st=t.objectStore('save');st.delete('main');st.delete('main-quarantine');}
     localStorage.removeItem('tiaoqi-xiangzhang');
+    localStorage.removeItem('tiaoqi-xiangzhang-quarantine');
+    localStorage.removeItem(BACKUP_KEY);
+    localStorage.removeItem(CHALLENGE_KEY);
+    localStorage.removeItem(CHALLENGE_SNAPSHOT_KEY);
+    localStorage.removeItem(CHALLENGE_SAVE_LS);
+    dbDelChallengeSnapshot();
+    dbDelChallengeSave();
+    challengeSnapshot=null;
+    challengeSaveRaw=null;
   }catch(e){}
   location.reload();
 });
@@ -4967,10 +5197,27 @@ function applySave(d){
   const f=fresh();
   S=Object.assign(f,src);
   S.cw=CW;S.ch=CH;S.offX=offX;S.offY=offY;
-  S.customRes=src.customRes||{};
-  S.customBuilds=Array.isArray(src.customBuilds)?src.customBuilds.slice():[];
-  S.customNames=src.customNames||{};
-  S.customSeeds=Array.isArray(src.customSeeds)?src.customSeeds.slice():[];
+  const safeId=/^[A-Za-z][A-Za-z0-9_]{0,23}$/;
+  const baseIds=new Set(Object.keys(JSON.parse(BASE_B)));
+  S.customRes=(src.customRes&&typeof src.customRes==='object')?src.customRes:{};
+  {
+    let crc=0;
+    for(const k in S.customRes){
+      const v=S.customRes[k];
+      if(crc>=CUSTOM_LIMITS.res||BASE_RES[k]||!/^x_r\d+$/.test(k)||!v||typeof v!=='object'||!v.n){delete S.customRes[k];continue;}
+      S.customRes[k]={n:String(v.n).slice(0,CUSTOM_LIMITS.name),ic:String(v.ic||'📦').slice(0,4)};
+      crc++;
+    }
+  }
+  S.customBuilds=Array.isArray(src.customBuilds)?src.customBuilds.filter(b=>b&&safeId.test(b.id||'')&&!baseIds.has(b.id)).slice(0,CUSTOM_LIMITS.build):[];
+  S.customSeeds=Array.isArray(src.customSeeds)?src.customSeeds.filter(c=>c&&safeId.test(c.id||'')).slice(0,CUSTOM_LIMITS.seed)
+    .map(c=>({id:c.id,name:String(c.name||c.id).slice(0,CUSTOM_LIMITS.name),trait:String(c.trait||'').slice(0,24)})):[];
+  S.customNames=(src.customNames&&typeof src.customNames==='object')?src.customNames:{};
+  {
+    const allowedNames=new Set(baseIds);
+    for(const b of S.customBuilds)allowedNames.add(b.id);
+    for(const id in S.customNames)if(!allowedNames.has(id)||id==='__proto__')delete S.customNames[id];
+  }
   S.customResSeq=Math.max(0,Math.floor(num(src.customResSeq,0)));
   S.customBuildSeq=Math.max(0,Math.floor(num(src.customBuildSeq,0)));
   S.customSeedSeq=Math.max(0,Math.floor(num(src.customSeedSeq,S.customSeeds.length)));
@@ -5009,6 +5256,18 @@ function applySave(d){
       if(!at||at.anchor===false||at.b!==t.b||!B[at.b])S.tiles[i]=null;
     }
   }
+  // 按锚点补全缺失的占地格，避免改档后建筑只剩锚点
+  for(let i=0;i<N;i++){
+    const t=S.tiles[i];
+    if(!t||t.anchor===false||!B[t.b])continue;
+    const w=clamp(Math.floor(num(t.w,1)),1,6),h=clamp(Math.floor(num(t.ftH,1)),1,6);
+    const ax=Math.floor(num(t.ax,i2x(i))),ay=Math.floor(num(t.ay,i2y(i)));
+    for(let dy=0;dy<h;dy++)for(let dx=0;dx<w;dx++){
+      const ni=b2i(ax+dx,ay+dy);
+      if(ni<0||ni>=N||ni===i||S.tiles[ni])continue;
+      S.tiles[ni]={b:t.b,anchor:false,ax:ax,ay:ay,w:w,ftH:h};
+    }
+  }
   S.terrain=Array.isArray(src.terrain)?src.terrain.slice(0,N):f.terrain.slice();
   while(S.terrain.length<N)S.terrain.push(0);
   for(let i=0;i<N;i++)S.terrain[i]=clamp(Math.floor(num(S.terrain[i],0)),0,5);
@@ -5027,6 +5286,9 @@ function applySave(d){
   S.fame=Math.max(0,num(src.fame,0));
   S.famePaid=clamp(Math.floor(num(src.famePaid,levelOf(S.fame))),1,LV.length);
   S.arrears=clamp(Math.floor(num(src.arrears,0)),0,30);
+  S.lastTax=Math.round(num(src.lastTax,0));
+  S.lastMintTax=Math.max(0,Math.round(num(src.lastMintTax,0)));
+  S.mintThreshold=clamp(Math.round(num(src.mintThreshold,60000)),0,1000000);
   S.dividendBonus=clamp(Math.floor(num(src.dividendBonus,0)),0,30);
   S.festBuff=clamp(Math.floor(num(src.festBuff,0)),0,7);
   S.pop=clamp(Math.floor(num(src.pop,6)),0,999);
@@ -5042,10 +5304,10 @@ function applySave(d){
   S.landType=clamp(Math.floor(num(src.landType,0)),0,LAND_TYPES.length-1);
   S.plotW=clamp(Math.floor(num(src.plotW,3)),1,6);
   S.plotH=clamp(Math.floor(num(src.plotH,5)),1,6);
-  S.speed=clamp(Math.round(num(src.speed,1)*10)/10,0,5);
+  S.speed=clamp(Math.round(num(src.speed,1)*10)/10,0.1,5);
   S.paused=false;S.sel=-1;S.tool=null;S.sideTab='info';
   S.tech=Object.assign({seed:0,trade:0,craft:0},src.tech||{});
-  S.stats=Object.assign({built:0,harvest:0,earned:0,orders:0,collected:0,tourists:0,festivals:0},src.stats||{});
+  S.stats=Object.assign({built:0,harvest:0,earned:0,orders:0,collected:0,tourists:0,festivals:0,sold:0,contracts:0,explores:0,breeds:0,cert:0,tech:0},src.stats||{});
   S.ach=(src.ach&&typeof src.ach==='object')?src.ach:{};
   S.qi=clamp(Math.floor(num(src.qi,0)),0,QUESTS.length);
   S.orders=Array.isArray(src.orders)?src.orders.filter(o=>o&&isTradeable(o.res)&&num(o.amt,0)>0&&num(o.left,0)>0).slice(0,5):[];
@@ -5055,18 +5317,30 @@ function applySave(d){
   S.soils=(src.soils&&typeof src.soils==='object')?src.soils:{};
   S.waterTable=num(src.waterTable,80);
   S.surfaceWater=(src.surfaceWater&&typeof src.surfaceWater==='object')?src.surfaceWater:{};
+  for(const k in S.surfaceWater){
+    const idx=+k;
+    if(!isFinite(idx)||idx<0||idx>=N){delete S.surfaceWater[k];continue;}
+    S.surfaceWater[k]=clamp(num(S.surfaceWater[k],0),0,200);
+  }
   S.waterRights=num(src.waterRights,0);
   S.seedBank=src.seedBank||{};
   S.seedVarieties=src.seedVarieties||{};
+  for(const vid in S.seedVarieties){
+    const v=S.seedVarieties[vid];
+    if(!v||typeof v!=='object'){delete S.seedVarieties[vid];continue;}
+    v.id=v.id||vid;
+    v.name=String(v.name||vid).slice(0,12);
+    v.trait=String(v.trait||'').slice(0,24);
+    v.purity=clamp(num(v.purity,95),0,100);
+    v.generation=Math.max(1,Math.floor(num(v.generation,1)));
+    v.traits=Array.isArray(v.traits)?v.traits.filter(t=>!!TRAIT_DEFS[t]):[];
+  }
   S.certifications=src.certifications||{};
   S.tourism=src.tourism||{visitors:0,reputation:0,facilities:[]};
   S.festivals=src.festivals||{};
   S.villageRules=src.villageRules||{};
   S.oralHistory=Array.isArray(src.oralHistory)?src.oralHistory.slice():[];
-  S.customRes=src.customRes||{};
-  S.customBuilds=Array.isArray(src.customBuilds)?src.customBuilds:[];
-  S.customNames=src.customNames||{};
-  S.customSeeds=Array.isArray(src.customSeeds)?src.customSeeds:[];
+  // 自定义内容已在前段清洗并注册，避免被原始数据再次覆盖
   S.customResSeq=Math.max(0,Math.floor(num(src.customResSeq,0)));
   S.customBuildSeq=Math.max(0,Math.floor(num(src.customBuildSeq,0)));
   S.customSeedSeq=Math.max(0,Math.floor(num(src.customSeedSeq,S.customSeeds.length)));
@@ -5101,6 +5375,8 @@ function applySave(d){
   S.prices=Object.assign({grain:1,fruit:1,fish:1,meat:1,goods:1,seed:1},src.prices||{});
   ensurePrices();
   for(const k in S.soils){
+    const idx=+k;
+    if(!isFinite(idx)||idx<0||idx>=N){delete S.soils[k];continue;}
     const so=S.soils[k];
     if(!so||typeof so!=='object'){delete S.soils[k];continue;}
     so.fertility=clamp(num(so.fertility,50),0,100);
@@ -5136,13 +5412,23 @@ function applySave(d){
   S.tenurePass=Math.max(0,Math.floor(num(src.tenurePass,0)));
   S.climate=clamp(Math.floor(num(src.climate,0)),-3,3);
   S.eventChain=(src.eventChain&&typeof src.eventChain==='object')?src.eventChain:{};
-  S.contracts=Array.isArray(src.contracts)?src.contracts.filter(c=>c&&c.id!=null):[];
+  for(const cid in S.eventChain){
+    if(!EVENT_CHAINS[cid]||!EVENT_CHAINS[cid].stages.includes(S.eventChain[cid]))delete S.eventChain[cid];
+  }
+  S.contracts=Array.isArray(src.contracts)?src.contracts.filter(c=>c&&c.id!=null).slice(0,3):[];
   S.contractSeq=Math.max(0,Math.floor(num(src.contractSeq,0)));
   S.weeklyKey=typeof src.weeklyKey==='string'?src.weeklyKey:'';
   S.weeklyTasks=Array.isArray(src.weeklyTasks)?src.weeklyTasks:makeWeeklyTasks();
   S.codex=(src.codex&&typeof src.codex==='object')?src.codex:{build:{},res:{},landmark:{},event:{},skin:{},card:{}};
-  S.annuals=Array.isArray(src.annuals)?src.annuals.slice():[];
-  S.challenge=(src.challenge&&typeof src.challenge==='object')?src.challenge:{seed:0,active:false,best:0,target:0,startDay:0,startYear:1};
+  S.annuals=Array.isArray(src.annuals)?src.annuals.slice(-10):[];
+  S.challenge=(src.challenge&&typeof src.challenge==='object')?src.challenge:{seed:0,active:false,best:0,target:0,startDay:0,startYear:1,theme:''};
+  S.challenge.active=!!S.challenge.active;
+  S.challenge.theme=typeof S.challenge.theme==='string'?S.challenge.theme.slice(0,16):'';
+  S.challenge.best=Math.max(0,Math.floor(num(S.challenge.best,0)));
+  S.challenge.target=Math.max(0,Math.floor(num(S.challenge.target,0)));
+  S.challenge.seed=Math.floor(num(S.challenge.seed,0));
+  S.challenge.startDay=Math.floor(num(S.challenge.startDay,0));
+  S.challenge.startYear=Math.max(1,Math.floor(num(S.challenge.startYear,1)));
   refreshForecast();
   CAM.tz=CAM.z=clamp(num(src.zoom,1),.35,2.2);
   CAM.tx=num(src.camX,(START.x+START.w/2)*TILE);
@@ -5265,6 +5551,9 @@ function boot(){
   setTimeout(resize,60);
   if(window.ResizeObserver)try{new ResizeObserver(()=>resize()).observe($('boardWrap'));}catch(e){}
   openDB().then(()=>{
+    // 读取未完成的挑战存档（与主存档分离）
+    dbLoad(raw=>{challengeSaveRaw=raw||null;},CHALLENGE_SAVE_KEY,CHALLENGE_SAVE_LS);
+    dbGetChallengeSnapshot(raw=>{challengeSnapshotDB=raw||null;});
     dbLoad(raw=>{
       if(raw){
         const r=tryApplyRaw(raw);
@@ -5315,7 +5604,7 @@ document.addEventListener('visibilitychange',()=>{
 });
 window.addEventListener('pagehide',dbSave);
 window.addEventListener('beforeunload',dbSave);
-window.__xz={get S(){return S;},get D(){return D;},get CAM(){return CAM;},get META(){return META;},get BOARD(){return BOARD;},get dims(){return {CW,CH,N,offX,offY};},get view(){return {VW,VH,scale:VIEW.scale,ox:VIEW.ox,oy:VIEW.oy};},b2i,i2x,i2y,getSoil,canPlaceRect,footOf,tileAnchor,townFloorCost,rateParts,recalc,flushIncremental,simulateConstruction,collectAll,place,demolish,upgrade,addFloor,applySave,offlineGain,genOrder,hasProduced,isTradeable,allResKeys,dayAdvance,advanceTerm,certReqOk,techMul,resize,renderInfo,renderSide,setTab,yearTheme,themeProdMul,themePriceMul,themeTourMul,rollYearTheme,metaLevel,metaProdMul,metaBranchMul,buyMetaUpgrade,prestigeInfo,performPrestige,doPrestige,spawnVillagerRequest,fulfillVillager,shareVillage,villageCard,loadBoard,buildVillageProject,holdFestival,payPromotion,promoteInfo,fameLevel,fameDonation,dividendCost,payDividend,MARKET_DEFS,marketDef,ensureMarket,marketTick,marketDividend,marketValue,buyShares,sellShares,expandCost,festivalCost,inputPriceMul,SKINS,skinDef,featuredSkin,skinReqOk,activeSkin,skinCost,activateSkin,removeSkin,unlockSkin,skinCat,applySkinFx,runCardMul,rollRunCards,chooseRunCard,genContract,deliverContract,pruneContracts,qualityTier,qualityMul,qualityName,traitMul,traitText,crossBreed,codexUnlock,codexCount,renderCodex,startChallenge,endChallenge,getChallengeBoard,snapshotCode,visitVillage,openVisitModal,tenureReview,yearReport,makeDailyTasks,makeWeeklyTasks,claimTask,claimWeekly,restoreFromBackup,restoreFromRaw,openAltSaveFromLS,applyImportText,quarantineSave,maybeOfferLocalRecovery,progressScore,get saveKey(){return saveKey;},get loadHadError(){return loadHadError;}};
+window.__xz={get S(){return S;},get D(){return D;},get CAM(){return CAM;},get META(){return META;},get BOARD(){return BOARD;},get dims(){return {CW,CH,N,offX,offY};},get view(){return {VW,VH,scale:VIEW.scale,ox:VIEW.ox,oy:VIEW.oy};},b2i,i2x,i2y,getSoil,canPlaceRect,footOf,tileAnchor,townFloorCost,rateParts,rateOf,recalc,flushIncremental,simulateConstruction,collectAll,place,demolish,upgrade,addFloor,applySave,offlineGain,genOrder,hasProduced,isTradeable,allResKeys,dayAdvance,advanceTerm,certReqOk,techMul,resize,renderInfo,renderSide,setTab,yearTheme,themeProdMul,themePriceMul,themeTourMul,rollYearTheme,metaLevel,metaProdMul,metaBranchMul,buyMetaUpgrade,prestigeInfo,performPrestige,doPrestige,spawnVillagerRequest,fulfillVillager,shareVillage,villageCard,loadBoard,buildVillageProject,holdFestival,payPromotion,promoteInfo,fameLevel,fameDonation,dividendCost,payDividend,MARKET_DEFS,marketDef,ensureMarket,marketTick,marketDividend,marketValue,buyShares,sellShares,expandCost,festivalCost,inputPriceMul,SKINS,skinDef,featuredSkin,skinReqOk,activeSkin,skinCost,activateSkin,removeSkin,unlockSkin,skinCat,applySkinFx,runCardMul,rollRunCards,chooseRunCard,genContract,deliverContract,pruneContracts,qualityTier,qualityMul,qualityName,traitMul,traitText,crossBreed,codexUnlock,codexCount,renderCodex,startChallenge,endChallenge,getChallengeBoard,snapshotCode,visitVillage,openVisitModal,tenureReview,yearReport,makeDailyTasks,makeWeeklyTasks,claimTask,claimWeekly,restoreFromBackup,restoreFromRaw,openAltSaveFromLS,applyImportText,quarantineSave,maybeOfferLocalRecovery,progressScore,sellRes,villageScores,restoreChallengeSnapshot,get saveKey(){return saveKey;},get loadHadError(){return loadHadError;}};
 boot();
 })();
 </script>
