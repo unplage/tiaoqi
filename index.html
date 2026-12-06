@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <meta name="theme-color" content="#0f172a">
     <title>游戏集 · TiaoQi Arcade</title>
-    <meta name="description" content="中国跳棋、五子棋等轻量休闲游戏合集，支持离线、安装、人机对战。">
+    <meta name="description" content="中国跳棋、五子棋等轻量休闲游戏合集与 Lumen Music 音乐播放器，支持离线、安装、人机对战。">
     <link rel="manifest" href="./manifest.json">
     <link rel="icon" href="./icons/favicon.ico" sizes="any">
     <link rel="icon" href="./icons/icon-192.png" sizes="192x192" type="image/png">
@@ -65,7 +65,7 @@
     <div class="shell">
         <section class="hero">
             <h1>🎮 轻休闲游戏集 Arcade</h1>
-            <p>一个可离线安装的多游戏合集：集合跳棋、五子棋、斗地主、拼图、贪吃蛇、俄罗斯方块、消消乐、大转盘、斗兽棋、星际战机、龙虎斗与超级像素兄弟（马里奥式横版跳跃）、三国群英斩（原创三国横版割草动作）。每款游戏独立运行，安装后可一键切换、互不影响。</p>
+            <p>一个可离线安装的多游戏合集：集合跳棋、五子棋、斗地主、拼图、贪吃蛇、俄罗斯方块、消消乐、大转盘、斗兽棋、星际战机、龙虎斗与超级像素兄弟（马里奥式横版跳跃）、三国群英斩（原创三国横版割草动作），还有音乐播放器 Lumen Music。每款游戏独立运行，安装后可一键切换、互不影响。</p>
             <div class="toolbar">
                 <button onclick="clearCaches()">🧹 清理缓存</button>
                 <button onclick="location.reload()">🔄 刷新</button>
@@ -199,6 +199,14 @@
                 <p>乡村经营养成：写意神州大地自由探索（黄河长江、青藏高原、海岸岛屿）、自定义水果作物与产物、顺应节气农事、养地修水利、选良种、办民宿研学采摘、向四周无限拓荒，离线也有收益。</p>
                 <div class="mode-list"><span>神州地貌</span><span>开放世界</span><span>自定义作物</span><span>节气农事</span><span>养地水利</span><span>良种选育</span><span>乡村旅游</span></div>
                 <button class="play-btn" onclick="openGame('xiangzhang')">进入游戏</button>
+            </article>
+
+            <article class="game-card">
+                <span class="badge">可玩</span>
+                <h2>🎵 Lumen Music</h2>
+                <p>零后端在线音乐播放器：聚合酷狗 / QQ / 网易 / 咪咕搜索，导入 LX 自定义源解析播放，支持自建歌单、播放队列、歌词、自动换源与本地缓存下载。</p>
+                <div class="mode-list"><span>聚合搜索</span><span>LX 源</span><span>自建歌单</span><span>歌词</span><span>缓存下载</span><span>离线外壳</span></div>
+                <button class="play-btn" onclick="openGame('music')">进入应用</button>
             </article>
 
             <article class="game-card">

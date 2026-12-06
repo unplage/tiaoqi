@@ -7,7 +7,7 @@ const BASE_PATH = self.location.pathname.replace(/[^/]+$/, '');
 // 构建带项目标识的缓存名称，避免多项目冲突
 // 例如 '/pwa1/' -> 前缀 'pwa-cache-pwa1-'
 const CACHE_PREFIX = `pwa-cache${BASE_PATH.replace(/\//g, '-')}`;
-const CACHE_NAME = `${CACHE_PREFIX}v87`;
+const CACHE_NAME = `${CACHE_PREFIX}v88`;
 
 // 预缓存资源列表（全部使用相对于当前 sw.js 的路径）
 const PRECACHE_URLS = [
@@ -33,6 +33,17 @@ const PRECACHE_URLS = [
   `${BASE_PATH}games/longhu/index.html`,
   `${BASE_PATH}games/longhu/manifest.json`,
   `${BASE_PATH}games/mahjong/index.html`,
+  `${BASE_PATH}games/music/index.html`,
+  `${BASE_PATH}games/music/styles.css`,
+  `${BASE_PATH}games/music/app.js`,
+  `${BASE_PATH}games/music/search.js`,
+  `${BASE_PATH}games/music/source-runtime.js`,
+  `${BASE_PATH}games/music/lyrics.js`,
+  `${BASE_PATH}games/music/cache-store.js`,
+  `${BASE_PATH}games/music/manifest.webmanifest`,
+  `${BASE_PATH}games/music/icon.svg`,
+  `${BASE_PATH}games/music/icon-192.png`,
+  `${BASE_PATH}games/music/icon-512.png`,
   `${BASE_PATH}manifest.json`,
   `${BASE_PATH}icons/icon-192.png`,
   `${BASE_PATH}icons/icon-512.png`,

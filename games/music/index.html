@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0b0f1a">
+  <title>Lumen Music · 零后端在线播放</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="ambient" aria-hidden="true"></div>
+
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo" aria-hidden="true"><span></span></div>
+        <div class="brand-text">
+          <h1>Lumen Music</h1>
+          <p>零后端 · 仅通过导入源播放</p>
+        </div>
+      </div>
+      <div class="top-actions">
+        <button id="btn-playlists" class="ghost-btn" title="我的歌单"><span class="btn-label">歌单</span>
+          <span class="q-badge" id="playlist-count">0</span>
+        </button>
+        <button id="btn-sources" class="ghost-btn" title="音乐源管理"><span class="btn-label">源管理</span></button>
+        <button id="btn-cache" class="ghost-btn" title="缓存库"><span class="btn-label">缓存库</span>
+          <span class="q-badge" id="cache-count">0</span>
+        </button>
+        <button id="btn-queue" class="ghost-btn" title="播放队列"><span class="btn-label">队列</span>
+          <span class="q-badge" id="queue-count">0</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="layout">
+      <section class="hero">
+        <div class="hero-copy">
+          <h2>搜索歌曲，源来播放</h2>
+          <p>聚合酷狗 / QQ / 网易 / 咪咕的歌曲信息；播放地址完全由你导入的 LX 自定义源解析。支持歌曲 / 歌单搜索，也可以把喜欢的歌收藏到自建歌单。</p>
+        </div>
+        <div id="search-modes" class="search-modes" role="tablist" aria-label="搜索类型">
+          <button type="button" data-mode="songs" class="on" role="tab" aria-selected="true">歌曲</button>
+          <button type="button" data-mode="playlists" role="tab" aria-selected="false">歌单</button>
+        </div>
+        <form id="search-form" class="searchbar" autocomplete="off">
+          <span class="search-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M10 4a6 6 0 1 0 3.7 10.7l4.3 4.3 1.4-1.4-4.3-4.3A6 6 0 0 0 10 4zm0 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8z"/></svg>
+          </span>
+          <input id="search-input" type="search" placeholder="输入歌名、歌手… 回车搜索" enterkeyhint="search" spellcheck="false">
+          <button class="search-btn" type="submit">搜索</button>
+        </form>
+        <div id="platform-chips" class="chips" role="group" aria-label="搜索平台"></div>
+        <div id="playlist-note" class="playlist-note hidden">公开歌单检索来自酷狗；「我的歌单」只保存在本机浏览器。</div>
+      </section>
+
+      <section class="results-head">
+        <div id="result-status" class="result-status">输入歌名开始搜索</div>
+      </section>
+      <div id="result-filters" class="filter-row hidden"></div>
+
+      <section id="results" class="results" aria-live="polite"></section>
+
+      <footer class="site-footer">
+        <p>本工具不提供、不存储任何音频内容，也不内置任何音乐源。播放地址完全由你导入的第三方音乐源脚本解析，音乐版权归原作者及权利人所有。请仅用于个人学习研究，勿用于商业用途；缓存或下载的内容请于 24 小时内删除。</p>
+        <button id="btn-disclaimer" class="link-btn" type="button">查看完整免责声明</button>
+      </footer>
+    </main>
+
+    <!-- 队列抽屉 -->
+    <aside id="queue-drawer" class="drawer" aria-label="播放队列">
+      <div class="drawer-head">
+        <div>
+          <h3>播放队列</h3>
+          <p>点击歌曲即可播放</p>
+        </div>
+        <button id="queue-close" class="icon-btn" title="关闭"></button>
+      </div>
+      <div id="queue-list" class="queue-list"></div>
+      <div class="drawer-foot">
+        <button id="queue-clear" class="ghost-btn wide">清空队列</button>
+      </div>
+    </aside>
+
+    <!-- 源管理弹窗 -->
+    <div id="sources-modal" class="modal" role="dialog" aria-modal="true" aria-label="音乐源管理">
+      <div class="modal-card">
+        <div class="modal-head">
+          <div>
+            <h3>音乐源管理</h3>
+            <p>导入 LX 自定义源，播放时按列表顺序自动换源（共 <span id="source-count">0</span> 个）</p>
+          </div>
+          <button id="sources-close" class="icon-btn" title="关闭"></button>
+        </div>
+        <div class="modal-body">
+          <div class="import-tabs">
+            <button data-tab="paste" class="on">粘贴代码</button>
+            <button data-tab="url">在线地址</button>
+            <button data-tab="file">本地文件</button>
+          </div>
+          <div id="import-paste" class="import-pane">
+            <textarea id="source-code" placeholder="粘贴 LX 自定义源 JS 代码…" spellcheck="false"></textarea>
+          </div>
+          <div id="import-url" class="import-pane hidden">
+            <input id="source-url" type="url" placeholder="粘贴 LX 自定义源脚本地址（需允许跨域）" spellcheck="false">
+          </div>
+          <div id="import-file" class="import-pane hidden">
+            <label class="file-drop">
+              <input id="source-file" type="file" accept=".js,text/javascript,application/javascript">
+              <span>选择 .js 源脚本文件</span>
+            </label>
+          </div>
+          <div class="import-actions">
+            <button id="btn-import" class="primary-btn">导入</button>
+            <button id="btn-example" class="ghost-btn">导入示例源（第三方）</button>
+          </div>
+          <div id="source-list" class="source-list"></div>
+          <div class="source-note">
+            本应用不内置任何播放源，播放能力完全来自你导入的第三方脚本。脚本会在本页面执行，请只导入你信任的来源；
+            「导入示例源」也只是从第三方地址导入演示脚本，并非应用内置播放源。导入多个源时，应用会按列表顺序自动换源，
+            全部失败会明确提示。纯前端受 CORS 限制，并非所有 LX 源都能取流，建议优先选择带 HTTPS + CORS 后端的聚合源。
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 缓存库 -->
+    <div id="cache-modal" class="modal" role="dialog" aria-modal="true" aria-label="缓存库">
+      <div class="modal-card">
+        <div class="modal-head">
+          <div>
+            <h3>缓存库</h3>
+            <p id="cache-sub">已缓存 0 首</p>
+          </div>
+          <button id="cache-close" class="icon-btn" title="关闭"></button>
+        </div>
+        <div class="modal-body">
+          <div id="cache-list" class="cache-list"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 我的歌单 -->
+    <div id="playlists-modal" class="modal" role="dialog" aria-modal="true" aria-label="我的歌单">
+      <div class="modal-card">
+        <div class="modal-head">
+          <div>
+            <h3>我的歌单</h3>
+            <p>自建歌单保存在本机浏览器（共 <span id="playlist-total">0</span> 个）</p>
+          </div>
+          <button id="playlists-close" class="icon-btn" title="关闭"></button>
+        </div>
+        <div class="modal-body">
+          <div class="playlist-create">
+            <input id="new-playlist-name" type="text" maxlength="40" placeholder="新歌单名称…" spellcheck="false">
+            <button id="btn-create-playlist" class="primary-btn">新建歌单</button>
+          </div>
+          <div id="playlists-list" class="playlists-list"></div>
+          <div class="source-note">歌单只保存歌曲元数据（平台、ID、歌名、歌手等），不保存音频文件；播放时仍由你导入的音乐源解析。</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 歌单详情 -->
+    <div id="playlist-detail-modal" class="modal" role="dialog" aria-modal="true" aria-label="歌单详情">
+      <div class="modal-card playlist-detail-card">
+        <div class="modal-head pd-head">
+          <div class="pd-head-main">
+            <div id="pd-cover" class="pd-cover"></div>
+            <div class="pd-head-text">
+              <h3 id="pd-title">歌单</h3>
+              <p id="pd-sub">—</p>
+            </div>
+          </div>
+          <button id="pd-close" class="icon-btn" title="关闭"></button>
+        </div>
+        <div class="pd-toolbar">
+          <button id="pd-play-all" class="primary-btn">播放全部</button>
+          <button id="pd-queue-all" class="ghost-btn">加入队列</button>
+          <span id="pd-status" class="pd-status"></span>
+        </div>
+        <div id="pd-list" class="pd-list"></div>
+      </div>
+    </div>
+
+    <!-- 添加到歌单 -->
+    <div id="addto-modal" class="modal" role="dialog" aria-modal="true" aria-label="添加到歌单">
+      <div class="modal-card addto-card">
+        <div class="modal-head">
+          <div>
+            <h3>添加到歌单</h3>
+            <p id="addto-song">—</p>
+          </div>
+          <button id="addto-close" class="icon-btn" title="关闭"></button>
+        </div>
+        <div class="modal-body">
+          <div id="addto-list" class="addto-list"></div>
+          <div class="playlist-create">
+            <input id="addto-new" type="text" maxlength="40" placeholder="新建歌单并添加…" spellcheck="false">
+            <button id="btn-addto-create" class="primary-btn">新建</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 免责声明 -->
+    <div id="disclaimer-modal" class="modal" role="dialog" aria-modal="true" aria-label="免责声明">
+      <div class="modal-card disclaimer-card">
+        <div class="modal-head">
+          <div>
+            <h3>免责声明</h3>
+            <p>使用前请阅读并理解</p>
+          </div>
+          <button id="disclaimer-close" class="icon-btn" title="关闭"></button>
+        </div>
+        <div class="modal-body disclaimer-body">
+          <p>Lumen Music 仅是一个音乐播放器外壳与 LX 自定义源运行时。本应用<strong>不提供、不存储、不分发任何音频内容，也不内置任何音乐源</strong>。</p>
+          <ul>
+            <li>搜索、歌词等元数据来自第三方公开接口；播放地址完全由你自行导入的第三方音乐源脚本解析。</li>
+            <li>所有音乐、歌词、封面等内容的版权归原作者及权利人所有。请确认你导入的源脚本来源可信，并遵守其许可协议与目标平台的服务条款。</li>
+            <li>本应用仅供个人学习、技术研究与自用，不得用于商业用途、公开传播或任何侵权用途。</li>
+            <li>请勿下载、传播未获授权的内容；如使用缓存功能，请在 24 小时内删除相关文件。</li>
+            <li>开发者不对第三方源的可用性、合法性及内容负责。使用本应用即表示你理解并自行承担由此产生的全部风险与法律责任。</li>
+          </ul>
+          <label class="disclaimer-check"><input type="checkbox" id="disclaimer-agree"> 我已阅读并理解上述内容</label>
+          <button id="disclaimer-accept" class="primary-btn" disabled>同意并进入</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 歌词 -->
+    <div id="lyrics-view" class="lyrics-view" role="dialog" aria-modal="true" aria-label="歌词">
+      <div id="lyrics-bg" class="lyrics-bg" aria-hidden="true"></div>
+      <div class="lyrics-panel">
+        <div class="lyrics-head">
+          <div class="lyrics-song">
+            <div id="lyrics-cover" class="lyrics-cover" aria-hidden="true"></div>
+            <div class="lyrics-song-text">
+              <h3 id="lyrics-title">未在播放</h3>
+              <p id="lyrics-sub">—</p>
+            </div>
+          </div>
+          <button id="lyrics-close" class="icon-btn" title="关闭"></button>
+        </div>
+        <div id="lyrics-list" class="lyrics-list"></div>
+      </div>
+    </div>
+
+    <!-- 播放器 -->
+    <footer class="player">
+      <div class="now">
+        <div id="player-cover" class="now-cover" aria-hidden="true"></div>
+        <div class="now-meta">
+          <div id="player-title" class="now-title">未在播放</div>
+          <div id="player-sub" class="now-sub">—</div>
+        </div>
+      </div>
+
+      <div class="controls">
+        <button id="btn-prev" class="icon-btn" title="上一首"></button>
+        <button id="btn-play" class="play-btn" title="播放/暂停"></button>
+        <button id="btn-next" class="icon-btn" title="下一首"></button>
+      </div>
+
+      <div class="progress-wrap">
+        <span id="cur-time">0:00</span>
+        <input id="progress" type="range" min="0" max="1000" value="0" aria-label="播放进度">
+        <span id="dur-time">0:00</span>
+      </div>
+
+      <div class="player-right">
+        <button id="btn-fav" class="icon-btn" title="收藏到歌单"></button>
+        <button id="btn-download" class="icon-btn" title="缓存并下载当前歌曲"></button>
+        <button id="btn-lyrics" class="icon-btn" title="歌词"></button>
+        <select id="quality" title="音质">
+          <option value="128k">128K</option>
+          <option value="320k">320K</option>
+          <option value="flac">FLAC</option>
+          <option value="hires">Hi-Res</option>
+        </select>
+        <button id="btn-mute" class="icon-btn" title="静音"></button>
+        <input id="volume" type="range" min="0" max="100" value="80" aria-label="音量">
+      </div>
+
+      <audio id="audio" preload="none"></audio>
+    </footer>
+  </div>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
