@@ -116,12 +116,11 @@
           </div>
           <div class="import-actions">
             <button id="btn-import" class="primary-btn">导入</button>
-            <button id="btn-example" class="ghost-btn">导入示例源（第三方）</button>
           </div>
           <div id="source-list" class="source-list"></div>
           <div class="source-note">
-            本应用不内置任何播放源，播放能力完全来自你导入的第三方脚本。脚本会在本页面执行，请只导入你信任的来源；
-            「导入示例源」也只是从第三方地址导入演示脚本，并非应用内置播放源。导入多个源时，应用会按列表顺序自动换源，
+            本应用不内置任何播放源，播放能力完全来自你导入的第三方脚本。脚本会在本页面执行，请只导入你信任的来源。
+            导入多个源时，应用会按列表顺序自动换源，
             全部失败会明确提示。纯前端受 CORS 限制，并非所有 LX 源都能取流，建议优先选择带 HTTPS + CORS 后端的聚合源。
           </div>
         </div>
@@ -176,7 +175,7 @@
               <p id="pd-sub">—</p>
             </div>
           </div>
-          <button id="pd-close" class="icon-btn" title="关闭"></button>
+          <button id="pd-close" class="icon-btn pd-close-btn" title="关闭歌单" aria-label="关闭歌单"></button>
         </div>
         <div class="pd-toolbar">
           <button id="pd-play-all" class="primary-btn">播放全部</button>

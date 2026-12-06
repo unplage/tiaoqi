@@ -4,8 +4,6 @@ import { fetchLyrics, parseLrc, alignTranslation, lyricCache } from './lyrics.js
 import { getCachedTrack, getAllCachedTracks, putCachedTrack, deleteCachedTrack } from './cache-store.js';
 
 /* ------------------------------- 常量 ------------------------------- */
-const EXAMPLE_SOURCE_URL =
-  '';
 const LS = {
   quality: 'lxpwa.quality',
   volume: 'lxpwa.volume',
@@ -1633,7 +1631,7 @@ function setSearchMode(mode) {
 function renderSourceList() {
   const box = $('#source-list');
   if (!state.sources.length) {
-    box.innerHTML = '<div class="source-empty">还没有导入音乐源。本应用不内置任何播放源，请粘贴/上传 LX 自定义源脚本，或点上方「导入示例源」。</div>';
+    box.innerHTML = '<div class="source-empty">还没有导入音乐源。本应用不内置任何播放源，请粘贴/上传 LX 自定义源脚本。</div>';
     $('#source-count').textContent = '0';
     return;
   }
@@ -1726,17 +1724,6 @@ async function handleImport() {
     }
   } catch (e) {
     toast('导入失败：' + (e.message || e), 'error', 5000);
-  }
-}
-
-async function importExample() {
-  try {
-    toast('正在拉取示例源…', 'info');
-    const res = await fetch(EXAMPLE_SOURCE_URL, { credentials: 'omit' });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    await importSource(await res.text(), '示例源');
-  } catch (e) {
-    toast('示例源加载失败：' + (e.message || e), 'error', 5000);
   }
 }
 
@@ -2005,7 +1992,6 @@ function bindEvents() {
   });
 
   $('#btn-import').addEventListener('click', handleImport);
-  $('#btn-example').addEventListener('click', importExample);
 
   $('#source-list').addEventListener('click', async (e) => {
     const item = e.target.closest('[data-id]');
@@ -2151,7 +2137,7 @@ function init() {
   $('#disclaimer-close').innerHTML = ICONS.close;
   $('#queue-close').innerHTML = ICONS.close;
   $('#playlists-close').innerHTML = ICONS.close;
-  $('#pd-close').innerHTML = ICONS.close;
+  $('#pd-close').innerHTML = ICONS.close + '<span>关闭</span>';
   $('#addto-close').innerHTML = ICONS.close;
   $('#quality').value = state.quality;
   $('#audio').volume = state.volume;
