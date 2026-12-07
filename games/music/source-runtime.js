@@ -176,6 +176,28 @@ const cryptoUtils = {
   rsaEncrypt() { throw new Error('浏览器版暂不支持 RSA（该源需要额外加密库）'); },
 };
 
+Object.freeze(bufferUtils);
+Object.freeze(cryptoUtils);
+
+/* ------------------------------ 超时工具 ------------------------------ */
+/**
+ * 给任意 Promise 加整体超时（无法真正中断源内部逻辑，但保证调用方不会永久挂起）
+ * @param {Promise} promise
+ * @param {number} ms
+ * @param {string} label 超时提示前缀
+ */
+function withTimeout(promise, ms, label) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(label + '超时（' + Math.round(ms / 1000) + ' 秒）')), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+// 解析播放地址的整体超时；歌词略短
+const MUSIC_URL_TIMEOUT = 20000;
+const LYRIC_TIMEOUT = 15000;
+
 /* ------------------------------ 工具 ------------------------------ */
 const hasHeader = (headers, name) =>
   Object.keys(headers || {}).some((k) => k.toLowerCase() === name.toLowerCase());
@@ -241,8 +263,9 @@ function createRequest(defaultTimeout = 15000) {
 const EVENT_NAMES = { request: 'request', inited: 'inited', updateAlert: 'updateAlert' };
 
 function createLx(runtime) {
-  return {
-    EVENT_NAMES,
+  // 冻结 lx 及其嵌套对象：源脚本无法篡改 API 表面（如替换 request 伪造其它源的请求）
+  return Object.freeze({
+    EVENT_NAMES: Object.freeze({ ...EVENT_NAMES }),
     version: '2.0.0',
     env: 'desktop',
     currentScriptInfo: runtime.meta || {},
@@ -258,11 +281,11 @@ function createLx(runtime) {
         runtime.alert = data;
       }
     },
-    utils: {
+    utils: Object.freeze({
       buffer: bufferUtils,
       crypto: cryptoUtils,
-    },
-  };
+    }),
+  });
 }
 
 function parseMeta(code, fallbackName = '未命名源') {
@@ -341,33 +364,42 @@ export class LXSourceRuntime {
     return { actions: actions.length ? actions : ['musicUrl'], qualitys: Array.isArray(qualitys) && qualitys.length ? qualitys : ['128k'] };
   }
 
-  /** 调用 musicUrl */
-  async getMusicUrl({ source, quality = '128k', musicInfo }) {
+  /** 调用 musicUrl（带整体超时，防止源内部挂起导致界面卡死）
+   * @param {{source:string, quality?:string, musicInfo:object, timeout?:number}} opts timeout 可选，毫秒 */
+  async getMusicUrl({ source, quality = '128k', musicInfo, timeout = MUSIC_URL_TIMEOUT }) {
     if (!this.handler) throw new Error('源尚未初始化');
     // 保证脚本内延迟读取的 globalThis.lx.utils 指向有效的运行时
     globalThis.lx = this.lx;
-    const result = await Promise.resolve(this.handler({
-      source,
-      action: 'musicUrl',
-      info: { type: quality, musicInfo },
-    }));
+    const result = await withTimeout(
+      Promise.resolve(this.handler({
+        source,
+        action: 'musicUrl',
+        info: { type: quality, musicInfo },
+      })),
+      timeout,
+      '源解析'
+    );
     if (typeof result !== 'string' || !/^https?:\/\//i.test(result)) {
       throw new Error('源返回的播放地址无效');
     }
     return result;
   }
 
-  /** 调用 lyric（若源支持） */
+  /** 调用 lyric（若源支持），带整体超时 */
   async getLyric({ source, musicInfo }) {
     if (!this.handler) throw new Error('源尚未初始化');
     const info = this.getSourceInfo(source);
     if (!info.actions.includes('lyric')) throw new Error('该源不支持歌词');
     globalThis.lx = this.lx;
-    const result = await Promise.resolve(this.handler({
-      source,
-      action: 'lyric',
-      info: { musicInfo },
-    }));
+    const result = await withTimeout(
+      Promise.resolve(this.handler({
+        source,
+        action: 'lyric',
+        info: { musicInfo },
+      })),
+      LYRIC_TIMEOUT,
+      '歌词获取'
+    );
     if (typeof result === 'string') return { lrc: result, trans: '' };
     if (result && typeof result === 'object') {
       const lrc = result.lyric || result.lrc || result.tlyric || '';
@@ -388,7 +420,13 @@ export function loadStoredSources() {
 }
 
 export function saveStoredSources(list) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+    return true;
+  } catch {
+    // localStorage 配额超限等：不抛出，由调用方决定回滚或提示
+    return false;
+  }
 }
 
 export function makeSourceRecord(code, extra = {}) {

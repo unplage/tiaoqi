@@ -1,7 +1,7 @@
 /* Lumen Music Service Worker：应用外壳离线缓存（导航网络优先，静态资源缓存优先 + 后台更新） */
 const BASE_PATH = self.location.pathname.replace(/[^/]+$/, '');
 const PROJECT_PREFIX = `pwa-cache${BASE_PATH.replace(/\//g, '-').replace(/--/g, '-').replace(/(^-|-$)/g, '')}`;
-const CACHE_VERSION = 'v5';
+const CACHE_VERSION = 'v6';
 const CACHE_NAME = `${PROJECT_PREFIX}${CACHE_VERSION}`;
 const OWN_CACHE_RE = new RegExp('^' + PROJECT_PREFIX.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + 'v\\d+$');
 
@@ -37,7 +37,7 @@ self.addEventListener('install', (event) => {
       .then(cache => Promise.allSettled(
         PRECACHE_URLS.map(url => cache.add(url).catch(err => console.warn(`预缓存失败 ${url}:`, err)))
       ))
-      .then(() => self.skipWaiting())
+      // 不在这里 skipWaiting：由页面侧「发现新版本 → 点刷新」主动触发（见 SKIP_WAITING 消息）
   );
 });
 
@@ -95,7 +95,10 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       caches.match(request).then(cachedResponse => {
         if (cachedResponse) return cachedResponse;
-        return networkPromise.then(r => r || new Response('', { status: 408 }));
+        return networkPromise.then(r => r || new Response(
+          '<h1>📴 离线且该资源未缓存</h1><p>请联网后重新打开本页面。</p>',
+          { status: 503, statusText: 'Offline', headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+        ));
       })
     );
     return;

@@ -48,18 +48,28 @@ function requestDone(req) {
   });
 }
 
+/**
+ * 写入缓存记录。
+ * @returns {Promise<{persisted: boolean, reason?: string}>}
+ *   persisted=true 表示已持久化到 IndexedDB；
+ *   persisted=false 表示仅存于内存（刷新即丢失），reason 说明原因。
+ */
 export async function putCachedTrack(rec) {
   const db = await openDB();
   if (!db) {
     memory.set(rec.key, rec);
-    return rec;
+    return { persisted: false, reason: 'IndexedDB 不可用，已仅存内存' };
   }
   try {
     await requestDone(db.transaction(STORE, 'readwrite').objectStore(STORE).put(rec));
-  } catch {
+    return { persisted: true };
+  } catch (e) {
     memory.set(rec.key, rec);
+    const reason = e?.name === 'QuotaExceededError'
+      ? '存储空间不足'
+      : (e?.message || e?.name || '写入失败');
+    return { persisted: false, reason };
   }
-  return rec;
 }
 
 export async function getCachedTrack(key) {
@@ -84,6 +94,17 @@ export async function getAllCachedTracks() {
   }
   if (!list.length && memory.size) list = Array.from(memory.values());
   return list;
+}
+
+/** 仅统计数量（走 IDB count()，不载入任何 blob，适合启动时刷新角标） */
+export async function countCachedTracks() {
+  const db = await openDB();
+  if (!db) return memory.size;
+  try {
+    return await requestDone(db.transaction(STORE, 'readonly').objectStore(STORE).count());
+  } catch {
+    return memory.size;
+  }
 }
 
 export async function deleteCachedTrack(key) {

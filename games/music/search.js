@@ -61,7 +61,19 @@ async function jsonpRetry(url, attempts = 2, cbParam = 'callback') {
 
 /* ------------------------------ 工具 ------------------------------ */
 function timeoutSignal(ms) {
-  try { return AbortSignal.timeout(ms); } catch { return undefined; }
+  try {
+    if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+      return AbortSignal.timeout(ms);
+    }
+  } catch { /* fall through */ }
+  // 老浏览器没有 AbortSignal.timeout：用 AbortController 兜底，保证超时始终生效
+  try {
+    const c = new AbortController();
+    setTimeout(() => c.abort(), ms);
+    return c.signal;
+  } catch {
+    return undefined;
+  }
 }
 
 async function fetchJson(url, ms = 20000, attempts = 2) {
@@ -88,9 +100,17 @@ export function normalizeCover(url) {
 }
 
 function parseInterval(text) {
-  if (!text) return 0;
-  const m = String(text).match(/(?:(\d+)\s*分)?\s*(?:(\d+)\s*秒)?/);
-  if (!m) return 0;
+  if (text === undefined || text === null || text === '') return 0;
+  const s = String(text).trim();
+  if (!s) return 0;
+  // 纯数字：直接按秒
+  if (/^\d+$/.test(s)) return parseInt(s, 10);
+  // mm:ss
+  const mmss = s.match(/^(\d{1,3}):(\d{1,2})$/);
+  if (mmss) return parseInt(mmss[1], 10) * 60 + parseInt(mmss[2], 10);
+  // 「X分Y秒」
+  const m = s.match(/(?:(\d+)\s*分)?\s*(?:(\d+)\s*秒)?/);
+  if (!m || (!m[1] && !m[2])) return 0;
   const min = parseInt(m[1] || '0', 10);
   const sec = parseInt(m[2] || '0', 10);
   return min * 60 + sec;
@@ -187,7 +207,7 @@ async function searchWy(query) {
     singer: x.singer || '',
     album: x.album || '',
     cover: normalizeCover(x.cover),
-    duration: 0,
+    duration: parseInterval(x.interval ?? x.duration ?? ''),
     raw: x,
   })).filter((x) => x.id && x.name);
 }
@@ -197,12 +217,14 @@ const MG_BR = { '128k': 'PQ', '320k': 'HQ', flac: 'SQ', hires: 'SQ' };
 export async function fetchMiguByKeyword(keyword, quality = '128k') {
   const br = MG_BR[quality] || 'PQ';
   const data = await fetchJson('https://oiapi.net/api/MiGu_Music?msg=' + encodeURIComponent(keyword) + '&br=' + br + '&n=1');
-  if (data?.code !== 1 || !data.data) throw new Error(data?.message || '咪咕无结果');
-  return data.data;
+  if (data?.code !== 1) throw new Error(data?.message || '咪咕接口异常');
+  // code===1 但无数据 = 没有这首歌，不是接口失败
+  return data.data || null;
 }
 
 async function searchMg(query) {
   const d = await fetchMiguByKeyword(query, '128k');
+  if (!d || typeof d !== 'object') return [];
   const direct = typeof d.url === 'string' && /^https?:\/\//i.test(d.url) ? normalizeCover(d.url) : '';
   const id = String(d.copyrightId || d.contentId || 'mg_' + query);
   return [{
@@ -214,7 +236,7 @@ async function searchMg(query) {
     singer: d.singer || '',
     album: '',
     cover: normalizeCover(d.picture || d.cover || ''),
-    duration: 0,
+    duration: parseInterval(d.duration ?? d.time ?? ''),
     directUrl: direct,
     raw: d,
   }];
@@ -329,7 +351,7 @@ async function fetchKgPlaylistSongs(playlist) {
       'https://mobiles.kugou.com/api/v3/special/song?specialid=' +
       encodeURIComponent(id) +
       '&page=' + page + '&pagesize=200&format=jsonp';
-    const data = await jsonp(url);
+    const data = await jsonpRetry(url);
     const info = data?.data?.info || [];
     total = Number(data?.data?.total) || all.length + info.length;
     all.push(...info);
@@ -369,7 +391,15 @@ export async function aggregateSearch(query, keys = ENABLED_KEYS, opts = {}) {
         const r = await searchKgMore(query, 1, kgPages);
         items.push(...r.items);
         totals.kg = r.total;
-        pageInfo.kgPages = kgPages;
+        // 只把「从第 1 页起连续成功的页数」记为已加载：
+        // 失败页之后下次从断点续拉，避免失败页结果被永久跳过
+        const failedPages = new Set((r.errors || []).map((e) => e.page));
+        let ok = 0;
+        for (let p = 1; p <= kgPages; p++) {
+          if (failedPages.has(p)) break;
+          ok++;
+        }
+        pageInfo.kgPages = ok;
         if (r.errors?.length) r.errors.forEach((e) => errors.push({ source: 'kg', message: e.message }));
         return;
       }

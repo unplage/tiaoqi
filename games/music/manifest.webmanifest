@@ -4,6 +4,7 @@
   "description": "聚合搜索 + 仅通过导入 LX 自定义源播放的零后端播放器，支持歌曲/歌单搜索、自建歌单、自动换源与本地缓存下载",
   "start_url": "./",
   "scope": "./",
+  "id": "./",
   "display": "standalone",
   "orientation": "portrait-primary",
   "background_color": "#070a12",

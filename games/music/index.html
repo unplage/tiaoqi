@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#0b0f1a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
   <title>Lumen Music · 零后端在线播放</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -89,7 +91,8 @@
     </main>
 
     <!-- 队列抽屉 -->
-    <aside id="queue-drawer" class="drawer" aria-label="播放队列">
+    <div id="drawer-backdrop" class="drawer-backdrop"></div>
+    <aside id="queue-drawer" class="drawer" aria-label="播放队列" inert>
       <div class="drawer-head">
         <div>
           <h3>播放队列</h3>
@@ -104,7 +107,7 @@
     </aside>
 
     <!-- 源管理弹窗 -->
-    <div id="sources-modal" class="modal" role="dialog" aria-modal="true" aria-label="音乐源管理">
+    <div id="sources-modal" class="modal" role="dialog" aria-modal="true" aria-label="音乐源管理" inert>
       <div class="modal-card">
         <div class="modal-head">
           <div>
@@ -145,7 +148,7 @@
     </div>
 
     <!-- 缓存库 -->
-    <div id="cache-modal" class="modal" role="dialog" aria-modal="true" aria-label="缓存库">
+    <div id="cache-modal" class="modal" role="dialog" aria-modal="true" aria-label="缓存库" inert>
       <div class="modal-card">
         <div class="modal-head">
           <div>
@@ -161,7 +164,7 @@
     </div>
 
     <!-- 我的歌单 -->
-    <div id="playlists-modal" class="modal" role="dialog" aria-modal="true" aria-label="我的歌单">
+    <div id="playlists-modal" class="modal" role="dialog" aria-modal="true" aria-label="我的歌单" inert>
       <div class="modal-card">
         <div class="modal-head">
           <div>
@@ -182,7 +185,7 @@
     </div>
 
     <!-- 歌单详情 -->
-    <div id="playlist-detail-modal" class="modal" role="dialog" aria-modal="true" aria-label="歌单详情">
+    <div id="playlist-detail-modal" class="modal" role="dialog" aria-modal="true" aria-label="歌单详情" inert>
       <div class="modal-card playlist-detail-card">
         <div class="modal-head pd-head">
           <div class="pd-head-main">
@@ -204,7 +207,7 @@
     </div>
 
     <!-- 添加到歌单 -->
-    <div id="addto-modal" class="modal" role="dialog" aria-modal="true" aria-label="添加到歌单">
+    <div id="addto-modal" class="modal" role="dialog" aria-modal="true" aria-label="添加到歌单" inert>
       <div class="modal-card addto-card">
         <div class="modal-head">
           <div>
@@ -224,7 +227,7 @@
     </div>
 
     <!-- 免责声明 -->
-    <div id="disclaimer-modal" class="modal" role="dialog" aria-modal="true" aria-label="免责声明">
+    <div id="disclaimer-modal" class="modal" role="dialog" aria-modal="true" aria-label="免责声明" inert>
       <div class="modal-card disclaimer-card">
         <div class="modal-head">
           <div>
@@ -249,7 +252,7 @@
     </div>
 
     <!-- 歌词 -->
-    <div id="lyrics-view" class="lyrics-view" role="dialog" aria-modal="true" aria-label="歌词">
+    <div id="lyrics-view" class="lyrics-view" role="dialog" aria-modal="true" aria-label="歌词" inert>
       <div id="lyrics-bg" class="lyrics-bg" aria-hidden="true"></div>
       <div class="lyrics-panel">
         <div class="lyrics-head">
@@ -280,6 +283,7 @@
         <button id="btn-prev" class="icon-btn" title="上一首"></button>
         <button id="btn-play" class="play-btn" title="播放/暂停"></button>
         <button id="btn-next" class="icon-btn" title="下一首"></button>
+        <button id="btn-mode" class="icon-btn" title="播放模式" aria-label="播放模式"></button>
       </div>
 
       <div class="progress-wrap">

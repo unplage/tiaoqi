@@ -9,8 +9,66 @@
 
 export const lyricCache = new Map();
 
+/* 歌词持久化：离线/刷新后仍可用（localStorage，按写入时间保留最近 100 条） */
+const LS_LYRICS = 'lxpwa.lyrics.v1';
+const LYRICS_PERSIST_MAX = 100;
+
+function persistAllLyrics() {
+  try {
+    const entries = Array.from(lyricCache.entries())
+      .map(([k, v]) => [k, { lrc: v.lrc, trans: v.trans || '', via: v.via || '', at: v.at || 0 }])
+      .sort((a, b) => (b[1].at || 0) - (a[1].at || 0))
+      .slice(0, LYRICS_PERSIST_MAX);
+    const obj = {};
+    for (const [k, v] of entries) obj[k] = v;
+    localStorage.setItem(LS_LYRICS, JSON.stringify(obj));
+  } catch { /* 配额不足时放弃持久化，内存缓存仍可用 */ }
+}
+
+function hydrateLyricCache() {
+  try {
+    const raw = localStorage.getItem(LS_LYRICS);
+    if (!raw) return;
+    const obj = JSON.parse(raw);
+    if (!obj || typeof obj !== 'object') return;
+    for (const [k, v] of Object.entries(obj)) {
+      if (v && typeof v.lrc === 'string' && v.lrc) {
+        lyricCache.set(k, { lrc: v.lrc, trans: v.trans || '', via: v.via || '', at: v.at || 0 });
+      }
+    }
+  } catch { /* ignore */ }
+}
+hydrateLyricCache();
+
+/** 写入歌词缓存并持久化（超限时淘汰最旧） */
+export function setLyric(key, val) {
+  const rec = { lrc: val.lrc || '', trans: val.trans || '', via: val.via || '', at: Date.now() };
+  lyricCache.set(key, rec);
+  if (lyricCache.size > LYRICS_PERSIST_MAX) {
+    let oldestKey = null;
+    let oldestAt = Infinity;
+    for (const [k, v] of lyricCache) {
+      const at = v.at || 0;
+      if (at < oldestAt) { oldestAt = at; oldestKey = k; }
+    }
+    if (oldestKey) lyricCache.delete(oldestKey);
+  }
+  persistAllLyrics();
+}
+
 function timeoutSignal(ms) {
-  try { return AbortSignal.timeout(ms); } catch { return undefined; }
+  try {
+    if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+      return AbortSignal.timeout(ms);
+    }
+  } catch { /* fall through */ }
+  try {
+    const c = new AbortController();
+    setTimeout(() => c.abort(), ms);
+    return c.signal;
+  } catch {
+    return undefined;
+  }
 }
 
 async function fetchJson(url, ms = 12000) {
@@ -130,7 +188,7 @@ export async function fetchLyrics(item) {
       const got = await job();
       if (!got || !got.lrc) continue;
       if (parseLrc(got.lrc).length) {
-        lyricCache.set(cacheKey, got);
+        setLyric(cacheKey, got);
         return got;
       }
       if (got.lrc.trim()) plain = got; // 无时间轴，先留着
@@ -139,7 +197,7 @@ export async function fetchLyrics(item) {
     }
   }
   if (plain) {
-    lyricCache.set(cacheKey, plain);
+    setLyric(cacheKey, plain);
     return plain;
   }
   throw lastErr || new Error('暂无歌词');
