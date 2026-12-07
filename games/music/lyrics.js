@@ -163,6 +163,66 @@ async function qqLyricByName(name, singer) {
   return qqLyricByMid(mid);
 }
 
+/* ------------------------------ LRCLIB（同步歌词，CORS*，免 Key） ------------------------------ */
+const LRCLIB_API = 'https://lrclib.net/api';
+
+function lrclibPick(item, rows) {
+  if (!Array.isArray(rows) || !rows.length) return null;
+  const dur = Number(item.duration) || 0;
+  const name = normName(item.name);
+  const singer = normName(item.singer);
+  const scored = rows.map((r) => {
+    let s = 0;
+    const rn = normName(r.trackName);
+    const rs = normName(r.artistName);
+    if (rn && name && rn === name) s += 100;
+    else if (rn && name && (rn.includes(name) || name.includes(rn))) s += 50;
+    if (rs && singer && (rs.includes(singer) || singer.includes(rs))) s += 40;
+    // 时长越接近分越高（LRCLIB duration 为秒）
+    const rd = Number(r.duration) || 0;
+    if (dur > 0 && rd > 0) {
+      const diff = Math.abs(rd - dur);
+      if (diff <= 3) s += 60;
+      else if (diff <= 8) s += 25;
+      else s -= 30;
+    }
+    if (!r.syncedLyrics) s -= 50;
+    return { r, s };
+  }).sort((a, b) => b.s - a.s);
+  const best = scored[0];
+  return best && best.s >= 80 ? best.r : null;
+}
+
+async function lrclibGet(item) {
+  const params = new URLSearchParams();
+  if (item.name) params.set('track_name', item.name);
+  if (item.singer) params.set('artist_name', item.singer);
+  if (item.album) params.set('album_name', item.album);
+  if ([...params.keys()].length < 2) throw new Error('LRCLIB 参数不足');
+  const d = await fetchJson(LRCLIB_API + '/get?' + params.toString());
+  if (d?.syncedLyrics && lrclibPick(item, [d])) return d;
+  if (d?.plainLyrics && lrclibPick(item, [d])) return d;
+  throw new Error('LRCLIB get 无匹配');
+}
+
+async function lrclibSearch(item) {
+  const q = [item.name, item.singer].filter(Boolean).join(' ');
+  if (!q) throw new Error('LRCLIB 搜索词为空');
+  const rows = await fetchJson(LRCLIB_API + '/search?q=' + encodeURIComponent(q));
+  const hit = lrclibPick(item, rows);
+  if (!hit) throw new Error('LRCLIB 搜索无匹配');
+  return hit;
+}
+
+async function lrclibLyric(item) {
+  let hit = null;
+  try { hit = await lrclibGet(item); } catch { /* 回落搜索 */ }
+  if (!hit) hit = await lrclibSearch(item);
+  const lrc = hit.syncedLyrics || hit.plainLyrics || '';
+  if (!lrc.trim()) throw new Error('LRCLIB 歌词为空');
+  return { lrc, trans: '', via: 'LRCLIB' };
+}
+
 /**
  * 获取歌词：优先平台原生，失败后按歌名匹配 QQ 歌词兜底
  * @returns {Promise<{lrc:string, trans:string, via:string}>}
@@ -173,6 +233,8 @@ export async function fetchLyrics(item) {
   if (lyricCache.has(cacheKey)) return lyricCache.get(cacheKey);
 
   const jobs = [];
+  // LRCLIB 同步歌词优先（免 Key、CORS 友好），失败自动回落平台链
+  jobs.push(() => lrclibLyric(item));
   if (item.source === 'tx' && (item.mid || item.songmid)) {
     jobs.push(() => qqLyricByMid(item.mid || item.songmid));
   }

@@ -12,6 +12,8 @@ export const PLATFORMS = {
   tx: { key: 'tx', name: 'QQ音乐', short: 'TX', color: '#31c27c', enabled: true, note: 'vkeys CORS' },
   wy: { key: 'wy', name: '网易云', short: 'WY', color: '#ff4d6d', enabled: true, note: 'vkeys CORS' },
   mg: { key: 'mg', name: '咪咕', short: 'MG', color: '#ff8a3d', enabled: true, note: 'oiapi 直出' },
+  audius: { key: 'audius', name: 'Audius', short: 'AU', color: '#7c3aed', enabled: true, note: '免费正版独立音乐 · 无需源，全长播放' },
+  itunes: { key: 'itunes', name: 'iTunes试听', short: 'IT', color: '#fc3c44', enabled: true, note: 'Apple 官方 30 秒试听，无需源' },
   kw: { key: 'kw', name: '酷我', short: 'KW', color: '#f5b301', enabled: false, note: 'HTTP 接口，HTTPS 下不可用' },
 };
 
@@ -242,6 +244,55 @@ async function searchMg(query) {
   }];
 }
 
+/* ------------------------------ Audius（公开 API，免 Key，CORS*） ------------------------------ */
+const AUDIUS_API = 'https://discoveryprovider.audius.co/v1';
+const AUDIUS_APP = 'tiaoqi';
+
+async function searchAudius(query) {
+  const data = await fetchJson(
+    AUDIUS_API + '/tracks/search?query=' + encodeURIComponent(query) +
+    '&limit=20&app_name=' + AUDIUS_APP
+  );
+  const rows = Array.isArray(data?.data) ? data.data : [];
+  return rows.map((t) => ({
+    key: 'audius:' + t.id,
+    source: 'audius',
+    id: String(t.id || ''),
+    songmid: String(t.id || ''),
+    name: t.title || '',
+    singer: t.user?.name || t.user?.handle || '',
+    album: '',
+    cover: normalizeCover(t.artwork?.['480x480'] || t.artwork?.['150x150'] || ''),
+    duration: Number(t.duration) || 0,
+    // 稳定流端点：每次请求签发新 302，audio 原生跟随，无签名过期问题
+    directUrl: AUDIUS_API + '/tracks/' + encodeURIComponent(t.id) + '/stream?app_name=' + AUDIUS_APP,
+    raw: t,
+  })).filter((x) => x.id && x.name);
+}
+
+/* ------------------------------ iTunes 试听（Apple 公开搜索 API，CORS*） ------------------------------ */
+async function searchItunes(query) {
+  const data = await fetchJson(
+    'https://itunes.apple.com/search?term=' + encodeURIComponent(query) +
+    '&entity=song&limit=25&media=music'
+  );
+  const rows = Array.isArray(data?.results) ? data.results : [];
+  return rows.map((r) => ({
+    key: 'itunes:' + r.trackId,
+    source: 'itunes',
+    id: String(r.trackId || ''),
+    songmid: String(r.trackId || ''),
+    name: r.trackName || '',
+    singer: r.artistName || '',
+    album: r.collectionName || '',
+    cover: normalizeCover(String(r.artworkUrl100 || '').replace(/100x100bb/, '400x400bb')),
+    duration: Math.round((Number(r.trackTimeMillis) || 0) / 1000),
+    // Apple 官方 30 秒 AAC 预览
+    directUrl: r.previewUrl || '',
+    raw: r,
+  })).filter((x) => x.id && x.name && x.directUrl);
+}
+
 /* ------------------------------ 歌单（酷狗 JSONP） ------------------------------ */
 export const PLAYLIST_PAGE_SIZE = 30;
 export const PLAYLIST_MAX_PAGE = 20;
@@ -368,7 +419,7 @@ export async function fetchPlaylistSongs(playlist) {
 }
 
 /* ------------------------------ 聚合 ------------------------------ */
-const SEARCHERS = { tx: searchTx, wy: searchWy, mg: searchMg };
+const SEARCHERS = { tx: searchTx, wy: searchWy, mg: searchMg, audius: searchAudius, itunes: searchItunes };
 
 /*
  * 聚合歌曲搜索。

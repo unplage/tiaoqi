@@ -22,7 +22,7 @@
         <div class="logo" aria-hidden="true"><span></span></div>
         <div class="brand-text">
           <h1>Lumen Music</h1>
-          <p>零后端 · 仅通过导入源播放</p>
+          <p>零后端 · 公开 API + 导入源播放</p>
         </div>
       </div>
       <div class="top-actions">
@@ -43,7 +43,7 @@
       <section class="hero">
         <div class="hero-copy">
           <h2>搜索歌曲，源来播放</h2>
-          <p>聚合酷狗 / QQ / 网易 / 咪咕的歌曲信息；播放地址完全由你导入的 LX 自定义源解析。支持歌曲 / 歌单搜索，也可以把喜欢的歌收藏到自建歌单。</p>
+          <p>聚合酷狗 / QQ / 网易 / 咪咕 / Audius / iTunes 的歌曲信息。Audius 全长播放与 iTunes 30 秒试听无需导入源；其余曲目由你导入的 LX 自定义源解析播放。支持歌曲 / 歌单搜索，也可以把喜欢的歌收藏到自建歌单。</p>
         </div>
         <div id="search-modes" class="search-modes" role="tablist" aria-label="搜索类型">
           <button type="button" data-mode="songs" class="on" role="tab" aria-selected="true">歌曲</button>
@@ -85,7 +85,7 @@
       <section id="results" class="results" aria-live="polite"></section>
 
       <footer class="site-footer">
-        <p>本工具不提供、不存储任何音频内容，也不内置任何音乐源。播放地址完全由你导入的第三方音乐源脚本解析，音乐版权归原作者及权利人所有。请仅用于个人学习研究，勿用于商业用途；缓存或下载的内容请于 24 小时内删除。</p>
+        <p>本工具不提供、不存储任何音频内容。内置播放仅来自明确提供公开 API 的正版平台（Audius 独立音乐全长播放、iTunes 30 秒试听），其余曲目的播放地址由你导入的第三方音乐源脚本解析，音乐版权归原作者及权利人所有。请仅用于个人学习研究，勿用于商业用途；缓存或下载的内容请于 24 小时内删除。</p>
         <button id="btn-disclaimer" class="link-btn" type="button">查看完整免责声明</button>
       </footer>
     </main>
@@ -139,7 +139,7 @@
           </div>
           <div id="source-list" class="source-list"></div>
           <div class="source-note">
-            本应用不内置任何播放源，播放能力完全来自你导入的第三方脚本。脚本会在本页面执行，请只导入你信任的来源。
+            除 Audius / iTunes 试听等自带公开 API 的平台外，播放能力完全来自你导入的第三方脚本。脚本会在本页面执行，请只导入你信任的来源。
             导入多个源时，应用会按列表顺序自动换源，
             全部失败会明确提示。纯前端受 CORS 限制，并非所有 LX 源都能取流，建议优先选择带 HTTPS + CORS 后端的聚合源。
           </div>
@@ -237,9 +237,9 @@
           <button id="disclaimer-close" class="icon-btn" title="关闭"></button>
         </div>
         <div class="modal-body disclaimer-body">
-          <p>Lumen Music 仅是一个音乐播放器外壳与 LX 自定义源运行时。本应用<strong>不提供、不存储、不分发任何音频内容，也不内置任何音乐源</strong>。</p>
+          <p>Lumen Music 仅是一个音乐播放器外壳与 LX 自定义源运行时。本应用<strong>不提供、不存储、不分发任何音频内容</strong>；内置播放仅来自提供公开 API 的正版平台（Audius 独立音乐、iTunes 30 秒试听）。</p>
           <ul>
-            <li>搜索、歌词等元数据来自第三方公开接口；播放地址完全由你自行导入的第三方音乐源脚本解析。</li>
+            <li>搜索、歌词等元数据来自第三方公开接口；Audius / iTunes 曲目由对应平台公开 API 直接提供试听与播放，其余曲目的播放地址完全由你自行导入的第三方音乐源脚本解析。</li>
             <li>所有音乐、歌词、封面等内容的版权归原作者及权利人所有。请确认你导入的源脚本来源可信，并遵守其许可协议与目标平台的服务条款。</li>
             <li>本应用仅供个人学习、技术研究与自用，不得用于商业用途、公开传播或任何侵权用途。</li>
             <li>请勿下载、传播未获授权的内容；如使用缓存功能，请在 24 小时内删除相关文件。</li>

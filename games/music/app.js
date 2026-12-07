@@ -897,7 +897,6 @@ async function fetchBlobWithProgress(url, onProgress) {
 
 async function resolveBestUrl(item) {
   const records = state.sources.filter((r) => r.enabled);
-  if (!records.length) throw new Error('本工具不内置播放源，请先在「源管理」导入音乐源');
   const errors = [];
   for (const rec of records) {
     try {
@@ -912,6 +911,11 @@ async function resolveBestUrl(item) {
       errors.push({ name: rec.name, error: e });
     }
   }
+  // 无源或全部失败：尝试搜索结果自带的直链（Audius/iTunes/咪咕）
+  if (typeof item.directUrl === 'string' && /^https?:\/\//i.test(item.directUrl)) {
+    return { url: item.directUrl, via: '平台直链', quality: state.quality };
+  }
+  if (!records.length) throw new Error('本工具不内置播放源，请先在「源管理」导入音乐源');
   throw new Error('所有音乐源均失效：' + formatPlayErrors(errors));
 }
 
@@ -1238,7 +1242,7 @@ function buildSongStatus() {
   const rows = state.results;
   const counts = {};
   for (const r of rows) counts[r.source] = (counts[r.source] || 0) + 1;
-  const order = ['kg', 'tx', 'wy', 'mg'];
+  const order = ['kg', 'tx', 'wy', 'mg', 'audius', 'itunes'];
   const parts = order.filter((k) => counts[k]).map((k) => {
     if (k === 'kg') {
       const total = Number(state.searchTotals?.kg) || 0;
