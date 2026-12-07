@@ -60,6 +60,23 @@
 
       <section class="results-head">
         <div id="result-status" class="result-status">输入歌名开始搜索</div>
+        <div id="view-switch" class="view-switch hidden" role="group" aria-label="展示方式">
+          <button type="button" data-view="grid" class="on" title="网格视图" aria-label="网格视图">
+            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg>
+          </button>
+          <button type="button" data-view="list" title="列表视图" aria-label="列表视图">
+            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 5h2v2H3zM7 5h14v2H7zM3 11h2v2H3zM7 11h14v2H7zM3 17h2v2H3zM7 17h14v2H7z"/></svg>
+          </button>
+        </div>
+        <div id="playlist-tools" class="playlist-tools hidden">
+          <label class="playlist-sort-label" for="playlist-sort">排序</label>
+          <select id="playlist-sort" class="playlist-sort">
+            <option value="default">综合</option>
+            <option value="playcount">播放量</option>
+            <option value="songcount">歌曲数</option>
+            <option value="collect">收藏数</option>
+          </select>
+        </div>
       </section>
       <div id="result-filters" class="filter-row hidden"></div>
 

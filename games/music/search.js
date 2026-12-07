@@ -1,8 +1,8 @@
 /*
  * 搜索适配器（零后端）
- * - kg: 酷狗 JSONP（https，可在 HTTPS 页面使用）
- * - tx: vkeys QQ（CORS）
- * - wy: vkeys 网易（CORS）
+ * - kg: 酷狗 JSONP（https，可在 HTTPS 页面使用），支持翻页，可拉取更多结果
+ * - tx: vkeys QQ（CORS），单次最多 60 条
+ * - wy: vkeys 网易（CORS），单次约 20 条
  * - mg: oiapi 咪咕（CORS，按歌名直出，通常只有 1 条）
  * - kw: 酷我搜索接口是 http，HTTPS 页面会被混合内容拦截，默认禁用
  */
@@ -17,8 +17,18 @@ export const PLATFORMS = {
 
 export const ENABLED_KEYS = Object.keys(PLATFORMS).filter((k) => PLATFORMS[k].enabled);
 
+/* 酷狗每页条数（接口实际单页上限是 30）与安全翻页上限 */
+export const KG_PAGE_SIZE = 30;
+export const KG_MAX_PAGE = 20;
+
+/* vkeys 单次请求上限：QQ 最多 60，网易约 20 */
+const VKEYS_TX_NUM = 60;
+const VKEYS_WY_NUM = 60;
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 /* ------------------------------ JSONP ------------------------------ */
-export function jsonp(url, cbParam = 'callback', timeout = 10000) {
+export function jsonp(url, cbParam = 'callback', timeout = 15000) {
   return new Promise((resolve, reject) => {
     const name = '__lxpwa_jp_' + Math.random().toString(36).slice(2);
     const script = document.createElement('script');
@@ -36,15 +46,37 @@ export function jsonp(url, cbParam = 'callback', timeout = 10000) {
   });
 }
 
+async function jsonpRetry(url, attempts = 2, cbParam = 'callback') {
+  let last;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      return await jsonp(url, cbParam);
+    } catch (err) {
+      last = err;
+      if (i < attempts - 1) await delay(350 * (i + 1));
+    }
+  }
+  throw last;
+}
+
 /* ------------------------------ 工具 ------------------------------ */
 function timeoutSignal(ms) {
   try { return AbortSignal.timeout(ms); } catch { return undefined; }
 }
 
-async function fetchJson(url, ms = 12000) {
-  const res = await fetch(url, { signal: timeoutSignal(ms), credentials: 'omit' });
-  if (!res.ok) throw new Error('HTTP ' + res.status);
-  return res.json();
+async function fetchJson(url, ms = 20000, attempts = 2) {
+  let last;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      const res = await fetch(url, { signal: timeoutSignal(ms), credentials: 'omit' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return await res.json();
+    } catch (err) {
+      last = err;
+      if (i < attempts - 1) await delay(350 * (i + 1));
+    }
+  }
+  throw last;
 }
 
 export function normalizeCover(url) {
@@ -64,37 +96,68 @@ function parseInterval(text) {
   return min * 60 + sec;
 }
 
-const MAX_PER_SOURCE = 24;
-
 /* ------------------------------ 酷狗 ------------------------------ */
-async function searchKg(query) {
+function mapKgSong(x) {
+  const hash = x.hash || x.sqhash || x['320hash'] || '';
+  return {
+    key: 'kg:' + hash,
+    source: 'kg',
+    id: hash,
+    songmid: hash,
+    hash,
+    name: x.songname || x.filename || '',
+    singer: x.singername || '',
+    album: x.album_name || '',
+    cover: '',
+    duration: Number(x.duration) || 0,
+    raw: x,
+  };
+}
+
+async function searchKgPage(query, page = 1, pageSize = KG_PAGE_SIZE) {
   const url =
     'https://mobiles.kugou.com/api/v3/search/song?format=jsonp&keyword=' +
     encodeURIComponent(query) +
-    '&page=1&pagesize=' + MAX_PER_SOURCE + '&showtype=1';
-  const data = await jsonp(url);
+    '&page=' + page + '&pagesize=' + pageSize + '&showtype=1';
+  const data = await jsonpRetry(url);
   const info = data?.data?.info || [];
-  return info.map((x) => {
-    const hash = x.hash || x.sqhash || x['320hash'] || '';
-    return {
-      key: 'kg:' + hash,
-      source: 'kg',
-      id: hash,
-      songmid: hash,
-      hash,
-      name: x.songname || x.filename || '',
-      singer: x.singername || '',
-      album: x.album_name || '',
-      cover: '',
-      duration: Number(x.duration) || 0,
-      raw: x,
-    };
-  }).filter((x) => x.id && x.name);
+  const total = Number(data?.data?.total) || 0;
+  return { items: info.map(mapKgSong).filter((x) => x.id && x.name), total };
+}
+
+/*
+ * 拉取酷狗指定范围的分页结果（fromPage 从 1 开始）。
+ * 返回去重后的 items、接口报告的总数 total，以及失败的分页错误。
+ */
+export async function searchKgMore(query, fromPage = 1, pageCount = 1, pageSize = KG_PAGE_SIZE) {
+  if (!query) return { items: [], total: 0, errors: [] };
+  pageCount = Math.max(1, Math.min(pageCount, KG_MAX_PAGE));
+  const pages = [];
+  for (let i = 0; i < pageCount; i++) pages.push(fromPage + i);
+
+  const settled = await Promise.allSettled(pages.map((p) => searchKgPage(query, p, pageSize)));
+  const seen = new Set();
+  const items = [];
+  const errors = [];
+  let total = 0;
+  settled.forEach((r, i) => {
+    if (r.status === 'fulfilled') {
+      if (r.value.total) total = Math.max(total, r.value.total);
+      for (const it of r.value.items) {
+        if (!it.key || seen.has(it.key)) continue;
+        seen.add(it.key);
+        items.push(it);
+      }
+    } else {
+      errors.push({ source: 'kg', page: pages[i], message: r.reason?.message || String(r.reason) });
+    }
+  });
+  return { items, total, errors };
 }
 
 /* ------------------------------ QQ ------------------------------ */
 async function searchTx(query) {
-  const data = await fetchJson('https://api.vkeys.cn/v2/music/tencent?word=' + encodeURIComponent(query) + '&num=' + MAX_PER_SOURCE);
+  const data = await fetchJson('https://api.vkeys.cn/v2/music/tencent?word=' + encodeURIComponent(query) + '&num=' + VKEYS_TX_NUM);
   const rows = data?.data || [];
   return rows.map((x) => ({
     key: 'tx:' + (x.mid || x.id || ''),
@@ -113,7 +176,7 @@ async function searchTx(query) {
 
 /* ------------------------------ 网易 ------------------------------ */
 async function searchWy(query) {
-  const data = await fetchJson('https://api.vkeys.cn/v2/music/netease?word=' + encodeURIComponent(query) + '&num=' + MAX_PER_SOURCE);
+  const data = await fetchJson('https://api.vkeys.cn/v2/music/netease?word=' + encodeURIComponent(query) + '&num=' + VKEYS_WY_NUM);
   const rows = data?.data || [];
   return rows.map((x) => ({
     key: 'wy:' + (x.id || ''),
@@ -158,7 +221,8 @@ async function searchMg(query) {
 }
 
 /* ------------------------------ 歌单（酷狗 JSONP） ------------------------------ */
-const PLAYLIST_SEARCH_LIMIT = 18;
+export const PLAYLIST_PAGE_SIZE = 30;
+export const PLAYLIST_MAX_PAGE = 20;
 
 function kgPlaylistCover(x) {
   let url = x.imgurl
@@ -169,14 +233,15 @@ function kgPlaylistCover(x) {
   return normalizeCover(url);
 }
 
-async function searchKgPlaylists(query) {
+async function searchKgPlaylistPage(query, page = 1, pageSize = PLAYLIST_PAGE_SIZE) {
   const url =
     'https://mobiles.kugou.com/api/v3/search/special?format=jsonp&keyword=' +
     encodeURIComponent(query) +
-    '&page=1&pagesize=' + PLAYLIST_SEARCH_LIMIT;
-  const data = await jsonp(url);
+    '&page=' + page + '&pagesize=' + pageSize;
+  const data = await jsonpRetry(url);
   const info = data?.data?.info || [];
-  return info.map((x) => ({
+  const total = Number(data?.data?.total) || 0;
+  const items = info.map((x) => ({
     kind: 'public',
     key: 'kgpl:' + x.specialid,
     source: 'kg',
@@ -186,9 +251,40 @@ async function searchKgPlaylists(query) {
     creator: x.nickname || '',
     trackCount: Number(x.songcount) || 0,
     playCount: Number(x.playcount) || 0,
+    collectCount: Number(x.collectcount) || 0,
     description: x.intro || '',
     raw: x,
   })).filter((x) => x.id && x.name);
+  return { items, total };
+}
+
+/*
+ * 拉取酷狗公开歌单（支持分页）。
+ * 返回 { items, total, errors }，items 已按 key 去重。
+ */
+export async function searchPlaylists(query, fromPage = 1, pageCount = 1) {
+  if (!query) return { items: [], total: 0, errors: [] };
+  pageCount = Math.max(1, Math.min(pageCount, PLAYLIST_MAX_PAGE));
+  const pages = [];
+  for (let i = 0; i < pageCount; i++) pages.push(fromPage + i);
+  const settled = await Promise.allSettled(pages.map((p) => searchKgPlaylistPage(query, p)));
+  const seen = new Set();
+  const items = [];
+  const errors = [];
+  let total = 0;
+  settled.forEach((r, i) => {
+    if (r.status === 'fulfilled') {
+      if (r.value.total) total = Math.max(total, r.value.total);
+      for (const it of r.value.items) {
+        if (!it.key || seen.has(it.key)) continue;
+        seen.add(it.key);
+        items.push(it);
+      }
+    } else {
+      errors.push({ source: 'kg', page: pages[i], message: r.reason?.message || String(r.reason) });
+    }
+  });
+  return { items, total, errors };
 }
 
 function parseKgFilename(x) {
@@ -243,10 +339,6 @@ async function fetchKgPlaylistSongs(playlist) {
   return all.map((x) => normalizeKgPlaylistSong(x, playlist)).filter(Boolean);
 }
 
-export async function searchPlaylists(query) {
-  return searchKgPlaylists(query);
-}
-
 export async function fetchPlaylistSongs(playlist) {
   if (!playlist) throw new Error('歌单为空');
   if (playlist.source === 'kg' || playlist.kind === 'public') return fetchKgPlaylistSongs(playlist);
@@ -254,20 +346,49 @@ export async function fetchPlaylistSongs(playlist) {
 }
 
 /* ------------------------------ 聚合 ------------------------------ */
-const SEARCHERS = { kg: searchKg, tx: searchTx, wy: searchWy, mg: searchMg };
+const SEARCHERS = { tx: searchTx, wy: searchWy, mg: searchMg };
 
-export async function aggregateSearch(query, keys = ENABLED_KEYS) {
+/*
+ * 聚合歌曲搜索。
+ * opts.kgPages 控制首次请求酷狗翻多少页（默认 1 页），用来一次性拿到更多结果。
+ * 返回 { items, errors, totals, pageInfo }：
+ *   totals.kg  酷狗接口报告的总命中数（用于「加载更多」判断是否还有）
+ *   totals.tx / totals.wy  本次拿到的条数
+ *   pageInfo.kgPages  本次已拉取的酷狗页数
+ */
+export async function aggregateSearch(query, keys = ENABLED_KEYS, opts = {}) {
+  const kgPages = Math.max(1, Math.min(opts.kgPages || 1, KG_MAX_PAGE));
   const items = [];
   const errors = [];
+  const totals = {};
+  const pageInfo = {};
+
   await Promise.all(keys.map(async (key) => {
-    const fn = SEARCHERS[key];
-    if (!fn) return;
     try {
+      if (key === 'kg') {
+        const r = await searchKgMore(query, 1, kgPages);
+        items.push(...r.items);
+        totals.kg = r.total;
+        pageInfo.kgPages = kgPages;
+        if (r.errors?.length) r.errors.forEach((e) => errors.push({ source: 'kg', message: e.message }));
+        return;
+      }
+      const fn = SEARCHERS[key];
+      if (!fn) return;
       const rows = await fn(query);
       items.push(...rows);
+      totals[key] = rows.length;
     } catch (err) {
       errors.push({ source: key, message: err?.message || String(err) });
     }
   }));
-  return { items, errors };
+
+  const seen = new Set();
+  const unique = [];
+  for (const it of items) {
+    if (!it.key || seen.has(it.key)) continue;
+    seen.add(it.key);
+    unique.push(it);
+  }
+  return { items: unique, errors, totals, pageInfo };
 }

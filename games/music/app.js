@@ -1,4 +1,4 @@
-import { PLATFORMS, ENABLED_KEYS, aggregateSearch, searchPlaylists, fetchPlaylistSongs } from './search.js';
+import { PLATFORMS, ENABLED_KEYS, aggregateSearch, searchPlaylists, fetchPlaylistSongs, searchKgMore, KG_PAGE_SIZE, KG_MAX_PAGE, PLAYLIST_PAGE_SIZE, PLAYLIST_MAX_PAGE } from './search.js';
 import { LXSourceRuntime, loadStoredSources, saveStoredSources, makeSourceRecord } from './source-runtime.js';
 import { fetchLyrics, parseLrc, alignTranslation, lyricCache } from './lyrics.js';
 import { getCachedTrack, getAllCachedTracks, putCachedTrack, deleteCachedTrack } from './cache-store.js';
@@ -11,8 +11,14 @@ const LS = {
   disclaimer: 'lxpwa.disclaimer.v1',
   playlists: 'lxpwa.playlists.v1',
   searchMode: 'lxpwa.searchMode',
+  resultView: 'lxpwa.resultView',
+  playlistSort: 'lxpwa.playlistSort',
 };
 const MAX_CACHE_BYTES = 150 * 1024 * 1024;
+const KG_INITIAL_PAGES = 4;
+const KG_MORE_PAGES = 3;
+const PLAYLIST_INITIAL_PAGES = 2;
+const PLAYLIST_MORE_PAGES = 2;
 const QUALITY_LABEL = { '128k': '标准 128K', '320k': '高清 320K', flac: '无损 FLAC', hires: 'Hi-Res' };
 const QUALITY_ORDER = { '128k': ['128k', '320k', 'flac'], '320k': ['320k', '128k', 'flac'], flac: ['flac', '320k', '128k'], hires: ['hires', 'flac', '320k', '128k'] };
 
@@ -76,6 +82,12 @@ const state = {
   searchToken: 0,
   searchErrors: [],
   searched: false,
+  searchQuery: '',
+  searchKeys: [],
+  searchTotals: {},
+  kgPagesLoaded: 0,
+  loadingMore: false,
+  resultView: localStorage.getItem(LS.resultView) === 'list' ? 'list' : 'grid',
   queue: [],
   current: null,
   currentIndex: -1,
@@ -104,6 +116,12 @@ const state = {
   playlistSearching: false,
   playlistErrors: [],
   playlistSearchToken: 0,
+  playlistQuery: '',
+  playlistTotals: {},
+  playlistPagesLoaded: 0,
+  playlistLoadingMore: false,
+  playlistSort: ['default', 'playcount', 'songcount', 'collect'].includes(localStorage.getItem(LS.playlistSort))
+    ? localStorage.getItem(LS.playlistSort) : 'default',
   playlists: loadPlaylists(),
   pendingSong: null,
   openPlaylist: null,
@@ -890,28 +908,92 @@ async function doSongSearch() {
   state.searching = true;
   state.searched = true;
   state.resultFilter = 'all';
+  state.searchQuery = q;
+  state.searchKeys = keys;
+  state.searchTotals = {};
+  state.kgPagesLoaded = 0;
+  state.loadingMore = false;
   renderFilters();
   renderResults();
   $('#result-status').textContent = '正在搜索「' + q + '」…';
   try {
-    const { items, errors } = await aggregateSearch(q, keys);
+    const { items, errors, totals, pageInfo } = await aggregateSearch(q, keys, { kgPages: KG_INITIAL_PAGES });
     if (token !== state.searchToken || state.searchMode !== 'songs') return;
     state.results = rankResults(items, q);
     state.searchErrors = errors;
+    state.searchTotals = totals || {};
+    state.kgPagesLoaded = pageInfo?.kgPages || 0;
     const errText = errors.length ? ' · ' + errors.map((e) => platform(e.source).name + '失败').join('、') : '';
     $('#result-status').textContent = items.length
-      ? '找到 ' + items.length + ' 首' + errText
+      ? buildSongStatus()
       : '没有找到结果' + errText;
     if (errors.length) errors.forEach((e) => console.warn('[' + e.source + ']', e.message));
   } catch (e) {
     if (token !== state.searchToken || state.searchMode !== 'songs') return;
     state.results = [];
+    state.searchTotals = {};
     $('#result-status').textContent = '搜索失败：' + e.message;
     toast('搜索失败：' + e.message, 'error');
   } finally {
     if (token === state.searchToken && state.searchMode === 'songs') {
       state.searching = false;
       renderFilters();
+      renderResults();
+    }
+  }
+}
+
+function buildSongStatus() {
+  const rows = state.results;
+  const counts = {};
+  for (const r of rows) counts[r.source] = (counts[r.source] || 0) + 1;
+  const order = ['kg', 'tx', 'wy', 'mg'];
+  const parts = order.filter((k) => counts[k]).map((k) => {
+    if (k === 'kg') {
+      const total = Number(state.searchTotals?.kg) || 0;
+      return total > counts.kg ? '酷狗 ' + counts.kg + '/' + total : '酷狗 ' + counts.kg;
+    }
+    return platform(k).name + ' ' + counts[k];
+  });
+  let text = '找到 ' + rows.length + ' 首';
+  if (parts.length) text += ' · ' + parts.join(' · ');
+  if (state.searchErrors.length) text += ' · ' + state.searchErrors.map((e) => platform(e.source).name + '失败').join('、');
+  return text;
+}
+
+function kgHasMore() {
+  if (!state.searchKeys.includes('kg') || !state.searchQuery) return false;
+  if (state.resultFilter !== 'all' && state.resultFilter !== 'kg') return false;
+  const total = Number(state.searchTotals?.kg) || 0;
+  if (total <= 0) return false;
+  return state.kgPagesLoaded * KG_PAGE_SIZE < total && state.kgPagesLoaded < KG_MAX_PAGE;
+}
+
+async function loadMoreResults() {
+  if (state.loadingMore || state.searching) return;
+  if (state.searchMode !== 'songs' || !kgHasMore()) return;
+  const token = state.searchToken;
+  state.loadingMore = true;
+  renderResults();
+  try {
+    const from = state.kgPagesLoaded + 1;
+    const pages = Math.min(KG_MORE_PAGES, KG_MAX_PAGE - state.kgPagesLoaded);
+    const { items, total, errors } = await searchKgMore(state.searchQuery, from, pages);
+    if (token !== state.searchToken || state.searchMode !== 'songs') return;
+    state.kgPagesLoaded += pages;
+    if (total) state.searchTotals.kg = total;
+    const seen = new Set(state.results.map((r) => r.key));
+    for (const it of items) {
+      if (!seen.has(it.key)) { seen.add(it.key); state.results.push(it); }
+    }
+    if (errors?.length) state.searchErrors.push(...errors);
+    $('#result-status').textContent = buildSongStatus();
+    renderFilters();
+  } catch (e) {
+    if (token === state.searchToken) toast('加载更多失败：' + (e?.message || e), 'error');
+  } finally {
+    if (token === state.searchToken && state.searchMode === 'songs') {
+      state.loadingMore = false;
       renderResults();
     }
   }
@@ -942,6 +1024,7 @@ function renderFilters() {
 function renderResults() {
   if (state.searchMode === 'playlists') { renderPlaylistResults(); return; }
   const box = $('#results');
+  applyResultView();
   if (state.searching) {
     box.innerHTML = Array.from({ length: 8 }).map(() => '<div class="card skeleton"><div class="sk-cover"></div><div class="sk-line"></div><div class="sk-line short"></div></div>').join('');
     return;
@@ -976,7 +1059,18 @@ function renderResults() {
       '<button class="card-fav" data-act="fav" title="加入歌单">' + ICONS.heart + '</button>' +
       '<button class="card-add" data-act="add" title="加入队列">' + ICONS.plus + '</button>' +
     '</article>';
-  }).join('');
+  }).join('') + renderLoadMore(rows.length);
+}
+
+function renderLoadMore(shown) {
+  if (!kgHasMore()) return '';
+  const total = Number(state.searchTotals?.kg) || 0;
+  return '<div class="load-more-bar">' +
+    '<button class="ghost-btn load-more-btn" data-load-more' + (state.loadingMore ? ' disabled' : '') + '>' +
+      (state.loadingMore ? '加载中…' : '加载更多结果') +
+    '</button>' +
+    '<span class="load-more-hint">已显示 ' + shown + ' 首 · 酷狗共 ' + total + ' 首</span>' +
+  '</div>';
 }
 
 function setCardLoading(key, on) {
@@ -1466,25 +1560,60 @@ function formatCount(n) {
   return String(n);
 }
 
-function rankPlaylists(rows, q) {
+function playlistSortValue(p, sort) {
+  if (sort === 'playcount') return p.playCount || 0;
+  if (sort === 'songcount') return p.trackCount || 0;
+  if (sort === 'collect') return p.collectCount || 0;
+  return 0;
+}
+
+function rankPlaylists(rows, q, sort = state.playlistSort) {
   const needle = String(q || '').toLowerCase();
-  return rows.slice().sort((a, b) => {
-    if (a.kind !== b.kind) return a.kind === 'local' ? -1 : 1;
-    const an = a.name.toLowerCase().includes(needle) ? 0 : 1;
-    const bn = b.name.toLowerCase().includes(needle) ? 0 : 1;
-    if (an !== bn) return an - bn;
+  const locals = [];
+  const pubs = [];
+  for (const r of rows) (r.kind === 'local' ? locals : pubs).push(r);
+  locals.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0) || String(a.name).localeCompare(String(b.name)));
+  pubs.sort((a, b) => {
+    if (sort !== 'default') {
+      const d = playlistSortValue(b, sort) - playlistSortValue(a, sort);
+      if (d) return d;
+    } else {
+      const an = a.name.toLowerCase().includes(needle) ? 0 : 1;
+      const bn = b.name.toLowerCase().includes(needle) ? 0 : 1;
+      if (an !== bn) return an - bn;
+    }
     return (b.playCount || 0) - (a.playCount || 0);
   });
+  return [...locals, ...pubs];
 }
 
 function filteredPlaylistResults() {
-  if (state.playlistFilter === 'all') return state.playlistResults;
-  if (state.playlistFilter === 'local') return state.playlistResults.filter((r) => r.kind === 'local');
-  return state.playlistResults.filter((r) => r.kind === 'public' && r.source === state.playlistFilter);
+  let rows = state.playlistResults;
+  if (state.playlistFilter === 'local') rows = rows.filter((r) => r.kind === 'local');
+  else if (state.playlistFilter !== 'all') rows = rows.filter((r) => r.kind === 'public' && r.source === state.playlistFilter);
+  return rankPlaylists(rows, state.playlistQuery, state.playlistSort);
+}
+
+function playlistHasMore() {
+  if (state.searchMode !== 'playlists' || !state.playlistQuery) return false;
+  if (state.playlistFilter !== 'all' && state.playlistFilter !== 'kg') return false;
+  const total = Number(state.playlistTotals?.kg) || 0;
+  if (total <= 0) return false;
+  return state.playlistPagesLoaded * PLAYLIST_PAGE_SIZE < total && state.playlistPagesLoaded < PLAYLIST_MAX_PAGE;
+}
+
+function buildPlaylistStatus(localCount) {
+  const pub = state.playlistResults.filter((r) => r.kind === 'public').length;
+  const total = Number(state.playlistTotals?.kg) || 0;
+  const pubText = total > pub ? '公开 ' + pub + '/' + total : '公开 ' + pub;
+  let text = '找到 ' + state.playlistResults.length + ' 个歌单（我的 ' + localCount + ' · ' + pubText + '）';
+  if (state.playlistErrors.length) text += ' · 部分失败';
+  return text;
 }
 
 function renderPlaylistFilters() {
   const box = $('#result-filters');
+  applyPlaylistTools();
   if (state.searchMode !== 'playlists') return;
   if (!state.searched || !state.playlistResults.length) {
     box.classList.add('hidden');
@@ -1506,6 +1635,7 @@ function renderPlaylistFilters() {
 function renderPlaylistResults() {
   const box = $('#results');
   if (!box || state.searchMode !== 'playlists') return;
+  applyPlaylistTools();
   if (state.playlistSearching) {
     box.innerHTML = Array.from({ length: 6 }).map(() =>
       '<div class="playlist-card skeleton"><div class="pl-cover sk-cover"></div><div class="sk-line"></div><div class="sk-line short"></div></div>').join('');
@@ -1521,6 +1651,15 @@ function renderPlaylistResults() {
       '<h3>' + (state.searched ? '没有歌单结果' : '搜索歌单') + '</h3><p>' + hint + '</p></div>';
     return;
   }
+  const pubShown = state.playlistResults.filter((r) => r.kind === 'public').length;
+  const totalPub = Number(state.playlistTotals?.kg) || 0;
+  const more = playlistHasMore()
+    ? '<div class="load-more-bar">' +
+        '<button class="ghost-btn load-more-btn" data-load-more-pl' + (state.playlistLoadingMore ? ' disabled' : '') + '>' +
+          (state.playlistLoadingMore ? '加载中…' : '加载更多歌单') + '</button>' +
+        '<span class="load-more-hint">已显示 ' + pubShown + ' 个 · 酷狗共 ' + totalPub + ' 个</span>' +
+      '</div>'
+    : '';
   box.innerHTML = rows.map((p) => {
     const pl = platform(p.source);
     const cover = p.cover
@@ -1538,7 +1677,7 @@ function renderPlaylistResults() {
         '<div class="pl-sub">' + esc(p.creator || '未知创建者') + ' · ' + (p.trackCount || 0) + ' 首</div>' +
       '</div>' +
     '</article>';
-  }).join('');
+  }).join('') + more;
 }
 
 async function doPlaylistSearch() {
@@ -1547,8 +1686,12 @@ async function doPlaylistSearch() {
   state.searched = true;
   state.playlistFilter = 'all';
   state.playlistErrors = [];
+  state.playlistQuery = q;
+  state.playlistTotals = {};
+  state.playlistPagesLoaded = 0;
+  state.playlistLoadingMore = false;
   const local = localPlaylistResults(q);
-  state.playlistResults = local;
+  state.playlistResults = local.slice();
   if (!q) {
     state.playlistSearching = false;
     $('#result-status').textContent = local.length ? '我的歌单 · ' + local.length + ' 个' : '还没有歌单，点右上角「歌单」新建';
@@ -1561,14 +1704,13 @@ async function doPlaylistSearch() {
   renderFilters();
   renderResults();
   try {
-    const publicRows = await searchPlaylists(q);
+    const res = await searchPlaylists(q, 1, PLAYLIST_INITIAL_PAGES);
     if (token !== state.playlistSearchToken || state.searchMode !== 'playlists') return;
-    state.playlistResults = rankPlaylists([...local, ...publicRows], q);
-    const localCount = state.playlistResults.filter((r) => r.kind === 'local').length;
-    const pubCount = state.playlistResults.length - localCount;
-    $('#result-status').textContent = state.playlistResults.length
-      ? '找到 ' + state.playlistResults.length + ' 个歌单（我的 ' + localCount + ' · 公开 ' + pubCount + '）'
-      : '没有找到歌单';
+    state.playlistPagesLoaded = PLAYLIST_INITIAL_PAGES;
+    state.playlistTotals.kg = res.total || 0;
+    if (res.errors?.length) state.playlistErrors.push(...res.errors);
+    state.playlistResults = [...local, ...res.items];
+    $('#result-status').textContent = buildPlaylistStatus(local.length);
   } catch (e) {
     if (token !== state.playlistSearchToken || state.searchMode !== 'playlists') return;
     const msg = e?.message || String(e);
@@ -1586,6 +1728,45 @@ async function doPlaylistSearch() {
   }
 }
 
+async function loadMorePlaylists() {
+  if (state.playlistLoadingMore || state.playlistSearching || !playlistHasMore()) return;
+  const token = state.playlistSearchToken;
+  state.playlistLoadingMore = true;
+  renderResults();
+  try {
+    const from = state.playlistPagesLoaded + 1;
+    const pages = Math.min(PLAYLIST_MORE_PAGES, PLAYLIST_MAX_PAGE - state.playlistPagesLoaded);
+    const res = await searchPlaylists(state.playlistQuery, from, pages);
+    if (token !== state.playlistSearchToken || state.searchMode !== 'playlists') return;
+    state.playlistPagesLoaded += pages;
+    if (res.total) state.playlistTotals.kg = res.total;
+    const seen = new Set(state.playlistResults.map((r) => r.key));
+    for (const it of res.items) {
+      if (!seen.has(it.key)) { seen.add(it.key); state.playlistResults.push(it); }
+    }
+    if (res.errors?.length) state.playlistErrors.push(...res.errors);
+    const localCount = state.playlistResults.filter((r) => r.kind === 'local').length;
+    $('#result-status').textContent = buildPlaylistStatus(localCount);
+    renderFilters();
+  } catch (e) {
+    if (token === state.playlistSearchToken) toast('加载更多歌单失败：' + (e?.message || e), 'error');
+  } finally {
+    if (token === state.playlistSearchToken && state.searchMode === 'playlists') {
+      state.playlistLoadingMore = false;
+      renderResults();
+    }
+  }
+}
+
+function applyPlaylistTools() {
+  const tools = $('#playlist-tools');
+  if (!tools) return;
+  const show = state.searchMode === 'playlists' && state.searched;
+  tools.classList.toggle('hidden', !show);
+  const sel = $('#playlist-sort');
+  if (sel && sel.value !== state.playlistSort) sel.value = state.playlistSort;
+}
+
 function updateSearchModeUI() {
   $$('#search-modes [data-mode]').forEach((btn) => {
     const on = btn.dataset.mode === state.searchMode;
@@ -1598,6 +1779,19 @@ function updateSearchModeUI() {
   $('#platform-chips')?.classList.toggle('hidden', isPlaylist);
   $('#playlist-note')?.classList.toggle('hidden', !isPlaylist);
   $('#results')?.classList.toggle('playlist-grid', isPlaylist);
+  applyPlaylistTools();
+  applyResultView();
+}
+
+function applyResultView() {
+  const box = $('#results');
+  if (box) box.classList.toggle('list-view', state.searchMode === 'songs' && state.resultView === 'list');
+  const sw = $('#view-switch');
+  if (!sw) return;
+  sw.classList.toggle('hidden', state.searchMode === 'songs' && state.searched ? false : true);
+  $$('#view-switch [data-view]').forEach((btn) => {
+    btn.classList.toggle('on', btn.dataset.view === state.resultView);
+  });
 }
 
 function setSearchMode(mode) {
@@ -1616,6 +1810,15 @@ function setSearchMode(mode) {
   state.playlistResults = [];
   state.searchErrors = [];
   state.playlistErrors = [];
+  state.playlistQuery = '';
+  state.playlistTotals = {};
+  state.playlistPagesLoaded = 0;
+  state.playlistLoadingMore = false;
+  state.searchQuery = '';
+  state.searchKeys = [];
+  state.searchTotals = {};
+  state.kgPagesLoaded = 0;
+  state.loadingMore = false;
   updateSearchModeUI();
   const q = $('#search-input').value.trim();
   if (q || mode === 'playlists') {
@@ -1765,11 +1968,13 @@ function bindEvents() {
 
   $('#results').addEventListener('click', (e) => {
     if (state.searchMode === 'playlists') {
+      if (e.target.closest('[data-load-more-pl]')) { loadMorePlaylists(); return; }
       const plCard = e.target.closest('[data-pl-key]');
       if (!plCard) return;
       openPlaylistCard(plCard.dataset.plKind, plCard.dataset.plId);
       return;
     }
+    if (e.target.closest('[data-load-more]')) { loadMoreResults(); return; }
     const card = e.target.closest('[data-key]');
     if (!card) return;
     const item = state.results.find((r) => r.key === card.dataset.key) ||
@@ -1779,6 +1984,21 @@ function bindEvents() {
     if (act === 'fav') { openAddToPlaylist(item); return; }
     if (act === 'add') { addToQueue(item); toast('已加入队列', 'success'); return; }
     playItem(item);
+  });
+
+  $('#view-switch').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-view]');
+    if (!btn) return;
+    state.resultView = btn.dataset.view === 'list' ? 'list' : 'grid';
+    localStorage.setItem(LS.resultView, state.resultView);
+    applyResultView();
+  });
+
+  $('#playlist-sort')?.addEventListener('change', (e) => {
+    const v = e.target.value;
+    state.playlistSort = ['default', 'playcount', 'songcount', 'collect'].includes(v) ? v : 'default';
+    localStorage.setItem(LS.playlistSort, state.playlistSort);
+    renderResults();
   });
 
   $('#queue-list').addEventListener('click', (e) => {

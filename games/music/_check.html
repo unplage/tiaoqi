@@ -1,0 +1,35 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>parse check</title>
+<pre id="out" style="font:16px monospace;white-space:pre-wrap;padding:16px">checking…</pre>
+<script>
+const out = document.getElementById('out');
+function strip(code) {
+  return code
+    .split('\n')
+    .filter((l) => !/^\s*import\s/.test(l))
+    .join('\n')
+    .replace(/^\s*export\s+/gm, '');
+}
+async function check(file) {
+  const code = strip(await (await fetch(file + '?cb=' + Date.now(), { cache: 'no-store' })).text());
+  try {
+    new Function(code);
+    return file + ': OK (' + code.length + ' bytes)';
+  } catch (e) {
+    return file + ': FAIL -> ' + e.name + ': ' + e.message;
+  }
+}
+(async () => {
+  const lines = [];
+  for (const f of ['search.js', 'app.js']) {
+    try { lines.push(await check(f)); }
+    catch (e) { lines.push(f + ': LOAD FAIL -> ' + e.message); }
+  }
+  out.textContent = lines.join('\n');
+  out.dataset.done = '1';
+  const summary = lines.join(' | ');
+  document.title = summary;
+  location.hash = encodeURIComponent(summary);
+})();
+</script>

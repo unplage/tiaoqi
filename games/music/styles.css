@@ -171,6 +171,33 @@ button { cursor: pointer; }
 .filter-chip.on { color: #fff; background: rgba(79,140,255,.18); border-color: rgba(79,140,255,.5); }
 .filter-chip.on span { color: #dbeafe; }
 
+/* ------------------------------ 展示方式切换 ------------------------------ */
+.view-switch {
+  display: inline-flex; gap: 4px; padding: 3px; flex: none;
+  border-radius: 10px; background: rgba(255,255,255,.04); border: 1px solid var(--border);
+}
+.view-switch button {
+  width: 32px; height: 28px; border: 0; border-radius: 8px;
+  display: grid; place-items: center; background: transparent; color: var(--text-faint);
+  transition: color .15s, background .15s;
+}
+.view-switch button svg { width: 16px; height: 16px; }
+.view-switch button:hover { color: var(--text); }
+.view-switch button.on { color: #fff; background: rgba(79,140,255,.22); }
+
+.playlist-tools { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.playlist-sort-label { color: var(--text-faint); font-size: 12px; }
+.playlist-sort {
+  height: 30px; padding: 0 26px 0 10px; border-radius: 10px;
+  background: rgba(255,255,255,.04); border: 1px solid var(--border);
+  color: var(--text); font-size: 12px; font-weight: 600;
+  appearance: none; -webkit-appearance: none;
+  background-image: linear-gradient(45deg, transparent 50%, var(--text-dim) 50%), linear-gradient(135deg, var(--text-dim) 50%, transparent 50%);
+  background-position: calc(100% - 14px) 13px, calc(100% - 9px) 13px;
+  background-size: 5px 5px, 5px 5px; background-repeat: no-repeat;
+}
+.playlist-sort:focus { outline: none; border-color: rgba(79,140,255,.5); }
+
 /* ------------------------------ 结果卡片 ------------------------------ */
 .results { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 16px; }
 
@@ -231,6 +258,46 @@ button { cursor: pointer; }
 .card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; font-size: 11px; color: var(--text-faint); }
 .card-foot .album { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card-foot .dur { flex: none; font-variant-numeric: tabular-nums; }
+
+/* ------------------------------ 列表视图 ------------------------------ */
+.results.list-view { display: flex; flex-direction: column; gap: 8px; }
+.results.list-view .card {
+  flex-direction: row; align-items: center; gap: 10px;
+  padding: 8px 10px; border-radius: 12px;
+}
+.results.list-view .card:hover { transform: none; }
+.results.list-view .card-cover {
+  width: 54px; height: 54px; flex: none; aspect-ratio: auto; border-radius: 9px;
+}
+.results.list-view .card-cover .src-badge {
+  top: 4px; left: 4px; padding: 1px 5px; font-size: 9px; border-radius: 5px;
+}
+.results.list-view .cover-fallback { font-size: 18px; letter-spacing: 1px; }
+.results.list-view .card-play {
+  width: 30px; height: 30px; right: 4px; bottom: 4px; opacity: 1; transform: none;
+}
+.results.list-view .card-play svg { width: 15px; height: 15px; margin-left: 1px; }
+.results.list-view .card-body { flex: 1; padding: 0 2px; gap: 2px; }
+.results.list-view .card-title { font-size: 14px; }
+.results.list-view .card-sub { font-size: 12px; }
+.results.list-view .card-foot { margin-top: 1px; }
+.results.list-view .card-fav,
+.results.list-view .card-add {
+  position: static; width: 34px; height: 34px; flex: none;
+  opacity: 1; transform: none; border-radius: 9px;
+}
+.results.list-view .card-fav svg,
+.results.list-view .card-add svg { width: 16px; height: 16px; }
+
+/* ------------------------------ 加载更多 ------------------------------ */
+.load-more-bar {
+  grid-column: 1 / -1; display: flex; flex-direction: column;
+  align-items: center; gap: 6px; padding: 20px 0 6px;
+}
+.results.list-view .load-more-bar { align-items: stretch; }
+.load-more-btn { min-width: 200px; height: 40px; border-radius: 12px; }
+.load-more-btn[disabled] { opacity: .6; cursor: default; }
+.load-more-hint { font-size: 12px; color: var(--text-faint); }
 
 .card.loading { pointer-events: none; }
 .card.loading .card-play { opacity: 1; transform: none; }
