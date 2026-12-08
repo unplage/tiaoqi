@@ -814,8 +814,8 @@ function updateLyricsActive(force = false) {
 }
 
 function openLyrics() {
-  // 打开前再测一次播放器高度，避免布局变化后仍留缝
-  syncPlayerHeightVar();
+  // 打开前/后重测播放器高度，避免布局变化后仍留缝
+  armPlayerHeightSync();
   openLayer($('#lyrics-view'));
   // 防御：若之前 scrollIntoView/焦点滚动把面板或歌词层顶偏，打开时复位
   const view = $('#lyrics-view');
@@ -2983,9 +2983,21 @@ function syncPlayerHeightVar() {
   if (!el) return;
   const rect = el.getBoundingClientRect();
   if (!(rect.height > 0)) return;
-  // 取播放器顶边到视口底的距离（含安全区），不用 ceil，避免四舍五入撑出 1px 缝
-  const h = Math.max(0, (window.innerHeight || document.documentElement.clientHeight) - rect.top);
+  // 固定底栏：顶边到视口底的距离即应让出的高度；clientHeight 比 innerHeight 更贴固定定位视口
+  const vh = document.documentElement.clientHeight || window.innerHeight || 0;
+  const h = Math.max(0, vh - rect.top);
   document.documentElement.style.setProperty('--player-h', h + 'px');
+}
+
+/** 打开歌词后连续几帧重测，捕捉字体/布局稳定后的最终播放器高度 */
+function armPlayerHeightSync() {
+  syncPlayerHeightVar();
+  let n = 0;
+  const tick = () => {
+    syncPlayerHeightVar();
+    if (++n < 8) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
 }
 
 function init() {
