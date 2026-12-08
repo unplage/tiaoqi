@@ -814,6 +814,8 @@ function updateLyricsActive(force = false) {
 }
 
 function openLyrics() {
+  // 打开前再测一次播放器高度，避免布局变化后仍留缝
+  syncPlayerHeightVar();
   openLayer($('#lyrics-view'));
   // 防御：若之前 scrollIntoView/焦点滚动把面板或歌词层顶偏，打开时复位
   const view = $('#lyrics-view');
@@ -2978,10 +2980,12 @@ function renderPlatformChips() {
 /** 用播放器实测高度覆盖 --player-h，消除歌词层/toast 与播放器顶边的空隙或遮挡 */
 function syncPlayerHeightVar() {
   const el = document.querySelector('.player');
-  if (!el || typeof getComputedStyle !== 'function') return;
-  const h = el.getBoundingClientRect().height;
-  if (!(h > 0)) return;
-  document.documentElement.style.setProperty('--player-h', Math.ceil(h) + 'px');
+  if (!el) return;
+  const rect = el.getBoundingClientRect();
+  if (!(rect.height > 0)) return;
+  // 取播放器顶边到视口底的距离（含安全区），不用 ceil，避免四舍五入撑出 1px 缝
+  const h = Math.max(0, (window.innerHeight || document.documentElement.clientHeight) - rect.top);
+  document.documentElement.style.setProperty('--player-h', h + 'px');
 }
 
 function init() {
@@ -2995,6 +2999,9 @@ function init() {
   } else {
     window.addEventListener('resize', syncPlayerHeightVar);
   }
+  // 移动端地址栏伸缩 / 旋转会改视口高度
+  window.addEventListener('resize', syncPlayerHeightVar);
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', syncPlayerHeightVar);
   $('#btn-play').innerHTML = ICONS.play;
   $('#btn-prev').innerHTML = ICONS.prev;
   $('#btn-next').innerHTML = ICONS.next;
