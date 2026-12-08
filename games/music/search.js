@@ -23,6 +23,16 @@ export const ENABLED_KEYS = Object.keys(PLATFORMS).filter((k) => PLATFORMS[k].en
 export const KG_PAGE_SIZE = 30;
 export const KG_MAX_PAGE = 20;
 
+/* 各源分页参数（均已实测）：vkeys QQ 每页 60、网易上游截断 20、
+   咪咕 page 分页但每页 1 条且易限流、Audius offset 分页 */
+export const TX_PAGE_SIZE = 60;
+export const WY_PAGE_SIZE = 20;
+export const TX_MAX_PAGE = 10;
+export const WY_MAX_PAGE = 10;
+export const MG_MAX_PAGE = 10;
+export const AUDIUS_PAGE_SIZE = 50;
+export const AUDIUS_MAX_OFFSET = 500;
+
 /* vkeys 单次请求上限：QQ 最多 60，网易约 20 */
 const VKEYS_TX_NUM = 60;
 const VKEYS_WY_NUM = 60;
@@ -178,10 +188,8 @@ export async function searchKgMore(query, fromPage = 1, pageCount = 1, pageSize 
 }
 
 /* ------------------------------ QQ ------------------------------ */
-async function searchTx(query) {
-  const data = await fetchJson('https://api.vkeys.cn/v2/music/tencent?word=' + encodeURIComponent(query) + '&num=' + VKEYS_TX_NUM);
-  const rows = data?.data || [];
-  return rows.map((x) => ({
+function mapTxSong(x) {
+  return {
     key: 'tx:' + (x.mid || x.id || ''),
     source: 'tx',
     id: String(x.mid || x.id || ''),
@@ -193,14 +201,29 @@ async function searchTx(query) {
     cover: normalizeCover(x.cover),
     duration: parseInterval(x.interval),
     raw: x,
-  })).filter((x) => x.id && x.name);
+  };
+}
+
+/** QQ 分页（page 从 1 开始，每页最多 60，实测 page 参数有效） */
+export async function searchTxPage(query, page = 1) {
+  const data = await fetchJson(
+    'https://api.vkeys.cn/v2/music/tencent?word=' + encodeURIComponent(query) +
+    '&num=' + VKEYS_TX_NUM + '&page=' + Math.max(1, page)
+  );
+  const rows = data?.data || [];
+  return {
+    items: rows.map(mapTxSong).filter((x) => x.id && x.name),
+    hasMore: rows.length >= TX_PAGE_SIZE,
+  };
+}
+
+async function searchTx(query) {
+  return (await searchTxPage(query, 1)).items;
 }
 
 /* ------------------------------ 网易 ------------------------------ */
-async function searchWy(query) {
-  const data = await fetchJson('https://api.vkeys.cn/v2/music/netease?word=' + encodeURIComponent(query) + '&num=' + VKEYS_WY_NUM);
-  const rows = data?.data || [];
-  return rows.map((x) => ({
+function mapWySong(x) {
+  return {
     key: 'wy:' + (x.id || ''),
     source: 'wy',
     id: String(x.id || ''),
@@ -211,25 +234,47 @@ async function searchWy(query) {
     cover: normalizeCover(x.cover),
     duration: parseInterval(x.interval ?? x.duration ?? ''),
     raw: x,
-  })).filter((x) => x.id && x.name);
+  };
+}
+
+/** 网易分页（page 从 1 开始；上游每页实际约 20 条） */
+export async function searchWyPage(query, page = 1) {
+  const data = await fetchJson(
+    'https://api.vkeys.cn/v2/music/netease?word=' + encodeURIComponent(query) +
+    '&num=' + VKEYS_WY_NUM + '&page=' + Math.max(1, page)
+  );
+  const rows = data?.data || [];
+  return {
+    items: rows.map(mapWySong).filter((x) => x.id && x.name),
+    hasMore: rows.length >= WY_PAGE_SIZE,
+  };
+}
+
+async function searchWy(query) {
+  return (await searchWyPage(query, 1)).items;
 }
 
 /* ------------------------------ 咪咕 ------------------------------ */
 const MG_BR = { '128k': 'PQ', '320k': 'HQ', flac: 'SQ', hires: 'SQ' };
-export async function fetchMiguByKeyword(keyword, quality = '128k') {
+export async function fetchMiguByKeyword(keyword, quality = '128k', page = 1) {
   const br = MG_BR[quality] || 'PQ';
-  const data = await fetchJson('https://oiapi.net/api/MiGu_Music?msg=' + encodeURIComponent(keyword) + '&br=' + br + '&n=1');
+  const url = 'https://oiapi.net/api/MiGu_Music?msg=' + encodeURIComponent(keyword) +
+    '&br=' + br + '&n=1' + (page > 1 ? '&page=' + page : '');
+  let data = await fetchJson(url);
+  // code=-2 为高频限流（实测）：退避 2.5s 后重试一次
+  if (data?.code === -2 || data?.code === '-2') {
+    await delay(2500);
+    data = await fetchJson(url);
+  }
   if (data?.code !== 1) throw new Error(data?.message || '咪咕接口异常');
   // code===1 但无数据 = 没有这首歌，不是接口失败
   return data.data || null;
 }
 
-async function searchMg(query) {
-  const d = await fetchMiguByKeyword(query, '128k');
-  if (!d || typeof d !== 'object') return [];
+function mapMgSong(d, query) {
   const direct = typeof d.url === 'string' && /^https?:\/\//i.test(d.url) ? normalizeCover(d.url) : '';
   const id = String(d.copyrightId || d.contentId || 'mg_' + query);
-  return [{
+  return {
     key: 'mg:' + id,
     source: 'mg',
     id,
@@ -241,20 +286,52 @@ async function searchMg(query) {
     duration: parseInterval(d.duration ?? d.time ?? ''),
     directUrl: direct,
     raw: d,
-  }];
+  };
+}
+
+/** 咪咕单页（每页 1 条；page>1 实测有效但易限流） */
+async function searchMgPage(query, page = 1) {
+  const d = await fetchMiguByKeyword(query, '128k', page);
+  if (!d || typeof d !== 'object') return [];
+  return [mapMgSong(d, query)];
+}
+
+async function searchMg(query) {
+  return searchMgPage(query, 1);
+}
+
+/**
+ * 咪咕串行翻页：页间 800ms 间隔降低限流概率。
+ * 成功页返回条目；空页视为到底（hasMore=false）；
+ * 限流/错误 → 停止本批次并带 errors 返回（hasMore 保持 true 供稍后重试）。
+ */
+export async function searchMgMore(query, fromPage = 2, count = 3) {
+  const items = [];
+  const errors = [];
+  let hasMore = true;
+  let pagesLoaded = 0;
+  for (let i = 0; i < count; i++) {
+    const page = fromPage + i;
+    try {
+      const rows = await searchMgPage(query, page);
+      if (!rows.length) { hasMore = false; break; }
+      items.push(...rows);
+      pagesLoaded++;
+    } catch (e) {
+      errors.push({ source: 'mg', page, message: e?.message || String(e) });
+      break;
+    }
+    if (i < count - 1) await delay(800);
+  }
+  return { items, hasMore, errors, pagesLoaded };
 }
 
 /* ------------------------------ Audius（公开 API，免 Key，CORS*） ------------------------------ */
 const AUDIUS_API = 'https://discoveryprovider.audius.co/v1';
 const AUDIUS_APP = 'tiaoqi';
 
-async function searchAudius(query) {
-  const data = await fetchJson(
-    AUDIUS_API + '/tracks/search?query=' + encodeURIComponent(query) +
-    '&limit=20&app_name=' + AUDIUS_APP
-  );
-  const rows = Array.isArray(data?.data) ? data.data : [];
-  return rows.map((t) => ({
+function mapAudiusTrack(t) {
+  return {
     key: 'audius:' + t.id,
     source: 'audius',
     id: String(t.id || ''),
@@ -267,14 +344,31 @@ async function searchAudius(query) {
     // 稳定流端点：每次请求签发新 302，audio 原生跟随，无签名过期问题
     directUrl: AUDIUS_API + '/tracks/' + encodeURIComponent(t.id) + '/stream?app_name=' + AUDIUS_APP,
     raw: t,
-  })).filter((x) => x.id && x.name);
+  };
+}
+
+/** Audius offset 分页（实测 offset 有效，limit 最高 100+） */
+export async function searchAudiusPage(query, offset = 0, limit = AUDIUS_PAGE_SIZE) {
+  const data = await fetchJson(
+    AUDIUS_API + '/tracks/search?query=' + encodeURIComponent(query) +
+    '&limit=' + limit + '&offset=' + offset + '&app_name=' + AUDIUS_APP
+  );
+  const rows = Array.isArray(data?.data) ? data.data : [];
+  return {
+    items: rows.map(mapAudiusTrack).filter((x) => x.id && x.name),
+    hasMore: rows.length >= limit,
+  };
+}
+
+async function searchAudius(query) {
+  return (await searchAudiusPage(query, 0)).items;
 }
 
 /* ------------------------------ iTunes 试听（Apple 公开搜索 API，CORS*） ------------------------------ */
 async function searchItunes(query) {
   const data = await fetchJson(
     'https://itunes.apple.com/search?term=' + encodeURIComponent(query) +
-    '&entity=song&limit=25&media=music'
+    '&entity=song&limit=100&media=music'
   );
   const rows = Array.isArray(data?.results) ? data.results : [];
   return rows.map((r) => ({
@@ -426,8 +520,11 @@ const SEARCHERS = { tx: searchTx, wy: searchWy, mg: searchMg, audius: searchAudi
  * opts.kgPages 控制首次请求酷狗翻多少页（默认 1 页），用来一次性拿到更多结果。
  * 返回 { items, errors, totals, pageInfo }：
  *   totals.kg  酷狗接口报告的总命中数（用于「加载更多」判断是否还有）
- *   totals.tx / totals.wy  本次拿到的条数
- *   pageInfo.kgPages  本次已拉取的酷狗页数
+ *   totals.*   各源本次拿到的条数
+ *   pageInfo   各源分页游标与 hasMore：
+ *     kgPages / txPage / wyPage / mgPage（已加载页数）
+ *     audiusOffset（已加载条数，即下次 offset）
+ *     txHasMore / wyHasMore / mgHasMore / audiusHasMore
  */
 export async function aggregateSearch(query, keys = ENABLED_KEYS, opts = {}) {
   const kgPages = Math.max(1, Math.min(opts.kgPages || 1, KG_MAX_PAGE));
@@ -452,6 +549,30 @@ export async function aggregateSearch(query, keys = ENABLED_KEYS, opts = {}) {
         }
         pageInfo.kgPages = ok;
         if (r.errors?.length) r.errors.forEach((e) => errors.push({ source: 'kg', message: e.message }));
+        return;
+      }
+      if (key === 'tx' || key === 'wy') {
+        const r = await (key === 'tx' ? searchTxPage : searchWyPage)(query, 1);
+        items.push(...r.items);
+        totals[key] = r.items.length;
+        if (key === 'tx') { pageInfo.txPage = 1; pageInfo.txHasMore = r.hasMore; }
+        else { pageInfo.wyPage = 1; pageInfo.wyHasMore = r.hasMore; }
+        return;
+      }
+      if (key === 'audius') {
+        const r = await searchAudiusPage(query, 0);
+        items.push(...r.items);
+        totals.audius = r.items.length;
+        pageInfo.audiusOffset = r.items.length;
+        pageInfo.audiusHasMore = r.hasMore;
+        return;
+      }
+      if (key === 'mg') {
+        const rows = await searchMg(query);
+        items.push(...rows);
+        totals.mg = rows.length;
+        pageInfo.mgPage = 1;
+        pageInfo.mgHasMore = rows.length > 0;
         return;
       }
       const fn = SEARCHERS[key];

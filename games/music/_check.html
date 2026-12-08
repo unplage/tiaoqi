@@ -6,9 +6,7 @@
 const out = document.getElementById('out');
 function strip(code) {
   return code
-    .split('\n')
-    .filter((l) => !/^\s*import\s/.test(l))
-    .join('\n')
+    .replace(/import\s[^;]*?from\s*['"][^'"]+['"];?/g, '')
     .replace(/^\s*export\s+/gm, '');
 }
 async function check(file) {

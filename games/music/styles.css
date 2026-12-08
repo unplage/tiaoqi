@@ -534,16 +534,20 @@ input[type="range"]::-moz-range-track { height: 4px; border-radius: 999px; backg
 input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border: 0; border-radius: 50%; background: #fff; box-shadow: 0 0 0 4px rgba(79,140,255,.25); }
 
 /* ------------------------------ 歌词 ------------------------------ */
-/* 歌词层停在播放器上方，保证播放中仍可暂停/切歌 */
+/* 歌词层停在播放器上方，保证播放中仍可暂停/切歌；
+   overflow 裁剪 .lyrics-bg 的 -12% 出血，避免模糊封面盖住播放器 */
 .lyrics-view {
   position: fixed; inset: 0 0 calc(var(--player-h) + env(safe-area-inset-bottom)) 0; z-index: 90; display: grid; place-items: center;
   padding: 24px; background: rgba(4,7,14,.7); backdrop-filter: blur(18px);
   opacity: 0; pointer-events: none; transition: opacity .25s ease;
+  overflow: hidden;
 }
 .lyrics-view.show { opacity: 1; pointer-events: auto; }
+/* 纯装饰层：不拦截点击（否则会挡住播放器按钮与"点背景关闭"） */
 .lyrics-bg {
   position: absolute; inset: -12%; background-size: cover; background-position: center;
   filter: blur(80px) saturate(1.4); opacity: .38; transform: scale(1.1);
+  pointer-events: none;
 }
 .lyrics-panel {
   position: relative; width: min(760px, 100%); height: min(86vh, 900px); max-height: calc(100% - 8px);

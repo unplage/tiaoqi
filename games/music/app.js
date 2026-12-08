@@ -1,4 +1,10 @@
-import { PLATFORMS, ENABLED_KEYS, aggregateSearch, searchPlaylists, fetchPlaylistSongs, searchKgMore, KG_PAGE_SIZE, KG_MAX_PAGE, PLAYLIST_PAGE_SIZE, PLAYLIST_MAX_PAGE } from './search.js';
+import {
+  PLATFORMS, ENABLED_KEYS, aggregateSearch, searchPlaylists, fetchPlaylistSongs,
+  searchKgMore, searchTxPage, searchWyPage, searchAudiusPage, searchMgMore,
+  KG_PAGE_SIZE, KG_MAX_PAGE, TX_PAGE_SIZE, WY_PAGE_SIZE, AUDIUS_PAGE_SIZE,
+  TX_MAX_PAGE, WY_MAX_PAGE, MG_MAX_PAGE, AUDIUS_MAX_OFFSET,
+  PLAYLIST_PAGE_SIZE, PLAYLIST_MAX_PAGE,
+} from './search.js';
 import { LXSourceRuntime, loadStoredSources, saveStoredSources, makeSourceRecord } from './source-runtime.js';
 import { fetchLyrics, parseLrc, alignTranslation, lyricCache, setLyric } from './lyrics.js';
 import { getCachedTrack, getAllCachedTracks, putCachedTrack, deleteCachedTrack, countCachedTracks } from './cache-store.js';
@@ -145,6 +151,15 @@ const state = {
   searchTotals: {},
   kgPagesLoaded: 0,
   loadingMore: false,
+  // 各源分页游标与状态（与 search.js pageInfo 对应）
+  txPagesLoaded: 0,
+  wyPagesLoaded: 0,
+  mgPagesLoaded: 0,
+  audiusOffset: 0,
+  txHasMore: false,
+  wyHasMore: false,
+  mgHasMore: false,
+  audiusHasMore: false,
   resultView: localStorage.getItem(LS.resultView) === 'list' ? 'list' : 'grid',
   queue: [],
   current: null,
@@ -1207,6 +1222,14 @@ async function doSongSearch() {
   state.searchKeys = keys;
   state.searchTotals = {};
   state.kgPagesLoaded = 0;
+  state.txPagesLoaded = 0;
+  state.wyPagesLoaded = 0;
+  state.mgPagesLoaded = 0;
+  state.audiusOffset = 0;
+  state.txHasMore = false;
+  state.wyHasMore = false;
+  state.mgHasMore = false;
+  state.audiusHasMore = false;
   state.loadingMore = false;
   renderFilters();
   renderResults();
@@ -1218,6 +1241,14 @@ async function doSongSearch() {
     state.searchErrors = errors;
     state.searchTotals = totals || {};
     state.kgPagesLoaded = pageInfo?.kgPages || 0;
+    state.txPagesLoaded = pageInfo?.txPage || 0;
+    state.wyPagesLoaded = pageInfo?.wyPage || 0;
+    state.mgPagesLoaded = pageInfo?.mgPage || 0;
+    state.audiusOffset = pageInfo?.audiusOffset || 0;
+    state.txHasMore = !!pageInfo?.txHasMore;
+    state.wyHasMore = !!pageInfo?.wyHasMore;
+    state.mgHasMore = !!pageInfo?.mgHasMore;
+    state.audiusHasMore = !!pageInfo?.audiusHasMore;
     const errText = errors.length ? ' · ' + errors.map((e) => platform(e.source).name + '失败').join('、') : '';
     $('#result-status').textContent = items.length
       ? buildSongStatus()
@@ -1264,30 +1295,116 @@ function kgHasMore() {
   return state.kgPagesLoaded * KG_PAGE_SIZE < total && state.kgPagesLoaded < KG_MAX_PAGE;
 }
 
+/** 通用前置：搜索词包含该源 + 未被结果过滤器排除 */
+function sourceCanMore(key) {
+  if (!state.searchKeys.includes(key) || !state.searchQuery) return false;
+  if (state.resultFilter !== 'all' && state.resultFilter !== key) return false;
+  return true;
+}
+function txCanMore() {
+  return sourceCanMore('tx') && state.txHasMore && state.txPagesLoaded < TX_MAX_PAGE;
+}
+function wyCanMore() {
+  return sourceCanMore('wy') && state.wyHasMore && state.wyPagesLoaded < WY_MAX_PAGE;
+}
+function mgCanMore() {
+  return sourceCanMore('mg') && state.mgHasMore && state.mgPagesLoaded < MG_MAX_PAGE;
+}
+function audiusCanMore() {
+  return sourceCanMore('audius') && state.audiusHasMore && state.audiusOffset < AUDIUS_MAX_OFFSET;
+}
+function anyCanMore() {
+  return kgHasMore() || txCanMore() || wyCanMore() || mgCanMore() || audiusCanMore();
+}
+
 async function loadMoreResults() {
   if (state.loadingMore || state.searching) return;
-  if (state.searchMode !== 'songs' || !kgHasMore()) return;
+  if (state.searchMode !== 'songs' || !anyCanMore()) return;
   const token = state.searchToken;
   state.loadingMore = true;
   renderResults();
-  try {
-    const from = state.kgPagesLoaded + 1;
-    const pages = Math.min(KG_MORE_PAGES, KG_MAX_PAGE - state.kgPagesLoaded);
-    const { items, total, errors } = await searchKgMore(state.searchQuery, from, pages);
-    if (token !== state.searchToken || state.searchMode !== 'songs') return;
-    state.kgPagesLoaded += pages;
-    if (total) state.searchTotals.kg = total;
+
+  const alive = () => token === state.searchToken && state.searchMode === 'songs';
+  const mergeItems = (items) => {
     const seen = new Set(state.results.map((r) => r.key));
     for (const it of items) {
-      if (!seen.has(it.key)) { seen.add(it.key); state.results.push(it); }
+      if (!it.key || seen.has(it.key)) continue;
+      seen.add(it.key);
+      state.results.push(it);
     }
-    if (errors?.length) state.searchErrors.push(...errors);
+  };
+
+  // 并行路：kg / tx / wy / audius；mg 串行路内部自带间隔（限流敏感）
+  const tasks = [];
+  if (kgHasMore()) {
+    tasks.push((async () => {
+      const from = state.kgPagesLoaded + 1;
+      const pages = Math.min(KG_MORE_PAGES, KG_MAX_PAGE - state.kgPagesLoaded);
+      const { items, total, errors } = await searchKgMore(state.searchQuery, from, pages);
+      if (!alive()) return;
+      state.kgPagesLoaded += pages;
+      if (total) state.searchTotals.kg = total;
+      mergeItems(items);
+      if (errors?.length) state.searchErrors.push(...errors);
+    })());
+  }
+  if (txCanMore()) {
+    tasks.push((async () => {
+      const page = state.txPagesLoaded + 1;
+      const r = await searchTxPage(state.searchQuery, page);
+      if (!alive()) return;
+      state.txPagesLoaded = page;
+      state.txHasMore = r.hasMore && page < TX_MAX_PAGE;
+      mergeItems(r.items);
+    })());
+  }
+  if (wyCanMore()) {
+    tasks.push((async () => {
+      const page = state.wyPagesLoaded + 1;
+      const r = await searchWyPage(state.searchQuery, page);
+      if (!alive()) return;
+      state.wyPagesLoaded = page;
+      state.wyHasMore = r.hasMore && page < WY_MAX_PAGE;
+      mergeItems(r.items);
+    })());
+  }
+  if (audiusCanMore()) {
+    tasks.push((async () => {
+      const offset = state.audiusOffset;
+      const r = await searchAudiusPage(state.searchQuery, offset);
+      if (!alive()) return;
+      state.audiusOffset = offset + r.items.length;
+      state.audiusHasMore = r.hasMore && state.audiusOffset < AUDIUS_MAX_OFFSET;
+      mergeItems(r.items);
+    })());
+  }
+  if (mgCanMore()) {
+    tasks.push((async () => {
+      const from = state.mgPagesLoaded + 1;
+      const count = Math.min(3, MG_MAX_PAGE - state.mgPagesLoaded);
+      const r = await searchMgMore(state.searchQuery, from, count);
+      if (!alive()) return;
+      state.mgPagesLoaded += r.pagesLoaded || 0;
+      state.mgHasMore = r.hasMore && state.mgPagesLoaded < MG_MAX_PAGE;
+      mergeItems(r.items);
+      if (r.errors?.length) state.searchErrors.push(...r.errors);
+    })());
+  }
+
+  try {
+    const settled = await Promise.allSettled(tasks);
+    if (!alive()) return;
+    const failed = settled
+      .filter((s) => s.status === 'rejected')
+      .map((s) => s.reason?.message || String(s.reason));
+    if (failed.length) {
+      toast('加载更多部分失败：' + failed.slice(0, 2).join('；'), 'error');
+      failed.forEach((m) => console.warn('[loadMore]', m));
+    }
     $('#result-status').textContent = buildSongStatus();
     renderFilters();
-  } catch (e) {
-    if (token === state.searchToken) toast('加载更多失败：' + (e?.message || e), 'error');
   } finally {
-    if (token === state.searchToken && state.searchMode === 'songs') {
+    if (alive()) {
       state.loadingMore = false;
       renderResults();
     }
@@ -1362,13 +1479,20 @@ function renderResults() {
 }
 
 function renderLoadMore(shown) {
-  if (!kgHasMore()) return '';
-  const total = Number(state.searchTotals?.kg) || 0;
+  if (!anyCanMore()) return '';
+  const hints = [];
+  if (kgHasMore()) {
+    const total = Number(state.searchTotals?.kg) || 0;
+    if (total > 0) hints.push('酷狗共 ' + total + ' 首');
+  }
+  const moreCount = [txCanMore(), wyCanMore(), mgCanMore(), audiusCanMore()].filter(Boolean).length;
+  if (moreCount) hints.push(moreCount + ' 个平台还有更多');
   return '<div class="load-more-bar">' +
     '<button class="ghost-btn load-more-btn" data-load-more' + (state.loadingMore ? ' disabled' : '') + '>' +
       (state.loadingMore ? '加载中…' : '加载更多结果') +
     '</button>' +
-    '<span class="load-more-hint">已显示 ' + shown + ' 首 · 酷狗共 ' + total + ' 首</span>' +
+    '<span class="load-more-hint">已显示 ' + shown + ' 首' +
+      (hints.length ? ' · ' + hints.join(' · ') : '') + '</span>' +
   '</div>';
 }
 
@@ -2118,6 +2242,14 @@ function setSearchMode(mode) {
   state.searchKeys = [];
   state.searchTotals = {};
   state.kgPagesLoaded = 0;
+  state.txPagesLoaded = 0;
+  state.wyPagesLoaded = 0;
+  state.mgPagesLoaded = 0;
+  state.audiusOffset = 0;
+  state.txHasMore = false;
+  state.wyHasMore = false;
+  state.mgHasMore = false;
+  state.audiusHasMore = false;
   state.loadingMore = false;
   updateSearchModeUI();
   const q = $('#search-input').value.trim();
