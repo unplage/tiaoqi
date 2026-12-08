@@ -800,13 +800,27 @@ function updateLyricsActive(force = false) {
   const list = $('#lyrics-list');
   $$('.lyric-line', list).forEach((el) => el.classList.toggle('active', Number(el.dataset.idx) === idx));
   const active = list.querySelector('.lyric-line.active');
-  if (active && $('#lyrics-view').classList.contains('show') && typeof active.scrollIntoView === 'function') {
-    active.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  // 只滚歌词列表本身：scrollIntoView 会连带滚动 overflow:hidden 的祖先（歌词层/面板），
+  // 导致头部被顶出、底部露出与播放器之间的空隙
+  if (active && $('#lyrics-view').classList.contains('show')) {
+    const listRect = list.getBoundingClientRect();
+    const lineRect = active.getBoundingClientRect();
+    const delta = (lineRect.top - listRect.top) - (list.clientHeight - lineRect.height) / 2;
+    if (Math.abs(delta) > 1) {
+      if (typeof list.scrollTo === 'function') list.scrollTo({ top: list.scrollTop + delta, behavior: 'smooth' });
+      else list.scrollTop += delta;
+    }
   }
 }
 
 function openLyrics() {
   openLayer($('#lyrics-view'));
+  // 防御：若之前 scrollIntoView/焦点滚动把面板或歌词层顶偏，打开时复位
+  const view = $('#lyrics-view');
+  view.scrollTop = 0;
+  view.scrollLeft = 0;
+  const panel = view.querySelector('.lyrics-panel');
+  if (panel) { panel.scrollTop = 0; panel.scrollLeft = 0; }
   if (state.current) loadLyrics(state.current);
   else renderLyrics();
 }
@@ -2961,10 +2975,26 @@ function renderPlatformChips() {
   }).join('');
 }
 
+/** 用播放器实测高度覆盖 --player-h，消除歌词层/toast 与播放器顶边的空隙或遮挡 */
+function syncPlayerHeightVar() {
+  const el = document.querySelector('.player');
+  if (!el || typeof getComputedStyle !== 'function') return;
+  const h = el.getBoundingClientRect().height;
+  if (!(h > 0)) return;
+  document.documentElement.style.setProperty('--player-h', Math.ceil(h) + 'px');
+}
+
 function init() {
   audio = $('#audio');
   bindAudio();
   bindEvents();
+  syncPlayerHeightVar();
+  if (typeof ResizeObserver === 'function') {
+    const ro = new ResizeObserver(() => syncPlayerHeightVar());
+    ro.observe(document.querySelector('.player'));
+  } else {
+    window.addEventListener('resize', syncPlayerHeightVar);
+  }
   $('#btn-play').innerHTML = ICONS.play;
   $('#btn-prev').innerHTML = ICONS.prev;
   $('#btn-next').innerHTML = ICONS.next;
