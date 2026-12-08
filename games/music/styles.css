@@ -584,7 +584,11 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border: 0; bo
   flex: 1; min-height: 0; overflow-y: auto; padding: 34px 26px 46vh;
   display: flex; flex-direction: column; gap: 8px; scroll-behavior: smooth;
   mask-image: linear-gradient(180deg, transparent 0, #000 8%, #000 88%, transparent 100%);
+  /* 隐藏滚动条（触摸拖动/自动居中仍可用），避免右侧滑块挤出视觉缝隙 */
+  scrollbar-width: none;
+  -ms-overflow-style: none;
 }
+.lyrics-list::-webkit-scrollbar { width: 0; height: 0; display: none; }
 .lyric-line {
   all: unset; display: block; width: 100%; padding: 7px 12px; border-radius: 12px;
   text-align: center; cursor: pointer;
