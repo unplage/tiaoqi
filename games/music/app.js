@@ -7,7 +7,10 @@ import {
 } from './search.js';
 import { LXSourceRuntime, loadStoredSources, saveStoredSources, makeSourceRecord } from './source-runtime.js';
 import { fetchLyrics, parseLrc, alignTranslation, lyricCache, setLyric } from './lyrics.js';
-import { getCachedTrack, getAllCachedTracks, putCachedTrack, deleteCachedTrack, countCachedTracks } from './cache-store.js';
+import {
+  getCachedTrack, hasCachedTrack, getCacheMetaList, getCacheBudget,
+  putCachedTrack, deleteCachedTrack, countCachedTracks,
+} from './cache-store.js';
 
 /* ------------------------------- 常量 ------------------------------- */
 const LS = {
@@ -22,11 +25,12 @@ const LS = {
   playMode: 'lxpwa.playMode',
 };
 const MAX_CACHE_BYTES = 150 * 1024 * 1024;
-const MAX_TOTAL_CACHE_BYTES = 500 * 1024 * 1024;
 const KG_INITIAL_PAGES = 4;
 const KG_MORE_PAGES = 3;
 const PLAYLIST_INITIAL_PAGES = 2;
 const PLAYLIST_MORE_PAGES = 2;
+/* 分片渲染：首屏条数与每次追加条数（配合 IntersectionObserver 滚动哨兵） */
+const RENDER_PAGE_SIZE = 60;
 const QUALITY_LABEL = { '128k': '标准 128K', '320k': '高清 320K', flac: '无损 FLAC', hires: 'Hi-Res' };
 const QUALITY_ORDER = { '128k': ['128k', '320k', 'flac'], '320k': ['320k', '128k', 'flac'], flac: ['flac', '320k', '128k'], hires: ['hires', 'flac', '320k', '128k'] };
 const QUALITY_RANK = { '128k': 1, '320k': 2, flac: 3, hires: 4 };
@@ -90,6 +94,44 @@ export function toast(message, type = 'info', ms = 3200) {
     el.classList.remove('show');
     setTimeout(() => el.remove(), 250);
   }, ms);
+}
+
+/* --------------------------- 分片渲染（滚动哨兵） ---------------------------
+ * 结果/歌单详情/缓存库先只渲染首屏 RENDER_PAGE_SIZE 条，
+ * 滚动到哨兵附近再追加，避免一次性 innerHTML 上千条导致卡顿。
+ * 无 IntersectionObserver 时退回全量渲染。 */
+const HAS_IO = typeof IntersectionObserver === 'function';
+
+function sentinelHtml(kind) {
+  return '<div class="render-sentinel" data-sentinel="' + kind + '" aria-hidden="true"></div>';
+}
+
+let renderIO = null;
+function ensureRenderIO() {
+  if (renderIO) return renderIO;
+  renderIO = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      const kind = entry.target?.dataset?.sentinel;
+      if (kind === 'results') {
+        state.resultLimit += RENDER_PAGE_SIZE;
+        renderResults();
+      } else if (kind === 'pd') {
+        state.pdLimit += RENDER_PAGE_SIZE;
+        renderPlaylistDetail();
+      } else if (kind === 'cache') {
+        state.cacheLimit += RENDER_PAGE_SIZE;
+        renderCacheList();
+      }
+    }
+  }, { rootMargin: '900px 0px' });
+  return renderIO;
+}
+
+function observeSentinel(root) {
+  if (!HAS_IO || !root) return;
+  const el = root.querySelector?.('.render-sentinel');
+  if (el) ensureRenderIO().observe(el);
 }
 
 /* --------------------------- 浮层（弹窗/抽屉/歌词）管理 --------------------------- */
@@ -201,6 +243,14 @@ const state = {
   pendingSong: null,
   openPlaylist: null,
   publicPlaylistCache: new Map(),
+  /* 分片渲染进度 */
+  resultLimit: RENDER_PAGE_SIZE,
+  pdLimit: RENDER_PAGE_SIZE,
+  pdRenderedKey: '',
+  cacheLimit: RENDER_PAGE_SIZE,
+  /* 离线歌单同步 */
+  syncing: false,
+  syncToken: 0,
 };
 
 let audio = null;
@@ -1024,6 +1074,68 @@ async function resolveBestUrl(item) {
   throw new Error('所有音乐源均失效：' + formatPlayErrors(errors));
 }
 
+/**
+ * 下载音频并写入缓存（不负责导出文件；单曲下载上限见 fetchBlobWithProgress）。
+ * 封面并行下载，按文件头校正格式/音质，写入前执行 LRU 预算淘汰。
+ * @param {object} item 歌曲元数据
+ * @param {string} url 已解析（并升级过 https）的播放地址
+ * @param {{quality?:string, via?:string, onProgress?:(loaded:number,total:number)=>void}} opts
+ * @returns {Promise<{rec:object, put:object, evicted:number}>}
+ */
+async function storeTrackCache(item, url, opts = {}) {
+  // 封面与音频并行下载（封面失败不影响缓存）
+  const coverPromise = (async () => {
+    if (!item.cover) return null;
+    try {
+      const res = await fetch(item.cover, { credentials: 'omit', mode: 'cors', cache: 'force-cache' });
+      if (!res.ok) return null;
+      const b = await res.blob();
+      if (b.size > 0 && b.size < 2 * 1024 * 1024 && /^image\//.test(b.type || '')) return b;
+    } catch { /* ignore */ }
+    return null;
+  })();
+  const { blob, mime } = await fetchBlobWithProgress(url, opts.onProgress);
+  const coverBlob = await coverPromise;
+  // 按文件头校正真实格式/ MIME / 音质（源常把非 flac 内容标成 flac）
+  const head = await readBlobHead(blob, 16);
+  const fmt = sniffAudioFormat(head);
+  const ext = fmt?.ext || guessExt(url, mime, opts.quality);
+  const finalMime = fmt?.mime || mime || 'application/octet-stream';
+  let quality = opts.quality;
+  if (fmt && fmt.ext !== 'flac' && (quality === 'flac' || quality === 'hires')) {
+    // 请求无损但实际不是 FLAC：按码率估算真实档位，避免缓存库误标「无损」
+    const dur = Number(item.duration) || 0;
+    const kbps = dur > 0 ? Math.round((blob.size * 8) / dur / 1000) : 0;
+    quality = kbps >= 300 ? '320k' : '128k';
+  }
+  const finalBlob = blob.type === finalMime ? blob : new Blob([blob], { type: finalMime });
+  const rec = {
+    key: item.key,
+    name: item.name,
+    singer: item.singer,
+    album: item.album,
+    source: item.source,
+    cover: item.cover,
+    id: item.id,
+    mid: item.mid,
+    songmid: item.songmid,
+    hash: item.hash,
+    duration: item.duration,
+    blob: finalBlob,
+    mime: finalMime,
+    ext,
+    size: finalBlob.size,
+    quality,
+    via: opts.via || '',
+    savedAt: Date.now(),
+  };
+  if (coverBlob) rec.coverBlob = coverBlob;
+  // 总容量预算：超限时按 LRU 淘汰旧缓存
+  const evicted = await enforceCacheBudget(finalBlob.size);
+  const put = await putCachedTrack(rec);
+  return { rec, put, evicted };
+}
+
 async function downloadCurrent() {
   if (state.downloading) return;
   const item = state.current;
@@ -1049,67 +1161,22 @@ async function downloadCurrent() {
     }
     const url = upgradeToHttps(got.url);
     const bar = makeProgressToast('准备缓存…');
-    // 封面与音频并行下载（封面失败不影响缓存）
-    const coverPromise = (async () => {
-      if (!item.cover) return null;
-      try {
-        const res = await fetch(item.cover, { credentials: 'omit', mode: 'cors', cache: 'force-cache' });
-        if (!res.ok) return null;
-        const b = await res.blob();
-        if (b.size > 0 && b.size < 2 * 1024 * 1024 && /^image\//.test(b.type || '')) return b;
-      } catch { /* ignore */ }
-      return null;
-    })();
     try {
-      const { blob, mime } = await fetchBlobWithProgress(url, (loaded, total) => {
-        const pct = total > 0 ? Math.round((loaded / total) * 100) + '% · ' : '';
-        bar.update('缓存中 ' + pct + formatSize(loaded));
-      });
-      const coverBlob = await coverPromise;
-      // 按文件头校正真实格式/ MIME / 音质（源常把非 flac 内容标成 flac）
-      const head = await readBlobHead(blob, 16);
-      const fmt = sniffAudioFormat(head);
-      const ext = fmt?.ext || guessExt(url, mime, got.quality);
-      const finalMime = fmt?.mime || mime || 'application/octet-stream';
-      let quality = got.quality;
-      if (fmt && fmt.ext !== 'flac' && (quality === 'flac' || quality === 'hires')) {
-        // 请求无损但实际不是 FLAC：按码率估算真实档位，避免缓存库误标「无损」
-        const dur = Number(item.duration) || 0;
-        const kbps = dur > 0 ? Math.round((blob.size * 8) / dur / 1000) : 0;
-        quality = kbps >= 300 ? '320k' : '128k';
-      }
-      const finalBlob = blob.type === finalMime ? blob : new Blob([blob], { type: finalMime });
-      const rec = {
-        key: item.key,
-        name: item.name,
-        singer: item.singer,
-        album: item.album,
-        source: item.source,
-        cover: item.cover,
-        id: item.id,
-        mid: item.mid,
-        songmid: item.songmid,
-        hash: item.hash,
-        duration: item.duration,
-        blob: finalBlob,
-        mime: finalMime,
-        ext,
-        size: finalBlob.size,
-        quality,
+      const { rec, put, evicted } = await storeTrackCache(item, url, {
+        quality: got.quality,
         via: got.via,
-        savedAt: Date.now(),
-      };
-      if (coverBlob) rec.coverBlob = coverBlob;
-      // 总容量预算：超限时按 LRU 淘汰旧缓存
-      const evicted = await enforceCacheBudget(finalBlob.size);
+        onProgress: (loaded, total) => {
+          const pct = total > 0 ? Math.round((loaded / total) * 100) + '% · ' : '';
+          bar.update('缓存中 ' + pct + formatSize(loaded));
+        },
+      });
       if (evicted > 0) toast('缓存接近上限，已清理 ' + evicted + ' 首最旧缓存', 'info', 4000);
-      const put = await putCachedTrack(rec);
       await refreshCacheCount();
       if ($('#cache-modal').classList.contains('show')) {
         await loadCacheRecords();
-        renderCacheList();
+        await renderCacheList();
       }
-      saveBlob(finalBlob, cacheFilename(rec));
+      saveBlob(rec.blob, cacheFilename(rec));
       if (put?.persisted) {
         bar.done('已缓存并导出：' + cacheFilename(rec));
       } else {
@@ -1137,13 +1204,74 @@ async function downloadCurrent() {
   }
 }
 
+/**
+ * 离线歌单同步：按顺序解析并缓存歌单内所有未缓存（或音质不足）的歌曲。
+ * 已缓存的跳过；单曲失败（多为跨域限制）继续下一首；关闭歌单详情即中止。
+ */
+async function syncPlaylistOffline() {
+  const pl = state.openPlaylist;
+  if (!pl?.songs?.length) return;
+  if (state.syncing) { toast('正在同步中，请稍候', 'info'); return; }
+  state.syncing = true;
+  const token = ++state.syncToken;
+  const total = pl.songs.length;
+  let added = 0;
+  let failed = 0;
+  let done = 0;
+  const setStatus = (msg) => {
+    if (token !== state.syncToken || state.openPlaylist?.key !== pl.key) return;
+    const el = $('#pd-status');
+    if (el) el.textContent = msg;
+  };
+  const renderBtn = () => {
+    const btn = $('#pd-sync');
+    if (!btn) return;
+    btn.disabled = !!state.syncing;
+    btn.textContent = state.syncing ? '同步中…' : '离线同步';
+  };
+  renderBtn();
+  try {
+    for (const song of pl.songs) {
+      if (token !== state.syncToken || state.openPlaylist?.key !== pl.key) break;
+      done++;
+      setStatus('离线同步 ' + done + '/' + total + '…');
+      try {
+        const existing = await getCachedTrack(song.key);
+        if (existing?.blob && cacheQualityOk(existing, state.quality)) continue;
+        const got = await resolveBestUrl(song);
+        const url = upgradeToHttps(got.url);
+        const { put } = await storeTrackCache(song, url, { quality: got.quality, via: got.via });
+        if (put?.persisted) added++;
+        else failed++;
+      } catch {
+        failed++;
+      }
+      setStatus('离线同步 ' + done + '/' + total + '（新增 ' + added + ' · 失败 ' + failed + '）');
+    }
+    if (token === state.syncToken && state.openPlaylist?.key === pl.key) {
+      const parts = ['已离线同步 ' + added + ' 首'];
+      if (failed) parts.push(failed + ' 首失败（多为音源跨域限制）');
+      toast(parts.join('，'), failed ? 'warn' : 'success', 5000);
+      await refreshCacheCount();
+      refreshDownloadButton();
+      if ($('#cache-modal').classList.contains('show')) {
+        await loadCacheRecords();
+        await renderCacheList();
+      }
+    }
+  } finally {
+    state.syncing = false;
+    if (state.openPlaylist) renderPlaylistDetail();
+  }
+}
+
 async function refreshDownloadButton() {
   const btn = $('#btn-download');
   if (!btn) return;
   const item = state.current;
   let cached = false;
   if (item) {
-    try { cached = !!(await getCachedTrack(item.key)); } catch { cached = false; }
+    try { cached = await hasCachedTrack(item.key); } catch { cached = false; }
   }
   btn.classList.toggle('cached', cached);
   btn.disabled = !!state.downloading;
@@ -1158,33 +1286,40 @@ async function refreshCacheCount() {
   } catch { /* ignore */ }
 }
 
-/** 载入完整缓存记录（含 blob，供缓存库弹窗使用） */
+/** 载入缓存元数据（不含音频 blob，供缓存库弹窗渲染；播放/导出时再按需读 blob） */
 async function loadCacheRecords() {
   try {
-    const records = await getAllCachedTracks();
+    const records = await getCacheMetaList();
     records.sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
     state.cacheRecords = records;
   } catch {
     state.cacheRecords = [];
   }
+  state.cacheLimit = RENDER_PAGE_SIZE;
   return state.cacheRecords;
 }
 
 /**
- * 缓存总容量预算（LRU）：超预算时按 savedAt 从旧到新淘汰，
- * 保证新缓存写入后总量不超过 MAX_TOTAL_CACHE_BYTES。
+ * 缓存总容量预算（LRU）：超预算时按 savedAt 从旧到新淘汰。
+ * 只读元数据索引（不加载任何音频 blob），预算按浏览器配额动态计算。
  * @returns {Promise<number>} 被淘汰的条数
  */
 async function enforceCacheBudget(incomingSize) {
-  const records = await getAllCachedTracks();
-  let total = records.reduce((n, r) => n + (Number(r.size) || r.blob?.size || 0), 0);
-  if (total + incomingSize <= MAX_TOTAL_CACHE_BYTES) return 0;
+  let records = [];
+  let maxBytes = 500 * 1024 * 1024;
+  try {
+    [records, maxBytes] = await Promise.all([getCacheMetaList(), getCacheBudget()]);
+  } catch {
+    return 0;
+  }
+  let total = records.reduce((n, r) => n + (Number(r.size) || 0), 0);
+  if (total + incomingSize <= maxBytes) return 0;
   records.sort((a, b) => (a.savedAt || 0) - (b.savedAt || 0));
   let evicted = 0;
   for (const rec of records) {
-    if (total + incomingSize <= MAX_TOTAL_CACHE_BYTES) break;
+    if (total + incomingSize <= maxBytes) break;
     await deleteCachedTrack(rec.key);
-    total -= Number(rec.size) || rec.blob?.size || 0;
+    total -= Number(rec.size) || 0;
     evicted++;
   }
   return evicted;
@@ -1199,22 +1334,25 @@ function revokeCacheCoverUrls() {
   cacheCoverUrls = [];
 }
 
-function renderCacheList() {
+async function renderCacheList() {
   const list = $('#cache-list');
   const records = state.cacheRecords;
   const sub = $('#cache-sub');
   revokeCacheCoverUrls();
-  const totalSize = records.reduce((n, r) => n + (Number(r.size) || r.blob?.size || 0), 0);
+  let maxBytes = 500 * 1024 * 1024;
+  try { maxBytes = await getCacheBudget(); } catch { /* use default */ }
+  const totalSize = records.reduce((n, r) => n + (Number(r.size) || 0), 0);
   if (sub) {
     sub.textContent = '已缓存 ' + records.length + ' 首 · ' + formatSize(totalSize) +
-      ' / ' + Math.round(MAX_TOTAL_CACHE_BYTES / 1024 / 1024) + 'MB' +
+      ' / ' + Math.round(maxBytes / 1024 / 1024) + 'MB' +
       (records.length ? ' · 可离线播放' : '');
   }
   if (!records.length) {
-    list.innerHTML = '<div class="cache-empty">还没有缓存。<br>播放歌曲后点播放器的「下载」按钮，即可缓存到本地并导出文件。</div>';
+    list.innerHTML = '<div class="cache-empty">还没有缓存。<br>播放歌曲后点播放器的「下载」按钮，或在歌单详情里点「离线同步」，即可缓存到本地并导出文件。</div>';
     return;
   }
-  list.innerHTML = records.map((rec) => {
+  const shown = records.slice(0, state.cacheLimit);
+  list.innerHTML = shown.map((rec) => {
     const p = platform(rec.source);
     // 优先用缓存的封面数据（离线可用），其次才是远程 URL
     let coverUrl = '';
@@ -1240,7 +1378,8 @@ function renderCacheList() {
         '<button class="icon-btn danger" data-act="delete" title="删除">' + ICONS.trash + '</button>' +
       '</div>' +
     '</div>';
-  }).join('');
+  }).join('') + (records.length > shown.length ? sentinelHtml('cache') : '');
+  observeSentinel(list);
 }
 
 async function openCacheModal() {
@@ -1248,34 +1387,38 @@ async function openCacheModal() {
   $('#cache-list').innerHTML = '<div class="cache-empty">读取缓存中…</div>';
   await loadCacheRecords();
   refreshCacheCount();
-  renderCacheList();
+  await renderCacheList();
 }
 
 let playerCoverUrl = '';
 
-function playCacheRecord(rec) {
-  if (!rec?.blob) { toast('缓存文件不可用', 'warn'); return; }
+/** 播放缓存记录：列表里只有元数据，播放前按需读取音频 blob（OPFS/IndexedDB） */
+async function playCacheRecord(rec) {
+  if (!rec?.key) { toast('缓存记录无效', 'warn'); return; }
+  let full = null;
+  try { full = await getCachedTrack(rec.key); } catch { full = null; }
+  if (!full?.blob) { toast('缓存文件不可用（可能已被清理），改为在线播放', 'warn'); closeLayer($('#cache-modal')); return; }
   if (playerCoverUrl) {
     try { URL.revokeObjectURL(playerCoverUrl); } catch { /* ignore */ }
     playerCoverUrl = '';
   }
   const item = {
-    key: rec.key,
-    source: rec.source,
-    name: rec.name,
-    singer: rec.singer,
-    album: rec.album,
-    cover: rec.cover,
-    id: rec.id,
-    mid: rec.mid,
-    songmid: rec.songmid,
-    hash: rec.hash,
-    duration: rec.duration,
+    key: full.key,
+    source: full.source,
+    name: full.name,
+    singer: full.singer,
+    album: full.album,
+    cover: full.cover,
+    id: full.id,
+    mid: full.mid,
+    songmid: full.songmid,
+    hash: full.hash,
+    duration: full.duration,
   };
   // 离线封面：优先用缓存的封面数据（stripItem 会剔除，不入队列/歌单）
-  if (rec.coverBlob && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+  if (full.coverBlob && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
     try {
-      playerCoverUrl = URL.createObjectURL(rec.coverBlob);
+      playerCoverUrl = URL.createObjectURL(full.coverBlob);
       item.coverOffline = playerCoverUrl;
     } catch { /* ignore */ }
   }
@@ -1320,6 +1463,7 @@ async function doSongSearch() {
   state.searching = true;
   state.searched = true;
   state.resultFilter = 'all';
+  state.resultLimit = RENDER_PAGE_SIZE;
   state.searchQuery = q;
   state.searchKeys = keys;
   state.searchTotals = {};
@@ -1556,7 +1700,9 @@ function renderResults() {
       '</div>';
     return;
   }
-  box.innerHTML = rows.map((r) => {
+  const cap = HAS_IO ? state.resultLimit : rows.length;
+  const shown = rows.slice(0, cap);
+  box.innerHTML = shown.map((r) => {
     const p = platform(r.source);
     const loading = state.loadingKeys.has(r.key);
     const cover = r.cover
@@ -1577,7 +1723,10 @@ function renderResults() {
       '<button class="card-fav" data-act="fav" title="加入歌单">' + ICONS.heart + '</button>' +
       '<button class="card-add" data-act="add" title="加入队列">' + ICONS.plus + '</button>' +
     '</article>';
-  }).join('') + renderLoadMore(rows.length);
+  }).join('') +
+    (rows.length > shown.length ? sentinelHtml('results') : '') +
+    renderLoadMore(shown.length);
+  observeSentinel(box);
 }
 
 function renderLoadMore(shown) {
@@ -1971,6 +2120,7 @@ async function loadPublicPlaylistSongs(pl) {
 }
 
 function closePlaylistDetail() {
+  state.syncToken++; // 中止进行中的离线同步
   closeLayer($('#playlist-detail-modal'));
   state.openPlaylist = null;
 }
@@ -1978,6 +2128,11 @@ function closePlaylistDetail() {
 function renderPlaylistDetail() {
   const pl = state.openPlaylist;
   if (!pl) return;
+  // 切换歌单时重置分片渲染进度
+  if (state.pdRenderedKey !== pl.key) {
+    state.pdRenderedKey = pl.key;
+    state.pdLimit = RENDER_PAGE_SIZE;
+  }
   const cover = $('#pd-cover');
   if (cover) {
     if (pl.cover) {
@@ -2006,6 +2161,12 @@ function renderPlaylistDetail() {
   const canPlay = !pl.loading && !pl.error && pl.songs.length > 0;
   $('#pd-play-all').disabled = !canPlay;
   $('#pd-queue-all').disabled = !canPlay;
+  const syncBtn = $('#pd-sync');
+  if (syncBtn) {
+    syncBtn.disabled = !canPlay || state.syncing;
+    syncBtn.textContent = state.syncing ? '同步中…' : '离线同步';
+    syncBtn.title = state.syncing ? '正在把歌单歌曲写入本地缓存' : '把歌单里未缓存的歌曲批量缓存到本地（离线可听）';
+  }
 
   const list = $('#pd-list');
   if (pl.loading) {
@@ -2023,7 +2184,9 @@ function renderPlaylistDetail() {
       '</div>';
     return;
   }
-  list.innerHTML = pl.songs.map((song, i) => {
+  const cap = HAS_IO ? state.pdLimit : pl.songs.length;
+  const shownSongs = pl.songs.slice(0, cap);
+  list.innerHTML = shownSongs.map((song, i) => {
     const p = platform(song.source);
     const active = state.current?.key === song.key;
     return '<div class="pd-item' + (active ? ' active' : '') + '" data-song-key="' + esc(song.key) + '" style="--tint:' + p.color + '">' +
@@ -2044,7 +2207,8 @@ function renderPlaylistDetail() {
         (pl.kind === 'local' ? '<button class="icon-btn danger" data-act="remove" title="从歌单移除">' + ICONS.trash + '</button>' : '') +
       '</div>' +
     '</div>';
-  }).join('');
+  }).join('') + (pl.songs.length > shownSongs.length ? sentinelHtml('pd') : '');
+  observeSentinel(list);
 }
 
 function addManyToQueue(items) {
@@ -2177,6 +2341,8 @@ function renderPlaylistResults() {
       '</div>';
     return;
   }
+  const cap = HAS_IO ? state.resultLimit : rows.length;
+  const shown = rows.slice(0, cap);
   const pubShown = state.playlistResults.filter((r) => r.kind === 'public').length;
   const totalPub = Number(state.playlistTotals?.kg) || 0;
   const more = playlistHasMore()
@@ -2186,7 +2352,7 @@ function renderPlaylistResults() {
         '<span class="load-more-hint">已显示 ' + pubShown + ' 个 · 酷狗共 ' + totalPub + ' 个</span>' +
       '</div>'
     : '';
-  box.innerHTML = rows.map((p) => {
+  box.innerHTML = shown.map((p) => {
     const pl = platform(p.source);
     const cover = p.cover
       ? '<img src="' + esc(p.cover) + '" alt="" loading="lazy" onerror="this.remove();this.parentElement.classList.add(\'noimg\')">'
@@ -2198,12 +2364,15 @@ function renderPlaylistResults() {
         '<span class="pl-badge">' + (p.kind === 'local' ? '我的歌单' : esc(pl.name)) + '</span>' +
         (p.playCount ? '<span class="pl-play-count">▶ ' + formatCount(p.playCount) + '</span>' : '') +
       '</div>' +
-      '<div class="pl-body">' +
+        '<div class="pl-body">' +
         '<div class="pl-name">' + esc(p.name) + '</div>' +
         '<div class="pl-sub">' + esc(p.creator || '未知创建者') + ' · ' + (p.trackCount || 0) + ' 首</div>' +
       '</div>' +
     '</article>';
-  }).join('') + more;
+  }).join('') +
+    (rows.length > shown.length ? sentinelHtml('results') : '') +
+    more;
+  observeSentinel(box);
 }
 
 async function doPlaylistSearch() {
@@ -2211,6 +2380,7 @@ async function doPlaylistSearch() {
   const token = ++state.playlistSearchToken;
   state.searched = true;
   state.playlistFilter = 'all';
+  state.resultLimit = RENDER_PAGE_SIZE;
   state.playlistErrors = [];
   state.playlistQuery = q;
   state.playlistTotals = {};
@@ -2331,6 +2501,7 @@ function setSearchMode(mode) {
   state.playlistSearching = false;
   state.resultFilter = 'all';
   state.playlistFilter = 'all';
+  state.resultLimit = RENDER_PAGE_SIZE;
   state.searched = false;
   state.results = [];
   state.playlistResults = [];
@@ -2499,6 +2670,7 @@ function bindEvents() {
       const chip = e.target.closest('[data-pl-filter]');
       if (!chip) return;
       state.playlistFilter = chip.dataset.plFilter;
+      state.resultLimit = RENDER_PAGE_SIZE;
       renderFilters();
       renderResults();
       return;
@@ -2506,6 +2678,7 @@ function bindEvents() {
     const btn = e.target.closest('[data-filter]');
     if (!btn) return;
     state.resultFilter = btn.dataset.filter;
+    state.resultLimit = RENDER_PAGE_SIZE;
     renderFilters();
     renderResults();
   });
@@ -2597,7 +2770,10 @@ function bindEvents() {
       return;
     }
     if (act === 'save') {
-      saveBlob(rec.blob, cacheFilename(rec));
+      let full = null;
+      try { full = await getCachedTrack(rec.key); } catch { full = null; }
+      if (!full?.blob) { toast('缓存文件不可用', 'warn'); return; }
+      saveBlob(full.blob, cacheFilename(full));
       toast('已导出文件', 'success');
       return;
     }
@@ -2673,6 +2849,7 @@ function bindEvents() {
   $('#pd-queue-all').addEventListener('click', () => {
     if (state.openPlaylist) queuePlaylistSongs(state.openPlaylist.songs);
   });
+  $('#pd-sync')?.addEventListener('click', () => { syncPlaylistOffline().catch(() => {}); });
   $('#pd-list').addEventListener('click', (e) => {
     const row = e.target.closest('[data-song-key]');
     const pl = state.openPlaylist;

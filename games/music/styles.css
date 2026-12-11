@@ -952,3 +952,10 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border: 0; bo
     scroll-behavior: auto !important;
   }
 }
+
+/* --------------------------- 分片渲染哨兵 --------------------------- */
+/* 滚动哨兵：仅用于触发分片追加渲染，不占视觉空间 */
+.render-sentinel { grid-column: 1 / -1; height: 1px; pointer-events: none; }
+
+/* 离线同步进行中：状态行给出进度（由 JS 写入 #pd-status） */
+#pd-sync.syncing { opacity: .7; cursor: progress; }
