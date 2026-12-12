@@ -129,8 +129,22 @@ function parseInterval(text) {
 }
 
 /* ------------------------------ 酷狗 ------------------------------ */
+/* 酷狗 hash 统一小写：搜索接口返回小写、歌单接口返回大写，
+   而绝大多数 LX 源自建 key 时按小写 hash 计算，混用会导致 Bad key */
+function kgHash(value) {
+  return typeof value === 'string' ? value.toLowerCase() : '';
+}
+
+function kgRaw(x) {
+  const raw = { ...x };
+  for (const k of ['hash', 'sqhash', '320hash']) {
+    if (typeof raw[k] === 'string') raw[k] = raw[k].toLowerCase();
+  }
+  return raw;
+}
+
 function mapKgSong(x) {
-  const hash = x.hash || x.sqhash || x['320hash'] || '';
+  const hash = kgHash(x.hash || x.sqhash || x['320hash']);
   return {
     key: 'kg:' + hash,
     source: 'kg',
@@ -139,10 +153,10 @@ function mapKgSong(x) {
     hash,
     name: x.songname || x.filename || '',
     singer: x.singername || '',
-    album: x.album_name || '',
+    album: x.album_name || x.remark || '',
     cover: '',
     duration: Number(x.duration) || 0,
-    raw: x,
+    raw: kgRaw(x),
   };
 }
 
@@ -467,9 +481,10 @@ function parseKgFilename(x) {
 }
 
 function normalizeKgPlaylistSong(x, playlist) {
-  const hash = x.hash || x.sqhash || x['320hash'] || '';
+  const hash = kgHash(x.hash || x.sqhash || x['320hash']);
   if (!hash) return null;
   const { singer, name } = parseKgFilename(x);
+  const album = String(x.album_name || x.remark || '').trim();
   return {
     key: 'kg:' + hash,
     source: 'kg',
@@ -478,10 +493,15 @@ function normalizeKgPlaylistSong(x, playlist) {
     hash,
     name: name || '未知歌曲',
     singer,
-    album: '',
+    album,
     cover: playlist?.cover || '',
     duration: Number(x.duration) || 0,
-    raw: x,
+    raw: kgRaw({
+      ...x,
+      songname: x.songname || name,
+      singername: x.singername || singer,
+      album_name: x.album_name || album,
+    }),
   };
 }
 

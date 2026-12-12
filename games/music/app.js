@@ -27,8 +27,8 @@ const LS = {
 const MAX_CACHE_BYTES = 150 * 1024 * 1024;
 const KG_INITIAL_PAGES = 4;
 const KG_MORE_PAGES = 3;
-const PLAYLIST_INITIAL_PAGES = 2;
-const PLAYLIST_MORE_PAGES = 2;
+const PLAYLIST_INITIAL_PAGES = 4;
+const PLAYLIST_MORE_PAGES = 3;
 /* 分片渲染：首屏条数与每次追加条数（配合 IntersectionObserver 滚动哨兵） */
 const RENDER_PAGE_SIZE = 60;
 const QUALITY_LABEL = { '128k': '标准 128K', '320k': '高清 320K', flac: '无损 FLAC', hires: 'Hi-Res' };
@@ -278,6 +278,7 @@ function pickQuality(available, want) {
 }
 
 function buildMusicInfo(item) {
+  const meta = item.raw || {};
   const info = {
     source: item.source,
     name: item.name,
@@ -287,14 +288,38 @@ function buildMusicInfo(item) {
     albumName: item.album,
     album: item.album,
     interval: item.duration ? formatTime(item.duration) : '',
-    meta: item.raw || {},
+    img: item.cover || '',
+    meta,
   };
-  if (item.hash) info.hash = item.hash;
+  if (item.hash) info.hash = item.source === 'kg' ? String(item.hash).toLowerCase() : item.hash;
   if (item.mid) info.mid = item.mid;
-  if (item.songmid) info.songmid = item.songmid;
-  if (item.id) info.id = item.id;
+  if (item.songmid) info.songmid = item.source === 'kg' ? String(item.songmid).toLowerCase() : item.songmid;
+  if (item.id) info.id = item.source === 'kg' ? String(item.id).toLowerCase() : item.id;
   if (item.source === 'mg') info.copyrightId = item.id;
+  if (item.source === 'kg') {
+    const hash = info.hash || kgMetaHash(meta);
+    if (hash) info.hash = hash;
+    const albumId = meta.album_id ?? meta.albumId;
+    if (albumId !== undefined && albumId !== null && albumId !== '') info.albumId = albumId;
+    const albumAudioId = meta.album_audio_id ?? meta.albumAudioId;
+    if (albumAudioId !== undefined && albumAudioId !== null && albumAudioId !== '') info.albumAudioId = albumAudioId;
+    const types = [];
+    if (hash) types.push({ type: '128k', size: meta.filesize ? String(meta.filesize) : null, hash });
+    const h320 = kgMetaHash(meta, '320hash');
+    if (h320) types.push({ type: '320k', size: meta['320filesize'] ? String(meta['320filesize']) : null, hash: h320 });
+    const hsq = kgMetaHash(meta, 'sqhash');
+    if (hsq) types.push({ type: 'flac', size: meta.sqfilesize ? String(meta.sqfilesize) : null, hash: hsq });
+    if (types.length) {
+      info.types = types;
+      info._types = {};
+      for (const t of types) info._types[t.type] = { size: t.size, hash: t.hash };
+    }
+  }
   return info;
+}
+
+function kgMetaHash(meta, key = 'hash') {
+  return typeof meta?.[key] === 'string' ? meta[key].toLowerCase() : '';
 }
 
 async function prepareSource(rec, item, quality) {
@@ -576,8 +601,28 @@ async function startPlayback(item, token, resumeAt, opts = {}) {
 }
 
 /* ------------------------------- 播放 ------------------------------- */
+/* 歌单/队列持久化只保留解析播放地址所需的源元数据，丢掉体积大的原始响应 */
+const PLAYBACK_META_KEYS = [
+  'hash', 'sqhash', '320hash', 'album_id', 'audio_id', 'album_audio_id',
+  'albumId', 'albumAudioId', 'mixsongid', 'mid', 'media_mid', 'strMediaMid',
+  'album_mid', 'albumMid', 'songid', 'song_id', 'copyrightId', 'contentId',
+  'songname', 'singername', 'album_name', 'filename', 'remark', 'duration',
+  'filesize', 'sqfilesize', '320filesize', 'privilege', 'pay_type', 'extname',
+];
+
+function compactMeta(raw) {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const out = {};
+  for (const k of PLAYBACK_META_KEYS) {
+    if (raw[k] !== undefined && raw[k] !== null) out[k] = raw[k];
+  }
+  return out;
+}
+
 function stripItem(item) {
   const { raw, coverOffline, ...rest } = item;
+  const meta = compactMeta(raw);
+  if (meta && Object.keys(meta).length) rest.raw = meta;
   return rest;
 }
 
@@ -2289,6 +2334,16 @@ function playlistHasMore() {
   return state.playlistPagesLoaded * PLAYLIST_PAGE_SIZE < total && state.playlistPagesLoaded < PLAYLIST_MAX_PAGE;
 }
 
+function countLoadedPlaylistPages(fromPage, pageCount, errors) {
+  const failed = new Set((errors || []).map((e) => e.page));
+  let ok = 0;
+  for (let p = fromPage; p < fromPage + pageCount; p++) {
+    if (failed.has(p)) break;
+    ok++;
+  }
+  return ok;
+}
+
 function buildPlaylistStatus(localCount) {
   const pub = state.playlistResults.filter((r) => r.kind === 'public').length;
   const total = Number(state.playlistTotals?.kg) || 0;
@@ -2402,7 +2457,7 @@ async function doPlaylistSearch() {
   try {
     const res = await searchPlaylists(q, 1, PLAYLIST_INITIAL_PAGES);
     if (token !== state.playlistSearchToken || state.searchMode !== 'playlists') return;
-    state.playlistPagesLoaded = PLAYLIST_INITIAL_PAGES;
+    state.playlistPagesLoaded = countLoadedPlaylistPages(1, PLAYLIST_INITIAL_PAGES, res.errors);
     state.playlistTotals.kg = res.total || 0;
     if (res.errors?.length) state.playlistErrors.push(...res.errors);
     state.playlistResults = [...local, ...res.items];
@@ -2434,7 +2489,7 @@ async function loadMorePlaylists() {
     const pages = Math.min(PLAYLIST_MORE_PAGES, PLAYLIST_MAX_PAGE - state.playlistPagesLoaded);
     const res = await searchPlaylists(state.playlistQuery, from, pages);
     if (token !== state.playlistSearchToken || state.searchMode !== 'playlists') return;
-    state.playlistPagesLoaded += pages;
+    state.playlistPagesLoaded += countLoadedPlaylistPages(from, pages, res.errors);
     if (res.total) state.playlistTotals.kg = res.total;
     const seen = new Set(state.playlistResults.map((r) => r.key));
     for (const it of res.items) {
