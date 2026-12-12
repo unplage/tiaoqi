@@ -55,6 +55,7 @@ const ICONS = {
   source: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M4 5h16v4H4zM4 11h10v3H4zM4 16h7v3H4z"/></svg>',
   queue: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M4 6h16v2H4zM4 11h16v2H4zM4 16h10v2H4z"/></svg>',
   refresh: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 5a7 7 0 0 1 6.7 5h-2.1A5 5 0 0 0 7 12H5a7 7 0 0 1 7-7zm0 14a7 7 0 0 1-6.7-5h2.1A5 5 0 0 0 17 12h2a7 7 0 0 1-7 7z"/></svg>',
+  check: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5l-8-3zm-1 14-4-4 1.4-1.4L11 13.2l5.6-5.6L18 9l-7 7z"/></svg>',
   lyrics: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M4 5h11v2H4zM4 9h11v2H4zM4 13h7v2H4zM18.5 6a2.5 2.5 0 1 0 1.8 4.3V6.2l1.7-.5v2.1l-1.7.5v6.2a2.5 2.5 0 1 1-1.8-2.4zM20 5.5l.5-.15V3.7l-2 .6v2z"/></svg>',
   download: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M11 4h2v8.2l3.1-3.1 1.4 1.4L12 16l-5.5-5.5 1.4-1.4L11 12.2zM5 18h14v2H5z"/></svg>',
   cache: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M4 5h16v3H4zM4 10h16v3H4zM4 15h10v3H4zM17 14v3h-3v2h3v3h2v-3h3v-2h-3v-3z"/></svg>',
@@ -211,6 +212,10 @@ const state = {
   muted: false,
   sources: loadStoredSources(),
   runtimes: new Map(),
+  sourceChecks: new Map(),
+  checkingAllSources: false,
+  checkAllDone: 0,
+  checkAllTotal: 0,
   loadingKeys: new Set(),
   playToken: 0,
   playMode: PLAY_MODES.includes(localStorage.getItem(LS.playMode)) ? localStorage.getItem(LS.playMode) : 'list',
@@ -2591,8 +2596,161 @@ function setSearchMode(mode) {
 }
 
 /* --------------------------- 源管理 UI --------------------------- */
+const SOURCE_TEST_QUERY = '晴天';
+const sourceTestTrackCache = new Map();
+
+function raceTimeout(promise, ms, label) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(label + '超时')), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+async function fetchSourceTestTrack(source) {
+  if (sourceTestTrackCache.has(source)) return sourceTestTrackCache.get(source);
+  const promise = (async () => {
+    if (source === 'kg') return (await searchKgMore(SOURCE_TEST_QUERY, 1, 1)).items[0] || null;
+    if (source === 'tx') return (await searchTxPage(SOURCE_TEST_QUERY, 1)).items[0] || null;
+    if (source === 'wy') return (await searchWyPage(SOURCE_TEST_QUERY, 1)).items[0] || null;
+    if (source === 'mg') return (await searchMgMore(SOURCE_TEST_QUERY, 1, 1)).items[0] || null;
+    return null;
+  })();
+  sourceTestTrackCache.set(source, promise);
+  promise.catch(() => sourceTestTrackCache.delete(source));
+  return promise;
+}
+
+function sourceCheckLevel(message) {
+  const s = String(message || '');
+  if (/收费|付费|购买|专辑|版权|无版权|下架|不存在|未找到|not\s*found|no\s*(song|music)|登录|会员|vip|privilege|pay/i.test(s)) return 'warn';
+  return 'fail';
+}
+
+async function checkSourcePlatform(rt, source) {
+  const info = rt.getSourceInfo(source);
+  if (!info.actions.includes('musicUrl')) return { source, status: 'fail', message: '未声明 musicUrl 动作' };
+  if (source === 'kw') return { source, status: 'skip', message: '酷我搜索接口已禁用，无法自动获取测试曲目' };
+  const item = await fetchSourceTestTrack(source);
+  if (!item) return { source, status: 'skip', message: '未获取到测试曲目' };
+  const quality = pickQuality(info.qualitys, '128k');
+  const url = await rt.getMusicUrl({
+    source,
+    quality,
+    musicInfo: buildMusicInfo(item),
+    timeout: 12000,
+  });
+  let host = '';
+  try { host = new URL(url).host; } catch { /* ignore */ }
+  return {
+    source,
+    status: 'ok',
+    message: '返回有效地址' + (host ? ' · ' + host : ''),
+  };
+}
+
+async function checkSource(rec, opts = {}) {
+  if (!rec) return null;
+  const current = state.sourceChecks.get(rec.id);
+  if (current?.status === 'checking') return current;
+  state.sourceChecks.set(rec.id, { status: 'checking', platforms: [], at: Date.now() });
+  renderSourceList();
+
+  let result;
+  try {
+    const rt = await raceTimeout(ensureRuntime(rec), 12000, '源初始化');
+    const sources = rt.sources.filter((k) => k !== 'local');
+    if (!sources.length) throw new Error('脚本未声明任何音乐源');
+    const outcomes = await Promise.all(sources.map(async (source) => {
+      try {
+        return await checkSourcePlatform(rt, source);
+      } catch (e) {
+        const message = e?.message || String(e);
+        return { source, status: sourceCheckLevel(message), message };
+      }
+    }));
+    const okCount = outcomes.filter((o) => o.status === 'ok').length;
+    const status = okCount ? 'ok'
+      : outcomes.some((o) => o.status === 'warn' || o.status === 'skip') ? 'warn' : 'fail';
+    result = { status, platforms: outcomes, at: Date.now() };
+  } catch (e) {
+    result = { status: 'fail', message: e?.message || String(e), platforms: [], at: Date.now() };
+  }
+  state.sourceChecks.set(rec.id, result);
+  renderSourceList();
+
+  if (!opts.silent) {
+    if (result.status === 'ok') toast('「' + rec.name + '」检测通过', 'success', 4000);
+    else if (result.status === 'warn') toast('「' + rec.name + '」部分平台可用或测试曲受限', 'warn', 5000);
+    else toast('「' + rec.name + '」检测失败：' + (result.message || '请查看检测详情'), 'error', 6000);
+  }
+  return result;
+}
+
+async function checkAllSources() {
+  if (state.checkingAllSources) return;
+  const list = state.sources.slice();
+  if (!list.length) { toast('还没有导入音乐源', 'info'); return; }
+  state.checkingAllSources = true;
+  state.checkAllDone = 0;
+  state.checkAllTotal = list.length;
+  updateCheckAllButton();
+  let ok = 0;
+  let warn = 0;
+  let fail = 0;
+  for (let i = 0; i < list.length; i++) {
+    state.checkAllDone = i;
+    updateCheckAllButton();
+    const r = await checkSource(list[i], { silent: true });
+    if (r?.status === 'ok') ok++;
+    else if (r?.status === 'warn') warn++;
+    else fail++;
+  }
+  state.checkingAllSources = false;
+  state.checkAllDone = 0;
+  state.checkAllTotal = 0;
+  updateCheckAllButton();
+  toast('检测完成：通过 ' + ok + ' · 受限 ' + warn + ' · 失败 ' + fail, fail ? 'warn' : 'success', 6000);
+}
+
+function updateCheckAllButton() {
+  const btn = $('#btn-check-all');
+  if (!btn) return;
+  btn.disabled = state.checkingAllSources || !state.sources.length;
+  if (state.checkingAllSources) {
+    btn.textContent = state.checkAllTotal
+      ? '检测中 ' + state.checkAllDone + '/' + state.checkAllTotal + '…'
+      : '检测中…';
+  } else {
+    btn.textContent = '检测全部';
+  }
+}
+
+function renderSourceCheckLine(rec) {
+  const chk = state.sourceChecks.get(rec.id);
+  if (!chk) return '';
+  if (chk.status === 'checking') {
+    return '<div class="s-check load"><span class="s-check-title">检测中…</span>' +
+      '<span class="s-check-detail">正在初始化源并测试各平台解析</span></div>';
+  }
+  const label = chk.status === 'ok' ? '检测通过'
+    : (chk.platforms || []).some((o) => o.status === 'warn') ? '可用（受限）'
+    : chk.status === 'warn' ? '无法完整检测' : '检测失败';
+  const plats = (chk.platforms || []).map((o) => {
+    const p = platform(o.source);
+    const mark = o.status === 'ok' ? '✓' : o.status === 'warn' ? '!' : o.status === 'skip' ? '–' : '✗';
+    return '<span class="s-check-plat ' + o.status + '" title="' + esc(p.name + '：' + o.message) + '">' +
+      esc(p.short) + ' ' + mark + '</span>';
+  }).join('');
+  const bad = (chk.platforms || []).find((o) => o.status !== 'ok');
+  const detail = chk.message || (bad ? platform(bad.source).name + '：' + bad.message : '各平台均返回有效播放地址');
+  return '<div class="s-check ' + chk.status + '"><span class="s-check-title">' + label + '</span>' +
+    plats + '<span class="s-check-detail" title="' + esc(detail) + '">' + esc(detail) + '</span></div>';
+}
+
 function renderSourceList() {
   const box = $('#source-list');
+  updateCheckAllButton();
   if (!state.sources.length) {
     box.innerHTML = '<div class="source-empty">还没有导入音乐源。本应用不内置任何播放源，请粘贴/上传 LX 自定义源脚本。</div>';
     $('#source-count').textContent = '0';
@@ -2604,6 +2762,7 @@ function renderSourceList() {
     const rt = entry?.runtime;
     const err = entry?.error;
     const loading = !!(entry && entry.promise);
+    const checking = state.sourceChecks.get(rec.id)?.status === 'checking';
     const plats = rt ? rt.sources.filter((k) => k !== 'local') : [];
     const status = loading ? '<span class="s-status load">加载中…</span>'
       : err ? '<span class="s-status err" title="' + esc(err.message || err) + '">加载失败</span>'
@@ -2621,8 +2780,10 @@ function renderSourceList() {
         (metaLine ? '<div class="s-meta">' + esc(metaLine) + '</div>' : '') +
         (rec.meta?.description ? '<div class="s-desc">' + esc(rec.meta.description) + '</div>' : '') +
         '<div class="s-plats">' + badges + '</div>' +
+        renderSourceCheckLine(rec) +
       '</div>' +
       '<div class="s-actions">' +
+        '<button class="icon-btn" data-act="check" title="检测有效性"' + (checking ? ' disabled' : '') + '>' + ICONS.check + '</button>' +
         (rt ? '' : '<button class="icon-btn" data-act="load" title="加载/重试">' + ICONS.refresh + '</button>') +
         '<button class="icon-btn danger" data-act="delete" title="删除">' + ICONS.trash + '</button>' +
       '</div>' +
@@ -3028,8 +3189,11 @@ function bindEvents() {
     } else if (act === 'load') {
       try { await ensureRuntime(rec); renderSourceList(); toast('已加载「' + rec.name + '」', 'success'); }
       catch (err) { renderSourceList(); toast('加载失败：' + (err.message || err), 'error'); }
+    } else if (act === 'check') {
+      checkSource(rec);
     }
   });
+  $('#btn-check-all').addEventListener('click', checkAllSources);
   $('#source-list').addEventListener('change', (e) => {
     const input = e.target.closest('[data-act="toggle"]');
     if (!input) return;

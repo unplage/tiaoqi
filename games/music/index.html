@@ -136,10 +136,12 @@
           </div>
           <div class="import-actions">
             <button id="btn-import" class="primary-btn">导入</button>
+            <button id="btn-check-all" class="ghost-btn" title="依次检测已导入源是否可用">检测全部</button>
           </div>
           <div id="source-list" class="source-list"></div>
           <div class="source-note">
             除 Audius / iTunes 试听等自带公开 API 的平台外，播放能力完全来自你导入的第三方脚本。脚本会在本页面执行，请只导入你信任的来源。
+            点每个源右侧的盾牌图标或上方「检测全部」，可实测该源在当前网络下能否解析出播放地址。
             导入多个源时，应用会按列表顺序自动换源，
             全部失败会明确提示。纯前端受 CORS 限制，并非所有 LX 源都能取流，建议优先选择带 HTTPS + CORS 后端的聚合源。
           </div>
