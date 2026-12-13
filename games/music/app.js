@@ -7,6 +7,7 @@ import {
 } from './search.js';
 import { LXSourceRuntime, loadStoredSources, saveStoredSources, makeSourceRecord } from './source-runtime.js';
 import { fetchLyrics, parseLrc, alignTranslation, lyricCache, setLyric } from './lyrics.js';
+import { tagAudioFile } from './tag-writer.js';
 import {
   getCachedTrack, hasCachedTrack, getCacheMetaList, getCacheBudget,
   putCachedTrack, deleteCachedTrack, countCachedTracks,
@@ -1019,10 +1020,13 @@ async function normalizeCachedBlob(blob) {
   return blob;
 }
 
-function cacheFilename(rec) {
+function trackFileBase(rec) {
   const base = [rec.singer, rec.name].filter(Boolean).join(' - ') || 'music';
-  const safe = base.replace(/[\\/:*?"<>|\n\r\t]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) || 'music';
-  return safe + '.' + (rec.ext || guessExt(rec.url, rec.mime, rec.quality));
+  return base.replace(/[\\/:*?"<>|\n\r\t]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) || 'music';
+}
+
+function cacheFilename(rec) {
+  return trackFileBase(rec) + '.' + (rec.ext || guessExt(rec.url, rec.mime, rec.quality));
 }
 
 function saveBlob(blob, filename) {
@@ -1039,6 +1043,78 @@ function saveBlob(blob, filename) {
   a.click();
   a.remove();
   setTimeout(() => { try { URL.revokeObjectURL(url); } catch { /* ignore */ } }, 4000);
+}
+
+function withTimeout(promise, ms) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => { if (!settled) { settled = true; resolve(null); } }, ms);
+    Promise.resolve(promise).then(
+      (value) => { if (!settled) { settled = true; clearTimeout(timer); resolve(value); } },
+      () => { if (!settled) { settled = true; clearTimeout(timer); resolve(null); } },
+    );
+  });
+}
+
+/** 导出时取封面：优先缓存里的 coverBlob，其次网络（限时，失败忽略） */
+async function coverForExport(rec) {
+  if (rec.coverBlob) return rec.coverBlob;
+  if (!rec.cover) return null;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
+  try {
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch { /* ignore */ } }, 8000) : 0;
+    const res = await fetch(rec.cover, { credentials: 'omit', mode: 'cors', cache: 'force-cache', signal: ctrl?.signal });
+    if (timer) clearTimeout(timer);
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    if (blob.size > 0 && blob.size < 3 * 1024 * 1024 && /^image\//.test(blob.type || '')) return blob;
+  } catch { /* ignore */ }
+  return null;
+}
+
+/** 导出时取歌词：命中歌词缓存直接用，否则限时联网获取 */
+async function lyricsForExport(rec) {
+  const cached = lyricCache.get(rec.key);
+  if (cached?.lrc) return cached.lrc;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return '';
+  try {
+    const got = await withTimeout(fetchLyrics(rec), 8000);
+    return got?.lrc || '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * 导出歌曲文件：把封面/歌词/歌曲信息写入音频标签，不支持内嵌时旁挂 .lrc。
+ * @returns {Promise<{embedded:boolean, lyrics:boolean, cover:boolean, reason?:string}>}
+ */
+async function exportTrackFile(rec, onStatus) {
+  if (!rec?.blob) throw new Error('缓存文件不可用');
+  const ext = rec.ext || guessExt(rec.url, rec.mime, rec.quality);
+  const base = trackFileBase(rec);
+  onStatus?.('正在获取封面与歌词…');
+  const [cover, lyrics] = await Promise.all([coverForExport(rec), lyricsForExport(rec)]);
+  onStatus?.('正在写入标签…');
+  let tagged;
+  try {
+    tagged = await tagAudioFile(rec.blob, ext, {
+      title: rec.name,
+      artist: rec.singer,
+      album: rec.album,
+      lyrics,
+      cover,
+    });
+  } catch (e) {
+    tagged = { blob: rec.blob, embedded: false, reason: e?.message || String(e) };
+  }
+  saveBlob(tagged.blob, base + '.' + ext);
+  if (!tagged.embedded && lyrics) {
+    const lrc = new Blob([lyrics], { type: 'text/plain;charset=utf-8' });
+    setTimeout(() => saveBlob(lrc, base + '.lrc'), 500);
+  }
+  return { embedded: !!tagged.embedded, lyrics: !!lyrics, cover: !!cover, reason: tagged.reason };
 }
 
 function makeProgressToast(text) {
@@ -1198,8 +1274,13 @@ async function downloadCurrent() {
   try {
     const existing = await getCachedTrack(item.key);
     if (existing?.blob) {
-      saveBlob(existing.blob, cacheFilename(existing));
-      toast('已从缓存导出文件', 'success');
+      const bar = makeProgressToast('准备导出…');
+      try {
+        const exp = await exportTrackFile(existing, (t) => bar.update(t));
+        bar.done(exp.embedded ? '已从缓存导出（含封面/歌词）' : '已从缓存导出文件');
+      } catch (e) {
+        bar.fail('导出失败：' + (e?.message || String(e)));
+      }
       return;
     }
 
@@ -1226,9 +1307,9 @@ async function downloadCurrent() {
         await loadCacheRecords();
         await renderCacheList();
       }
-      saveBlob(rec.blob, cacheFilename(rec));
+      const exp = await exportTrackFile(rec, (t) => bar.update(t));
       if (put?.persisted) {
-        bar.done('已缓存并导出：' + cacheFilename(rec));
+        bar.done('已缓存并导出：' + cacheFilename(rec) + (exp.embedded ? '（含封面/歌词）' : ''));
       } else {
         bar.fail('已导出文件；缓存写入失败（' + (put?.reason || '未知原因') + '），刷新后离线缓存会丢失');
       }
@@ -2989,8 +3070,13 @@ function bindEvents() {
       let full = null;
       try { full = await getCachedTrack(rec.key); } catch { full = null; }
       if (!full?.blob) { toast('缓存文件不可用', 'warn'); return; }
-      saveBlob(full.blob, cacheFilename(full));
-      toast('已导出文件', 'success');
+      const bar = makeProgressToast('准备导出…');
+      try {
+        const exp = await exportTrackFile(full, (t) => bar.update(t));
+        bar.done(exp.embedded ? '已导出（含封面/歌词）' : '已导出文件');
+      } catch (e) {
+        bar.fail('导出失败：' + (e?.message || String(e)));
+      }
       return;
     }
     playCacheRecord(rec);

@@ -1,7 +1,7 @@
 /* Lumen Music Service Worker：应用外壳离线缓存（导航网络优先，静态资源缓存优先 + 后台更新） */
 const BASE_PATH = self.location.pathname.replace(/[^/]+$/, '');
 const PROJECT_PREFIX = `pwa-cache${BASE_PATH.replace(/\//g, '-').replace(/--/g, '-').replace(/(^-|-$)/g, '')}`;
-const CACHE_VERSION = 'v19';
+const CACHE_VERSION = 'v20';
 const CACHE_NAME = `${PROJECT_PREFIX}${CACHE_VERSION}`;
 const OWN_CACHE_RE = new RegExp('^' + PROJECT_PREFIX.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + 'v\\d+$');
 
@@ -14,6 +14,7 @@ const PRECACHE_URLS = [
   `${BASE_PATH}source-runtime.js`,
   `${BASE_PATH}lyrics.js`,
   `${BASE_PATH}cache-store.js`,
+  `${BASE_PATH}tag-writer.js`,
   `${BASE_PATH}manifest.webmanifest`,
   `${BASE_PATH}icon.svg`,
   `${BASE_PATH}icon-192.png`,

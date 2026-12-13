@@ -20,7 +20,7 @@ async function check(file) {
 }
 (async () => {
   const lines = [];
-  for (const f of ['search.js', 'source-runtime.js', 'lyrics.js', 'cache-store.js', 'app.js', 'sw.js']) {
+  for (const f of ['search.js', 'source-runtime.js', 'lyrics.js', 'cache-store.js', 'tag-writer.js', 'app.js', 'sw.js']) {
     try { lines.push(await check(f)); }
     catch (e) { lines.push(f + ': LOAD FAIL -> ' + e.message); }
   }
