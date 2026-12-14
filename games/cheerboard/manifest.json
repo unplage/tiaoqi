@@ -1,0 +1,20 @@
+{
+  "name": "应援牌 · Cheer Board",
+  "short_name": "应援牌",
+  "description": "把手机变成应援牌：自定义文字、字体、颜色、背景与动效，支持跑马灯、节目单、emoji 颜文字、全屏常亮与本地保存。",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0a0614",
+  "theme_color": "#12031f",
+  "orientation": "any",
+  "lang": "zh-CN",
+  "categories": ["entertainment", "utilities"],
+  "icons": [
+    { "src": "../../icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "../../icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "../../icons/icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "../../icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

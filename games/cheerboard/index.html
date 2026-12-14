@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#12031f">
+<title>应援牌 · Cheer Board · TiaoQi Arcade</title>
+<meta name="description" content="把手机变成应援牌：自定义文字、字体、颜色、背景与动效，支持跑马灯、节目单、emoji 颜文字、全屏常亮与本地保存。">
+<link rel="manifest" href="./manifest.json">
+<link rel="icon" href="../../icons/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="../../icons/icon-180.png" sizes="180x180">
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<div class="app">
+  <header class="hero">
+    <h1>🎉 应援牌 <span>Cheer Board</span></h1>
+    <p>把手机变成会发光的应援牌：写一句话，选一套主题，就能固定展示、跑马灯滚动、节目单轮播。支持 emoji 颜文字、点击特效、节奏闪烁、照片背景与离线保存。</p>
+  </header>
+
+  <div class="layout">
+    <section class="display-col">
+      <div class="stage-wrap">
+        <div id="stage" class="stage" tabindex="0" aria-label="应援牌预览">
+          <div class="bg" id="bg"></div>
+          <div class="bg-tint" id="bgTint"></div>
+          <div class="text-viewport" id="textViewport"><div class="text-track" id="textTrack"></div></div>
+          <div class="fx" id="fx"></div>
+          <div class="vignette" id="vignette"></div>
+          <div class="stage-hud" id="stageHud">
+            <button id="hudPause" type="button" title="暂停 / 继续">⏸</button>
+            <button id="hudNext" type="button" title="下一句">⏭</button>
+            <button id="hudFull" type="button" title="全屏">⛶</button>
+            <button id="hudExit" type="button" title="退出全屏">✕</button>
+            <span class="playlist-badge" id="playlistBadge"></span>
+          </div>
+        </div>
+        <button class="fs-corner" id="fsCorner" type="button" title="全屏应援">⛶</button>
+      </div>
+
+      <div class="stage-actions">
+        <button class="primary" id="startBtn" type="button">🚀 开始应援</button>
+        <button class="ghost" id="shareBtn" type="button">🔗 分享链接</button>
+        <button class="ghost" id="exportBtn" type="button">🖼️ 导出图片</button>
+      </div>
+      <p class="hint">点击画面唤出控制条 · 双击暂停 / 继续 · 全屏后自动常亮</p>
+    </section>
+
+    <section class="panel">
+      <nav class="tabs" id="tabs" aria-label="设置分类">
+        <button data-tab="text" class="active" type="button">文字</button>
+        <button data-tab="style" type="button">样式</button>
+        <button data-tab="bg" type="button">背景</button>
+        <button data-tab="fx" type="button">特效</button>
+        <button data-tab="list" type="button">节目单</button>
+        <button data-tab="mine" type="button">我的</button>
+      </nav>
+
+      <div class="pane active" data-pane="text">
+        <div class="field-head">
+          <label class="field-label" for="textInput">应援文字</label>
+          <span class="count" id="textCount">0 / 500</span>
+        </div>
+        <textarea id="textInput" maxlength="500" rows="3" placeholder="输入想展示的文字，支持 emoji 和颜文字&#10;例如：某某某，我们永远支持你！"></textarea>
+
+        <div class="quick-row">
+          <select id="emojiCategory" aria-label="表情分类"></select>
+          <button id="randomKaomoji" class="ghost" type="button">🎲 随机颜文字</button>
+        </div>
+        <div class="emoji-grid" id="emojiGrid"></div>
+
+        <div class="grid2">
+          <div>
+            <label for="fontSelect">字体</label>
+            <select id="fontSelect">
+              <option value="sans">黑体 / 系统默认</option>
+              <option value="round">圆体</option>
+              <option value="serif">宋体</option>
+              <option value="kai">楷体</option>
+              <option value="mono">等宽</option>
+              <option value="display">粗展示体</option>
+            </select>
+          </div>
+          <div>
+            <label for="sizeRange">字号 <b id="sizeVal">15</b></label>
+            <input type="range" id="sizeRange" min="4" max="40" step="1">
+          </div>
+        </div>
+
+        <div class="grid2">
+          <div>
+            <label for="weightRange">字重 <b id="weightVal">900</b></label>
+            <input type="range" id="weightRange" min="300" max="900" step="100">
+          </div>
+          <div>
+            <label for="lsRange">字距 <b id="lsVal">2px</b></label>
+            <input type="range" id="lsRange" min="0" max="20" step="1">
+          </div>
+        </div>
+
+        <div class="grid2">
+          <div>
+            <label for="lhRange">行距 <b id="lhVal">1.2</b></label>
+            <input type="range" id="lhRange" min="0.8" max="2" step="0.05">
+          </div>
+          <div class="toggle-stack">
+            <label class="toggle"><input type="checkbox" id="italicChk"> 斜体</label>
+            <label class="toggle"><input type="checkbox" id="autoFitChk"> 自动缩放适合屏幕</label>
+          </div>
+        </div>
+
+        <label>对齐方式</label>
+        <div class="seg" id="alignSeg">
+          <button data-align="left" type="button">左对齐</button>
+          <button data-align="center" type="button">居中</button>
+          <button data-align="right" type="button">右对齐</button>
+        </div>
+      </div>
+
+      <div class="pane" data-pane="style">
+        <h3>一键主题</h3>
+        <div class="theme-grid" id="themeGrid"></div>
+
+        <h3>文字颜色</h3>
+        <div class="color-row">
+          <label>填充色 <input type="color" id="colorPick"></label>
+          <label class="toggle"><input type="checkbox" id="gradientChk"> 渐变填充</label>
+        </div>
+        <div class="color-row" id="gradientRow">
+          <label>渐变起 <input type="color" id="gradFrom"></label>
+          <label>渐变止 <input type="color" id="gradTo"></label>
+        </div>
+
+        <h3>描边与光晕</h3>
+        <div class="color-row">
+          <label>描边色 <input type="color" id="strokeColor"></label>
+          <div class="grow">
+            <label for="strokeWidth">描边宽度 <b id="strokeWidthVal">0px</b></label>
+            <input type="range" id="strokeWidth" min="0" max="12" step="0.5">
+          </div>
+        </div>
+        <div class="color-row">
+          <label>光晕色 <input type="color" id="glowColor"></label>
+          <div class="grow">
+            <label for="glowRange">光晕强度 <b id="glowVal">18px</b></label>
+            <input type="range" id="glowRange" min="0" max="40" step="1">
+          </div>
+        </div>
+
+        <h3>展示动效</h3>
+        <div class="mode-grid" id="modeGrid"></div>
+        <div id="scrollCtrl" class="sub-block">
+          <label>滚动方向</label>
+          <div class="seg" id="dirSeg">
+            <button data-dir="left" type="button">← 左</button>
+            <button data-dir="right" type="button">右 →</button>
+            <button data-dir="up" type="button">↑ 上</button>
+            <button data-dir="down" type="button">↓ 下</button>
+          </div>
+          <label for="speedRange">速度 <b id="speedVal">60</b> px/s</label>
+          <input type="range" id="speedRange" min="10" max="300" step="5">
+        </div>
+      </div>
+
+      <div class="pane" data-pane="bg">
+        <h3>背景类型</h3>
+        <div class="bg-grid" id="bgGrid"></div>
+
+        <div class="sub-block" id="bgSolidRow">
+          <label>纯色背景 <input type="color" id="bgColor"></label>
+        </div>
+
+        <div class="sub-block" id="bgGradRow">
+          <div class="color-row">
+            <label>渐变起 <input type="color" id="bgFrom"></label>
+            <label>渐变止 <input type="color" id="bgTo"></label>
+          </div>
+          <label for="bgAngle">渐变角度 <b id="bgAngleVal">135°</b></label>
+          <input type="range" id="bgAngle" min="0" max="360" step="5">
+        </div>
+
+        <div class="sub-block" id="bgImageRow">
+          <label class="file-label" for="bgFile">🖼️ 选择本地照片（保存在本机，不上传）</label>
+          <input type="file" id="bgFile" accept="image/*">
+          <div class="row">
+            <button class="ghost" id="bgClear" type="button">移除背景图</button>
+          </div>
+          <div class="row2">
+            <div>
+              <label for="blurRange">模糊 <b id="blurVal">0px</b></label>
+              <input type="range" id="blurRange" min="0" max="20" step="1">
+            </div>
+            <div>
+              <label for="darkenRange">暗化 <b id="darkenVal">25%</b></label>
+              <input type="range" id="darkenRange" min="0" max="90" step="1">
+            </div>
+          </div>
+          <label>图片填充</label>
+          <div class="seg" id="fitSeg">
+            <button data-fit="cover" type="button">铺满</button>
+            <button data-fit="contain" type="button">完整</button>
+            <button data-fit="auto" type="button">原始</button>
+          </div>
+        </div>
+
+        <h3>整体色调</h3>
+        <div class="row2">
+          <div>
+            <label for="darkenRange2">暗化 <b id="darkenVal2">25%</b></label>
+            <input type="range" id="darkenRange2" min="0" max="90" step="1">
+          </div>
+          <div>
+            <label for="vignetteRange">暗角 <b id="vignetteVal">0%</b></label>
+            <input type="range" id="vignetteRange" min="0" max="90" step="1">
+          </div>
+        </div>
+      </div>
+
+      <div class="pane" data-pane="fx">
+        <h3>点击与漂浮</h3>
+        <label class="toggle"><input type="checkbox" id="burstChk"> 点击画面爆出 emoji</label>
+        <label class="toggle"><input type="checkbox" id="rainChk"> emoji 雨（缓慢飘落）</label>
+        <label for="emojiSet">emoji 主题</label>
+        <select id="emojiSet">
+          <option value="support">应援打气</option>
+          <option value="hearts">爱心</option>
+          <option value="stars">星星</option>
+          <option value="animals">小动物</option>
+          <option value="hands">手势</option>
+          <option value="mixed">混合</option>
+        </select>
+
+        <h3>节奏与动感</h3>
+        <label for="bpmRange">节奏闪烁 <b id="bpmVal">关闭</b></label>
+        <input type="range" id="bpmRange" min="0" max="180" step="5">
+        <p class="micro">大于 0 时按 BPM 呼吸缩放；配合现场节奏使用。</p>
+        <label class="toggle"><input type="checkbox" id="vibrateChk"> 节奏震动（支持时）</label>
+        <label class="toggle"><input type="checkbox" id="reducedChk"> 减少动态（关闭滚动与闪烁）</label>
+      </div>
+
+      <div class="pane" data-pane="list">
+        <h3>节目单 <span class="count" id="listCount">0 / 30</span></h3>
+        <p class="micro">把当前文字加入节目单，播放时按每条时长自动轮播。</p>
+        <div class="row">
+          <button class="primary" id="addPlaylist" type="button">＋ 添加当前文字</button>
+          <button class="ghost" id="playPlaylist" type="button">▶ 播放</button>
+          <button class="ghost" id="stopPlaylist" type="button">■ 停止</button>
+        </div>
+        <div class="playlist-opts">
+          <label class="toggle"><input type="checkbox" id="loopChk"> 循环播放</label>
+          <label class="toggle"><input type="checkbox" id="randomChk"> 随机顺序</label>
+        </div>
+        <div class="playlist-list" id="playlistList"></div>
+        <button class="warn" id="clearPlaylist" type="button">清空节目单</button>
+      </div>
+
+      <div class="pane" data-pane="mine">
+        <h3>我的应援牌</h3>
+        <label for="boardName">给当前应援牌起个名字</label>
+        <div class="row">
+          <input type="text" id="boardName" maxlength="24" placeholder="例如：演唱会应援">
+          <button class="primary" id="saveBoard" type="button">保存</button>
+        </div>
+        <div class="saved-list" id="boardsList"></div>
+
+        <h3>备份与恢复</h3>
+        <div class="row">
+          <button class="ghost" id="backupBtn" type="button">导出存档</button>
+          <button class="ghost" id="importBtn" type="button">导入存档</button>
+          <input type="file" id="importFile" accept="application/json,.json" hidden>
+        </div>
+        <button class="warn" id="resetAll" type="button">恢复默认设置</button>
+        <p class="micro">所有内容仅保存在本设备浏览器；清理浏览器数据会一并删除。</p>
+      </div>
+    </section>
+  </div>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script src="./app.js"></script>
+</body>
+</html>
