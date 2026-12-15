@@ -667,7 +667,7 @@
     if (state.prefs.tags.length) title += ' · ' + state.prefs.tags.slice(0, 2).join(' / ');
     if (els.resultsTitle) els.resultsTitle.textContent = title;
     if (!scan) {
-      applyGenerateResult(E.generateNames(Object.assign({}, state.prefs, { count: state.prefs.count })));
+      applyGenerateResult(E.generateNames(Object.assign({}, state.prefs, { count: state.prefs.count, totalLimit: 200 })));
       return;
     }
     state.scanning = true;

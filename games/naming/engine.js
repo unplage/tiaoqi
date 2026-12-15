@@ -1166,6 +1166,7 @@
     opts.maxStrokes = clamp(parseInt(opts.maxStrokes, 10) || 18, 3, 30);
     if (opts.minStrokes > opts.maxStrokes) opts.minStrokes = opts.maxStrokes;
     opts.count = clamp(parseInt(opts.count, 10) || 8, 1, 60);
+    opts.totalLimit = clamp(parseInt(opts.totalLimit, 10) || opts.count, opts.count, 500);
     opts.length = clamp(parseInt(opts.length, 10) || 2, 1, 3);
     opts.seed = (opts.seed === undefined || opts.seed === null) ? Date.now() : opts.seed;
     opts.avoidFamous = !!opts.avoidFamous;
@@ -1474,6 +1475,7 @@
     var seen = new Set();
     var combos = effectiveTotal(pool, locks, opts);
     var exactLimit = 7000;
+    var totalLimit = clamp(parseInt(opts.totalLimit, 10) || opts.count, opts.count, 500);
 
     function consider(chars) {
       var key = chars.map(function (char) { return char.c; }).join('');
@@ -1481,7 +1483,7 @@
       seen.add(key);
       var result = scoreName(surname, chars, Object.assign({}, opts, { lite: true }));
       if (!passesCandidate(result, opts, false)) return;
-      insertTop(candidates, result, 400);
+      insertTop(candidates, result, Math.max(400, totalLimit));
     }
 
     if (freeSlots === 0 || combos <= exactLimit) {
@@ -1496,8 +1498,8 @@
     }
 
     var filtered = candidates.filter(function (item) { return item.score >= opts.minScore; });
-    var relaxed = filtered.length < opts.count && candidates.length > filtered.length;
-    var selected = diversify(filtered.length >= opts.count ? filtered : candidates, opts.count);
+    var relaxed = filtered.length < totalLimit && candidates.length > filtered.length;
+    var selected = diversify(filtered.length >= totalLimit ? filtered : candidates, totalLimit);
     selected = selected.map(function (item) {
       var scored = scoreName(surname, item.chars, opts);
       if (scored.score < opts.minScore) scored.relaxedBelow = true;
