@@ -1,0 +1,1420 @@
+/*
+ * 字斟名酌 · 页面交互
+ * 纯静态、无第三方依赖；手机优先，离线可用。
+ */
+(function (root) {
+  'use strict';
+
+  var E = root.NamingEngine;
+  var STORAGE_KEY = 'tiaoqi.naming.v1';
+  var TABS = ['generate', 'char', 'test', 'library', 'famous', 'favorites'];
+  var DIM_LABELS = { sound: '音韵', shape: '字形', meaning: '寓意', unique: '独特' };
+  var GENDER_LABELS = { n: '中性', m: '偏男宝', f: '偏女宝' };
+  var STYLE_LABELS = { any: '不限', loud: '响亮', soft: '柔和' };
+  var RISK_CLASS = { very_low: 'risk-low', low: 'risk-low', medium: 'risk-mid', high: 'risk-high', very_high: 'risk-high' };
+  var TASTE_TAGS = ['安宁', '品德', '智慧', '文采', '草木', '山水', '星辰', '光明', '美玉', '福泽', '志向', '美好', '温柔', '纯真', '包容', '声音', '时光', '坚韧', '快乐', '自然', '希望', '健康', '自由'];
+  var state = {
+    prefs: null,
+    results: [],
+    testResult: null,
+    favorites: [],
+    compare: [],
+    history: [],
+    testReadingChoices: {},
+    scanning: false,
+    scanCancel: null,
+    modalReturnFocus: null,
+    charLimit: 36,
+    famousLimit: 60,
+    charFilters: { query: '', gender: 'n', tag: '', maxStrokes: 15 },
+    libraryFilters: { query: '', tag: '' },
+    famousFilters: { query: '', cat: '' }
+  };
+  var els = {};
+  var toastTimer = 0;
+
+  function clamp(value, min, max) {
+    return Math.min(max, Math.max(min, value));
+  }
+
+  function esc(value) {
+    return String(value === undefined || value === null ? '' : value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function truncate(text, length) {
+    var value = String(text || '');
+    return value.length > length ? value.slice(0, length) + '…' : value;
+  }
+
+  function formatNumber(value) {
+    try {
+      return new Intl.NumberFormat('zh-CN').format(value);
+    } catch (err) {
+      return String(value);
+    }
+  }
+
+  function formatDate(timestamp) {
+    var date = new Date(timestamp);
+    if (isNaN(date.getTime())) return '';
+    return (date.getMonth() + 1) + '月' + date.getDate() + '日';
+  }
+
+  function defaultPrefs() {
+    return {
+      prefsSchema: 2,
+      surname: '李',
+      gender: 'n',
+      genderStrict: false,
+      tags: [],
+      style: 'any',
+      tonePref: 'any',
+      maxStrokes: 15,
+      length: 2,
+      avoid: '',
+      must: '',
+      mustPosition: 'any',
+      avoidFamous: false,
+      avoidCommon: false,
+      avoidHomophone: true,
+      allowRepeat: false,
+      count: 12,
+      minScore: 76,
+      seed: 0
+    };
+  }
+
+  function normalizePrefs(raw) {
+    var p = Object.assign(defaultPrefs(), raw || {});
+    p.surname = Array.from(String(p.surname || '')).filter(function (ch) { return /[\u3400-\u9fff]/.test(ch); }).join('').slice(0, 2) || '李';
+    p.gender = ['n', 'm', 'f'].indexOf(p.gender) >= 0 ? p.gender : 'n';
+    p.genderStrict = !!p.genderStrict;
+    var allowedTags = E && E.getTags ? E.getTags() : TASTE_TAGS;
+    p.tags = Array.isArray(p.tags) ? p.tags.filter(function (tag) { return allowedTags.indexOf(tag) >= 0; }) : [];
+    p.style = ['any', 'loud', 'soft'].indexOf(p.style) >= 0 ? p.style : 'any';
+    p.tonePref = ['any', 'levelEnd', 'obliqueEnd', 'alternating'].indexOf(p.tonePref) >= 0 ? p.tonePref : 'any';
+    p.maxStrokes = clamp(parseInt(p.maxStrokes, 10) || 15, 5, 18);
+    p.length = clamp(parseInt(p.length, 10) || 2, 1, 3);
+    p.avoid = String(p.avoid || '').slice(0, 24);
+    p.must = Array.from(String(p.must || '')).filter(function (ch) { return /[\u3400-\u9fff]/.test(ch); }).join('').slice(0, 1);
+    p.mustPosition = ['any', 'first', 'second', 'third', 'last'].indexOf(p.mustPosition) >= 0 ? p.mustPosition : 'any';
+    if (p.length < 2 && p.mustPosition === 'second') p.mustPosition = 'any';
+    if (p.length < 3 && p.mustPosition === 'third') p.mustPosition = 'any';
+    p.avoidFamous = !!p.avoidFamous;
+    p.avoidCommon = !!p.avoidCommon;
+    p.avoidHomophone = p.avoidHomophone !== false;
+    p.allowRepeat = !!p.allowRepeat;
+    p.count = clamp(parseInt(p.count, 10) || 12, 1, 60);
+    p.minScore = clamp(parseInt(p.minScore, 10) || 76, 40, 95);
+    p.seed = Number.isFinite(Number(p.seed)) && Number(p.seed) > 0 ? Number(p.seed) : Date.now();
+    return p;
+  }
+
+  function normalizeFavorite(item) {
+    if (!item || !item.full) return null;
+    return {
+      full: String(item.full).slice(0, 8),
+      pinyin: String(item.pinyin || ''),
+      score: clamp(parseInt(item.score, 10) || 0, 0, 100),
+      grade: String(item.grade || 'D').slice(0, 1),
+      dims: item.dims && typeof item.dims === 'object' ? {
+        sound: clamp(parseInt(item.dims.sound, 10) || 0, 0, 100),
+        shape: clamp(parseInt(item.dims.shape, 10) || 0, 0, 100),
+        meaning: clamp(parseInt(item.dims.meaning, 10) || 0, 0, 100),
+        unique: clamp(parseInt(item.dims.unique, 10) || 0, 0, 100)
+      } : null,
+      tags: Array.isArray(item.tags) ? item.tags.slice(0, 6).map(String) : [],
+      badges: Array.isArray(item.badges) ? item.badges.slice(0, 3).map(function (text) { return String(text).slice(0, 12); }) : [],
+      note: String(item.note || '').slice(0, 80),
+      savedAt: Number(item.savedAt) || Date.now()
+    };
+  }
+
+  function normalizeFavorites(list) {
+    if (!Array.isArray(list)) return [];
+    var seen = new Set();
+    var result = [];
+    list.forEach(function (item) {
+      var value = normalizeFavorite(item);
+      if (!value || seen.has(value.full)) return;
+      seen.add(value.full);
+      result.push(value);
+    });
+    return result.slice(0, 100);
+  }
+
+  function normalizeHistory(list) {
+    if (!Array.isArray(list)) return [];
+    var seen = new Set();
+    var result = [];
+    list.forEach(function (item) {
+      if (!item || !item.full) return;
+      var full = String(item.full).slice(0, 8);
+      if (seen.has(full)) return;
+      seen.add(full);
+      result.push({
+        full: full,
+        score: clamp(parseInt(item.score, 10) || 0, 0, 100),
+        grade: String(item.grade || 'D').slice(0, 1),
+        at: Number(item.at) || Date.now()
+      });
+    });
+    return result.slice(0, 30);
+  }
+
+  function loadState(raw) {
+    var value = raw || {};
+    var prefsRaw = value.prefs || {};
+    if (prefsRaw.prefsSchema !== 2 && prefsRaw.avoidFamous === true) {
+      prefsRaw = Object.assign({}, prefsRaw, { avoidFamous: false });
+    }
+    return {
+      prefs: normalizePrefs(prefsRaw),
+      favorites: normalizeFavorites(value.favorites),
+      history: normalizeHistory(value.history)
+    };
+  }
+
+  function badgesOf(result) {
+    var collision = result && result.collision;
+    var badges = [];
+    if (!collision) return badges;
+    if (collision.famous) badges.push('撞名提示');
+    else if (collision.common && (collision.common.full || collision.common.given)) badges.push('常见名参考');
+    if (collision.homophone) badges.push('谐音风险');
+    if (result.avoidHit) badges.push('避讳命中');
+    if (collision.positiveHomophone) badges.push('正面联想');
+    return badges.slice(0, 3);
+  }
+
+  function favoriteFromResult(result) {
+    return {
+      full: result.full,
+      pinyin: result.pinyin,
+      score: result.score,
+      grade: result.grade,
+      dims: Object.assign({}, result.dims),
+      tags: (result.tags || []).slice(0, 6),
+      badges: badgesOf(result),
+      note: '',
+      savedAt: Date.now()
+    };
+  }
+
+  function toggleFavorite(list, item) {
+    var value = normalizeFavorite(item);
+    if (!value) return list.slice();
+    var exists = list.some(function (entry) { return entry.full === value.full; });
+    if (exists) return list.filter(function (entry) { return entry.full !== value.full; });
+    return [value].concat(list).slice(0, 100);
+  }
+
+  function addHistory(list, result) {
+    if (!result || !result.full) return list.slice();
+    var entry = {
+      full: result.full,
+      score: result.score,
+      grade: result.grade,
+      at: Date.now()
+    };
+    return [entry].concat(list.filter(function (item) { return item.full !== entry.full; })).slice(0, 30);
+  }
+
+  function buildShareText(result) {
+    if (!result) return '';
+    var risk = result.collision ? ' · 重名风险' + result.collision.label : '';
+    var confidence = result.confidence ? ' · 数据置信度' + result.confidence.label : '';
+    return result.full + '  ' + result.pinyin + '\n' +
+      '综合 ' + result.score + ' 分 · ' + result.grade + ' 级' + risk + confidence + '\n' +
+      '音韵 ' + result.dims.sound + ' · 字形 ' + result.dims.shape + ' · 寓意 ' + result.dims.meaning + ' · 独特 ' + result.dims.unique + '\n' +
+      (result.review ? result.review.summary : '') + '\n' +
+      '评分来自字斟名酌的本地规则；常见名为人工参考，不是户籍统计。';
+  }
+
+  function searchChars(chars, query, filters) {
+    var q = String(query || '').trim().toLowerCase();
+    var opts = filters || {};
+    return (chars || []).filter(function (char) {
+      if (!char) return false;
+      if (opts.gender && opts.gender !== 'n' && char.g !== opts.gender && char.g !== 'n') return false;
+      if (opts.tag && (char.tags || []).indexOf(opts.tag) < 0) return false;
+      if (opts.maxStrokes && char.s > opts.maxStrokes) return false;
+      if (!q) return true;
+      var haystack = [char.c, char.p, char.py, char.st, char.m, char.u].concat(char.tags || []).join(' ').toLowerCase();
+      return haystack.indexOf(q) >= 0;
+    });
+  }
+
+  function gradeClass(grade) {
+    return 'grade-' + String(grade || 'D').toLowerCase();
+  }
+
+  function collisionLabel(collision) {
+    if (!collision) return '';
+    if (collision.famous) return '撞名提示';
+    if (collision.common && collision.common.full) return '常见名参考';
+    if (collision.common && collision.common.given) return '常见度提示';
+    return collision.label;
+  }
+
+  function riskText(result) {
+    if (!result || !result.collision) return '';
+    return collisionLabel(result.collision);
+  }
+
+  function riskClass(collision) {
+    if (!collision) return '';
+    if (collision.famous || (collision.common && (collision.common.full || collision.common.given))) return 'risk-mid';
+    return RISK_CLASS[collision.level] || '';
+  }
+
+  function $(selector) {
+    return document.querySelector(selector);
+  }
+
+  function $$(selector) {
+    return Array.prototype.slice.call(document.querySelectorAll(selector));
+  }
+
+  function setActive(selector, attr, value) {
+    $$(selector).forEach(function (button) {
+      button.classList.toggle('active', button.getAttribute(attr) === value);
+    });
+  }
+
+  function persist() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({
+        prefs: state.prefs,
+        favorites: state.favorites,
+        history: state.history
+      }));
+    } catch (err) {
+      /* 本地存储不可用时保持当前会话 */
+    }
+  }
+
+  function toast(message) {
+    if (!els.toast) return;
+    els.toast.textContent = message;
+    els.toast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      els.toast.classList.remove('show');
+    }, 2200);
+  }
+
+  function copyText(text) {
+    var value = String(text || '');
+    if (!value) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(value).then(function () {
+        toast('已复制');
+      }).catch(function () {
+        fallbackCopy(value);
+      });
+      return;
+    }
+    fallbackCopy(value);
+  }
+
+  function fallbackCopy(value) {
+    try {
+      var area = document.createElement('textarea');
+      area.value = value;
+      area.setAttribute('readonly', '');
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.appendChild(area);
+      area.select();
+      document.execCommand('copy');
+      area.remove();
+      toast('已复制');
+    } catch (err) {
+      toast('复制失败，请长按选择文字');
+    }
+  }
+
+  function shareText(text) {
+    var value = String(text || '');
+    if (!value) return;
+    if (navigator.share) {
+      try {
+        var result = navigator.share({ title: '字斟名酌 · 名字参考', text: value });
+        if (result && result.catch) result.catch(function () { copyText(value); });
+        return;
+      } catch (err) {
+        copyText(value);
+        return;
+      }
+    }
+    copyText(value);
+  }
+
+  function openModal(html) {
+    if (!els.modal) return;
+    state.modalReturnFocus = document.activeElement;
+    els.modalBody.innerHTML = html;
+    els.modal.hidden = false;
+    document.body.classList.add('modal-open');
+    var target = els.modal.querySelector('.modal-close') || els.modal.querySelector('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])');
+    if (target && target.focus) target.focus();
+  }
+
+  function closeModal() {
+    if (!els.modal || els.modal.hidden) return;
+    els.modal.hidden = true;
+    els.modalBody.innerHTML = '';
+    document.body.classList.remove('modal-open');
+    if (state.modalReturnFocus && state.modalReturnFocus.focus) {
+      try { state.modalReturnFocus.focus(); } catch (err) { /* ignore */ }
+    }
+    state.modalReturnFocus = null;
+  }
+
+  function trapModalFocus(event) {
+    if (!els.modal || els.modal.hidden || event.key !== 'Tab') return;
+    var focusable = $$('#modal button, #modal [href], #modal input, #modal select, #modal textarea, #modal [tabindex]:not([tabindex="-1"])')
+      .filter(function (node) { return !node.disabled && node.offsetParent !== null; });
+    if (!focusable.length) return;
+    var first = focusable[0];
+    var last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+
+  function switchTab(tab) {
+    if (TABS.indexOf(tab) < 0) return;
+    setActive('.tab', 'data-tab', tab);
+    $$('.tab').forEach(function (button) {
+      var selected = button.getAttribute('data-tab') === tab;
+      button.setAttribute('aria-selected', selected ? 'true' : 'false');
+      button.tabIndex = selected ? 0 : -1;
+    });
+    $$('.panel').forEach(function (panel) {
+      panel.classList.toggle('active', panel.getAttribute('data-panel') === tab);
+    });
+    if (tab === 'char') renderCharGrid();
+    if (tab === 'library') renderLibrary();
+    if (tab === 'famous') renderFamous();
+    if (tab === 'favorites') renderFavorites();
+  }
+
+  function populate() {
+    var stats = E.getStats();
+    var tags = E.getTags();
+    if (els.statRow) {
+      els.statRow.innerHTML = [
+        ['字库', formatNumber(stats.chars) + ' 字'],
+        ['组合', formatNumber(stats.combos)],
+        ['名人', formatNumber(stats.famous) + ' 条'],
+        ['姓氏', formatNumber(stats.surnames) + ' 个']
+      ].map(function (item) {
+        return '<span class="stat"><b>' + esc(item[1]) + '</b><em>' + esc(item[0]) + '</em></span>';
+      }).join('');
+    }
+    if (els.surnameList) {
+      els.surnameList.innerHTML = E.getSurnames().map(function (item) {
+        return '<option value="' + esc(item.n) + '">' + esc(item.p || '') + '</option>';
+      }).join('');
+    }
+    if (els.tagPicker) {
+      var selected = new Set(state.prefs.tags);
+      els.tagPicker.innerHTML = TASTE_TAGS.filter(function (tag) { return tags.indexOf(tag) >= 0; }).map(function (tag) {
+        return '<button class="tag' + (selected.has(tag) ? ' active' : '') + '" data-tag="' + esc(tag) + '" type="button">' + esc(tag) + '</button>';
+      }).join('');
+    }
+    ['charTag', 'libraryTag'].forEach(function (id) {
+      if (!els[id]) return;
+      els[id].innerHTML = '<option value="">全部标签</option>' + tags.map(function (tag) {
+        return '<option value="' + esc(tag) + '">' + esc(tag) + '</option>';
+      }).join('');
+    });
+    if (els.famousCat) {
+      var cats = Array.from(new Set(E.getFamous().map(function (item) { return item.cat; }))).sort(function (a, b) { return a.localeCompare(b, 'zh'); });
+      els.famousCat.innerHTML = '<option value="">全部类别</option>' + cats.map(function (cat) {
+        return '<option value="' + esc(cat) + '">' + esc(cat) + '</option>';
+      }).join('');
+    }
+  }
+
+  function applyPrefsToForm() {
+    var p = state.prefs;
+    if (els.surnameInput) els.surnameInput.value = p.surname;
+    if (els.styleSelect) els.styleSelect.value = p.style;
+    if (els.toneSelect) els.toneSelect.value = p.tonePref;
+    if (els.nameLength) els.nameLength.value = String(p.length);
+    if (els.countSelect) els.countSelect.value = String(p.count);
+    if (els.strokeRange) els.strokeRange.value = String(p.maxStrokes);
+    if (els.strokeVal) els.strokeVal.textContent = String(p.maxStrokes);
+    if (els.minScoreRange) els.minScoreRange.value = String(p.minScore);
+    if (els.minScoreVal) els.minScoreVal.textContent = String(p.minScore);
+    if (els.avoidInput) els.avoidInput.value = p.avoid;
+    if (els.mustInput) els.mustInput.value = p.must;
+    if (els.mustPosition) els.mustPosition.value = p.mustPosition;
+    syncMustPositionOptions();
+    if (els.avoidFamous) els.avoidFamous.checked = p.avoidFamous;
+    if (els.avoidCommon) els.avoidCommon.checked = p.avoidCommon;
+    if (els.avoidHomophone) els.avoidHomophone.checked = p.avoidHomophone;
+    if (els.allowRepeat) els.allowRepeat.checked = p.allowRepeat;
+    if (els.genderStrict) els.genderStrict.checked = p.genderStrict;
+    setActive('#genderSeg button', 'data-gender', p.gender);
+    $$('#tagPicker .tag').forEach(function (button) {
+      button.classList.toggle('active', p.tags.indexOf(button.getAttribute('data-tag')) >= 0);
+    });
+    updateSurnameNote();
+  }
+
+  function collectPrefs() {
+    var p = Object.assign({}, state.prefs);
+    if (els.surnameInput) p.surname = els.surnameInput.value;
+    if (els.styleSelect) p.style = els.styleSelect.value;
+    if (els.toneSelect) p.tonePref = els.toneSelect.value;
+    if (els.nameLength) p.length = els.nameLength.value;
+    if (els.countSelect) p.count = els.countSelect.value;
+    if (els.strokeRange) p.maxStrokes = els.strokeRange.value;
+    if (els.minScoreRange) p.minScore = els.minScoreRange.value;
+    if (els.avoidInput) p.avoid = els.avoidInput.value;
+    if (els.mustInput) p.must = els.mustInput.value;
+    if (els.mustPosition) p.mustPosition = els.mustPosition.value;
+    if (els.avoidFamous) p.avoidFamous = els.avoidFamous.checked;
+    if (els.avoidCommon) p.avoidCommon = els.avoidCommon.checked;
+    if (els.avoidHomophone) p.avoidHomophone = els.avoidHomophone.checked;
+    if (els.allowRepeat) p.allowRepeat = els.allowRepeat.checked;
+    if (els.genderStrict) p.genderStrict = els.genderStrict.checked;
+    p.tags = state.prefs.tags.slice();
+    return normalizePrefs(p);
+  }
+
+  function syncMustPositionOptions() {
+    if (!els.mustPosition) return;
+    var length = state.prefs ? state.prefs.length : 2;
+    Array.from(els.mustPosition.options).forEach(function (option) {
+      option.disabled = (option.value === 'second' && length < 2) || (option.value === 'third' && length < 3);
+    });
+    var selected = els.mustPosition.options[els.mustPosition.selectedIndex];
+    if (selected && selected.disabled) {
+      els.mustPosition.value = 'any';
+      if (state.prefs) state.prefs.mustPosition = 'any';
+    }
+  }
+
+  function updateSurnameNote() {
+    if (!els.surnameInput || !els.surnameNote) return;
+    var value = els.surnameInput.value.trim();
+    var surname = E.findSurname(value);
+    if (!value) {
+      els.surnameNote.textContent = '支持单姓、复姓与父母双姓';
+      els.surnameNote.className = 'micro';
+      return;
+    }
+    if (surname && !surname.unknown) {
+      els.surnameNote.textContent = (surname.p || '') + ' · ' + (surname.s || '?') + ' 画';
+      els.surnameNote.className = 'micro ok';
+    } else {
+      els.surnameNote.textContent = '未收录该姓氏，可继续使用';
+      els.surnameNote.className = 'micro warn';
+    }
+  }
+
+  function setBusy(busy) {
+    if (els.generateBtn) els.generateBtn.disabled = busy;
+    if (els.scanBtn) {
+      els.scanBtn.disabled = false;
+      els.scanBtn.textContent = busy ? '取消扫描' : '扫全库选优';
+    }
+  }
+
+  function applyGenerateResult(result) {
+    state.results = result.names;
+    if (els.generateMeta) {
+      var note = result.sampled ? '（三字名采用抽样扫描）' : '';
+      if (result.scanned !== undefined) {
+        els.generateMeta.textContent = '已扫描 ' + formatNumber(result.scanned) + ' 种组合' + note + '，用时 ' + (result.elapsed / 1000).toFixed(1) + ' 秒；展示前 ' + result.names.length + ' 个。';
+      } else {
+        var below = (result.names || []).filter(function (item) { return item.relaxedBelow; }).length;
+        els.generateMeta.textContent = '候选字筛后 ' + result.poolSize + ' 个，共 ' + formatNumber(result.combos) + ' 种有效组合' + (result.relaxed ? '；达到最低分的不足，已放宽展示' + (below ? '，其中 ' + below + ' 个低于目标分已标注' : '') : '') + '。';
+      }
+    }
+    if (els.resultsCount) els.resultsCount.textContent = state.results.length + ' 个';
+    renderResults();
+    if (!state.results.length && els.resultList) {
+      els.resultList.innerHTML = '<div class="empty"><span class="empty-seal">宽</span><h3>没有找到合适的组合</h3><p>' + esc(result.message || '试试放宽笔画、意境或避讳条件。') + '</p></div>';
+    }
+  }
+
+  function getScanWorker() {
+    if (state.scanWorker !== undefined) return state.scanWorker;
+    if (!root.Worker) {
+      state.scanWorker = null;
+      return null;
+    }
+    try {
+      state.scanWorker = new root.Worker('./naming-worker.js');
+    } catch (err) {
+      state.scanWorker = null;
+    }
+    return state.scanWorker;
+  }
+
+  function scanAsync(options, onProgress) {
+    return new Promise(function (resolve) {
+      var worker = getScanWorker();
+      if (!worker) {
+        resolve(E.scanTop(options));
+        return;
+      }
+      var id = (state.scanSeq || 0) + 1;
+      state.scanSeq = id;
+      var settled = false;
+      function cleanup() {
+        worker.onmessage = null;
+        worker.onerror = null;
+      }
+      function finish(value) {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        state.scanCancel = null;
+        resolve(value);
+      }
+      function fallback() {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        state.scanWorker = null;
+        state.scanCancel = null;
+        try {
+          if (worker.terminate) worker.terminate();
+        } catch (err) { /* ignore */ }
+        resolve(E.scanTop(options));
+      }
+      state.scanCancel = function () {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        state.scanWorker = null;
+        state.scanCancel = null;
+        try { if (worker.terminate) worker.terminate(); } catch (err) { /* ignore */ }
+        resolve(null);
+      };
+      worker.onmessage = function (event) {
+        var data = event.data || {};
+        if (data.id !== id) return;
+        if (settled) return;
+        if (data.progress) {
+          if (typeof onProgress === 'function') onProgress(data.progress);
+          return;
+        }
+        if (data.error) {
+          fallback();
+          return;
+        }
+        finish(data.result);
+      };
+      worker.onerror = fallback;
+      try {
+        worker.postMessage({ id: id, type: 'scan', options: options });
+      } catch (err) {
+        fallback();
+      }
+    });
+  }
+
+  function cancelScan() {
+    if (state.scanCancel) {
+      state.scanCancel();
+      return;
+    }
+    state.scanning = false;
+    setBusy(false);
+  }
+
+  function runGenerate(scan) {
+    state.prefs = collectPrefs();
+    if (!scan) state.prefs.seed = Date.now();
+    persist();
+    var title = state.prefs.surname + '姓 · ' + state.prefs.length + ' 字名';
+    if (state.prefs.tags.length) title += ' · ' + state.prefs.tags.slice(0, 2).join(' / ');
+    if (els.resultsTitle) els.resultsTitle.textContent = title;
+    if (!scan) {
+      applyGenerateResult(E.generateNames(Object.assign({}, state.prefs, { count: state.prefs.count })));
+      return;
+    }
+    state.scanning = true;
+    setBusy(true);
+    if (els.generateMeta) els.generateMeta.textContent = state.prefs.length === 3 ? '正在后台抽样扫描三字名，以控制手机耗时…' : '正在后台扫描全库…';
+    if (els.resultList) {
+      els.resultList.innerHTML = '<div class="empty"><span class="empty-seal">扫</span><h3>正在扫库</h3><p>扫描在后台进行，页面仍可滚动；点“取消扫描”可随时停止。</p></div>';
+    }
+    scanAsync(Object.assign({}, state.prefs, { limit: state.prefs.count }), function (progress) {
+      if (!els.generateMeta) return;
+      var percent = progress.total > 0 ? Math.max(1, Math.min(99, Math.round(progress.scanned / progress.total * 100))) : 0;
+      els.generateMeta.textContent = '正在扫描 ' + formatNumber(progress.scanned) + ' / ' + formatNumber(progress.total) + (percent ? '（' + percent + '%）' : '') + '…';
+    }).then(function (result) {
+      if (!result) {
+        if (els.generateMeta) els.generateMeta.textContent = '扫描已取消';
+        if (state.results.length) {
+          renderResults();
+        } else if (els.resultList) {
+          els.resultList.innerHTML = '<div class="empty"><span class="empty-seal">停</span><h3>扫描已取消</h3><p>可以重新点“扫全库选优”，或先用“生成名字”快速看看。</p></div>';
+        }
+        return;
+      }
+      applyGenerateResult(result);
+    }).catch(function () {
+      applyGenerateResult(E.scanTop(Object.assign({}, state.prefs, { limit: state.prefs.count })));
+    }).finally(function () {
+      state.scanning = false;
+      state.scanCancel = null;
+      setBusy(false);
+    });
+  }
+
+  function dimBars(result) {
+    return Object.keys(DIM_LABELS).map(function (key) {
+      var value = result.dims[key];
+      return '<div class="dim"><span>' + DIM_LABELS[key] + '</span><div class="bar"><i style="width:' + value + '%"></i></div><b>' + value + '</b></div>';
+    }).join('');
+  }
+
+  function flagsHtml(result) {
+    return (result.flags || []).slice(0, 4).map(function (flag) {
+      var cls = flag.level === 'bad' ? 'bad' : flag.level === 'good' ? 'good' : 'warn';
+      return '<span class="flag ' + cls + '">' + esc(flag.text) + '</span>';
+    }).join('');
+  }
+
+  function nameCard(result, index, context) {
+    var fav = state.favorites.some(function (item) { return item.full === result.full; });
+    return '<article class="name-card" data-name-index="' + index + '" data-context="' + context + '">' +
+      '<div class="name-card-top">' +
+        '<div class="name-heading"><h3>' + esc(result.full) + '</h3><p>' + esc(result.pinyin) + '</p></div>' +
+        '<div class="score-badge ' + gradeClass(result.grade) + '"><b>' + result.score + '</b><span>' + esc(result.grade) + '</span></div>' +
+      '</div>' +
+      '<div class="name-tags">' + (result.tags || []).slice(0, 4).map(function (tag) { return '<span>' + esc(tag) + '</span>'; }).join('') +
+        (result.collision ? '<span class="risk ' + riskClass(result.collision) + '">' + esc(riskText(result)) + '</span>' : '') +
+        (result.relaxedBelow ? '<span class="risk risk-mid">低于目标分</span>' : '') +
+        (result.confidence ? '<span class="confidence conf-' + esc(result.confidence.level) + '">数据置信 ' + esc(result.confidence.label) + '</span>' : '') +
+      '</div>' +
+      '<div class="dims">' + dimBars(result) + '</div>' +
+      '<p class="review-line">' + esc(result.review ? result.review.summary : '') + '</p>' +
+      '<div class="flags">' + flagsHtml(result) + '</div>' +
+      '<div class="card-actions">' +
+        '<button class="tiny" data-action="favorite" type="button">' + (fav ? '已收藏' : '收藏') + '</button>' +
+        '<button class="tiny" data-action="copy" type="button">复制</button>' +
+        '<button class="tiny" data-action="share" type="button">分享</button>' +
+        '<button class="tiny" data-action="test" type="button">测名</button>' +
+        '<button class="tiny" data-action="char" data-char="' + esc(result.chars[0].c) + '" type="button">首字</button>' +
+      '</div>' +
+    '</article>';
+  }
+
+  function renderResults() {
+    if (!els.resultList) return;
+    if (!state.results.length) return;
+    els.resultList.innerHTML = state.results.map(function (result, index) {
+      return nameCard(result, index, 'results');
+    }).join('');
+  }
+
+  function findResult(context, index) {
+    if (context === 'results') return state.results[index];
+    if (context === 'test') return state.testResult;
+    return null;
+  }
+
+  function handleNameAction(event) {
+    var button = event.target.closest('[data-action]');
+    if (!button) return;
+    var card = button.closest('[data-context]');
+    if (!card) return;
+    var context = card.getAttribute('data-context');
+    var index = parseInt(card.getAttribute('data-name-index'), 10) || 0;
+    var result = findResult(context, index);
+    if (!result) return;
+    var action = button.getAttribute('data-action');
+    if (action === 'favorite') {
+      state.favorites = toggleFavorite(state.favorites, favoriteFromResult(result));
+      persist();
+      renderResults();
+      renderTestResult();
+      renderFavorites();
+      toast(state.favorites.some(function (item) { return item.full === result.full; }) ? '已收藏' : '已取消收藏');
+    } else if (action === 'copy') {
+      copyText(buildShareText(result));
+    } else if (action === 'share') {
+      shareText(buildShareText(result));
+    } else if (action === 'test') {
+      state.testReadingChoices = {};
+      if (els.testName) els.testName.value = result.full;
+      state.testResult = E.scoreName(E.parseFullName(result.full).surname, E.parseFullName(result.full).given, { style: els.testStyle ? els.testStyle.value : 'any' });
+      if (state.testResult) state.history = addHistory(state.history, state.testResult);
+      persist();
+      renderTestResult();
+      switchTab('test');
+    } else if (action === 'char') {
+      openCharDetail(button.getAttribute('data-char'));
+    }
+  }
+
+  function renderDaily() {
+    if (!els.dailyCard) return;
+    var word = E.dailyWord();
+    var name = E.dailyName({ surname: state.prefs.surname });
+    els.dailyCard.innerHTML = '<div class="daily-head"><div><p class="kicker">每日一字</p><h3>' + esc(word.c) + ' <small>' + esc(word.p) + '</small></h3></div><span class="daily-stroke">' + word.s + ' 画 · ' + esc(word.st) + '</span></div>' +
+      '<p class="daily-meaning">' + esc(word.m) + '</p>' +
+      '<p class="daily-use">' + esc(word.u) + '</p>' +
+      '<div class="daily-tags">' + (word.tags || []).map(function (tag) { return '<span>' + esc(tag) + '</span>'; }).join('') + '</div>' +
+      (name ? '<div class="daily-name"><span>今天可以看看</span><b>' + esc(name.full) + '</b><em>' + name.score + ' 分 · ' + esc(name.pinyin) + '</em></div>' : '') +
+      '<div class="card-actions"><button class="tiny" data-daily-char="' + esc(word.c) + '" type="button">看这个字</button><button class="tiny" data-daily-name="' + esc(name ? name.full : '') + '" type="button">测今日名</button></div>';
+  }
+
+  function charCard(char) {
+    return '<button class="char-card" data-char="' + esc(char.c) + '" type="button">' +
+      '<span class="char-glyph">' + esc(char.c) + '</span>' +
+      '<span class="char-pinyin">' + esc(char.p) + '</span>' +
+      '<span class="char-meta">' + char.s + ' 画 · ' + esc(char.st) + '</span>' +
+      '<span class="char-tags">' + (char.tags || []).slice(0, 2).map(function (tag) { return '<i>' + esc(tag) + '</i>'; }).join('') + '</span>' +
+      '<span class="char-mean">' + esc(truncate(char.m, 30)) + '</span>' +
+    '</button>';
+  }
+
+  function renderCharGrid() {
+    if (!els.charGrid) return;
+    var all = searchChars(E.getChars(), state.charFilters.query, state.charFilters);
+    var shown = all.slice(0, state.charLimit);
+    els.charGrid.innerHTML = shown.length ? shown.map(charCard).join('') : '<div class="empty small"><p>没有符合条件的字，换个关键词或放宽笔画。</p></div>';
+    if (els.charMoreBtn) els.charMoreBtn.hidden = all.length <= shown.length;
+    if (els.charStrokeVal) els.charStrokeVal.textContent = String(state.charFilters.maxStrokes);
+  }
+
+  function openCharDetail(c) {
+    var char = E.getChar(c);
+    if (!char) return;
+    var related = E.relatedChars(c, 8);
+    var source = [];
+    if (char.wx) source.push('五行 ' + char.wx);
+    if (char.rad) source.push('部首 ' + char.rad);
+    if (char.trad && char.trad !== char.c) source.push('繁体 ' + char.trad);
+    if (char.lv) source.push(char.lv + ' 级字');
+    var html = '<h2 id="modalTitle" class="modal-title">' + esc(char.c) + ' <small>' + esc(char.p) + '</small></h2>' +
+      '<div class="modal-char-meta">' + char.s + ' 画 · ' + esc(char.st) + ' · ' + esc(GENDER_LABELS[char.g] || '中性') + (source.length ? ' · ' + esc(source.join(' · ')) : '') + '</div>' +
+      '<div class="modal-tags">' + (char.tags || []).map(function (tag) { return '<span>' + esc(tag) + '</span>'; }).join('') + '</div>' +
+      '<h3>释义</h3><p>' + esc(char.m) + '</p>' +
+      '<h3>入名参考</h3><p>' + esc(char.u) + '</p>' +
+      '<div class="modal-actions"><button class="primary small" data-modal-action="test-char" data-char="' + esc(char.c) + '" type="button">用这个字测名</button><button class="ghost small" data-modal-action="copy-char" data-char="' + esc(char.c) + '" type="button">复制</button></div>' +
+      (related.length ? '<h3>意境相近</h3><div class="related-row">' + related.map(function (item) {
+        return '<button class="related-chip" data-modal-char="' + esc(item.c) + '" type="button">' + esc(item.c) + ' <small>' + esc(item.p) + '</small></button>';
+      }).join('') + '</div>' : '');
+    openModal(html);
+  }
+
+  function renderTestResult() {
+    if (!els.testResult) return;
+    var result = state.testResult;
+    if (!result) {
+      els.testResult.innerHTML = '<div class="empty"><span class="empty-seal">测</span><h3>输入一个名字，看看它落在哪里</h3><p>会从音韵、字形、寓意、独特性四项给出分数，并提示名人撞名与谐音。</p></div>';
+      return;
+    }
+    var collision = result.collision || E.collisionCheck(result.full, result.given, result.surnameInfo, result.chars);
+    var similar = result.similar || E.similarNames(result.full, result.given, result.surnameInfo, 5);
+    var chars = result.chars.map(function (char) {
+      return '<div class="test-char"><b>' + esc(char.c) + '</b><span>' + esc(char.p) + '</span><em>' + char.s + ' 画 · ' + esc(char.st) + '</em><p>' + esc(char.m) + '</p><small>' + esc(char.u) + '</small></div>';
+    }).join('');
+    var review = result.review || { strengths: [], suggestions: [], summary: '' };
+    var readingHtml = result.chars.filter(function (char) {
+      return char.readings && char.readings.length > 1;
+    }).map(function (char) {
+      return '<label class="reading-pick"><span>' + esc(char.c) + '</span><select data-reading-char="' + esc(char.c) + '" aria-label="' + esc(char.c) + ' 的读音">' +
+        char.readings.map(function (reading) {
+          return '<option value="' + esc(reading.py) + '"' + (reading.py === char.py ? ' selected' : '') + '>' + esc(reading.p) + '（' + esc(reading.t) + '声）</option>';
+        }).join('') + '</select></label>';
+    }).join('');
+    var fav = state.favorites.some(function (item) { return item.full === result.full; });
+    var factorHtml = collision.factors && collision.factors.length ? '<ul class="risk-factors">' + collision.factors.slice(0, 8).map(function (factor) {
+      var cls = factor.level === 'bad' ? 'bad' : factor.level === 'good' ? 'good' : 'warn';
+      return '<li class="' + cls + '">' + esc(factor.text) + '</li>';
+    }).join('') + '</ul>' : '';
+    els.testResult.innerHTML = '<div class="test-card">' +
+      '<div class="test-top"><div><p class="kicker">测名结果</p><h2>' + esc(result.full) + '</h2><p>' + esc(result.pinyin) + ' · 声调 ' + esc(result.tonePattern || '—') + '</p></div><div class="score-badge ' + gradeClass(result.grade) + '"><b>' + result.score + '</b><span>' + esc(result.grade) + '</span></div></div>' +
+      (result.confidence ? '<p class="confidence-line">数据置信度 <b>' + esc(result.confidence.label) + '</b> · ' + esc(result.confidence.note) + '</p>' : '') +
+      (readingHtml ? '<div class="reading-row"><span class="reading-label">多音字读音</span>' + readingHtml + '</div>' : '') +
+      '<div class="dims">' + dimBars(result) + '</div>' +
+      '<p class="review-line">' + esc(review.summary) + '</p>' +
+      '<div class="review-columns"><div><h3>可取之处</h3><ul>' + review.strengths.map(function (item) { return '<li>' + esc(item) + '</li>'; }).join('') + '</ul></div><div><h3>可以再想</h3><ul>' + review.suggestions.map(function (item) { return '<li>' + esc(item) + '</li>'; }).join('') + '</ul></div></div>' +
+      '<div class="flags">' + flagsHtml(result) + '</div>' +
+      '<div class="collision-box"><div class="collision-head"><h3>撞名与常见度参考</h3><span class="risk ' + riskClass(collision) + '">' + esc(collisionLabel(collision)) + '</span></div><p>' + esc(collision.reasons.join('；')) + '</p>' + factorHtml + '<p class="micro">' + esc(collision.note) + '</p>' +
+      (similar.length ? '<div class="similar-row">' + similar.map(function (item) {
+        return '<span class="similar-item"><b>' + esc(item.name) + '</b><small>' + esc(item.source) + ' · ' + esc(item.reason) + '</small></span>';
+      }).join('') + '</div>' : '') + '</div>' +
+      '<h3 class="char-title">逐字看</h3><div class="test-chars">' + chars + '</div>' +
+      '<div class="card-actions">' +
+        '<button class="tiny" data-test-action="favorite" type="button">' + (fav ? '已收藏' : '收藏') + '</button>' +
+        '<button class="tiny" data-test-action="copy" type="button">复制</button>' +
+        '<button class="tiny" data-test-action="share" type="button">分享</button>' +
+        '<button class="tiny" data-test-action="test" type="button">重新测</button>' +
+      '</div>' +
+    '</div>';
+    if (els.testResult.querySelector('[data-action="favorite"]')) {
+      /* 收藏按钮由独立事件处理，避免与结果卡索引混用 */
+    }
+  }
+
+  function runTest(preserveReadings) {
+    if (!els.testName) return;
+    var raw = els.testName.value.trim();
+    if (!raw) {
+      toast('先输入一个姓名');
+      return;
+    }
+    var parsed = E.parseFullName(raw);
+    if (!parsed.given.length) {
+      toast('至少输入姓和名两个字');
+      return;
+    }
+    var style = els.testStyle ? els.testStyle.value : 'any';
+    if (!preserveReadings) state.testReadingChoices = {};
+    var choices = {};
+    Object.keys(state.testReadingChoices || {}).forEach(function (char) {
+      if (parsed.given.indexOf(char) >= 0) choices[char] = state.testReadingChoices[char];
+    });
+    state.testResult = E.scoreName(parsed.surname, parsed.given, { style: style, readings: choices });
+    if (!state.testResult) {
+      toast('这个名字暂时测不了');
+      return;
+    }
+    state.history = addHistory(state.history, state.testResult);
+    persist();
+    renderTestResult();
+  }
+
+  function renderLibrary() {
+    if (!els.charTable) return;
+    var stats = E.getStats();
+    if (els.libraryCount) els.libraryCount.textContent = stats.chars + ' 字';
+    if (els.libraryNote) {
+      els.libraryNote.innerHTML = '<p>当前字库共 <b>' + stats.chars + '</b> 字，其中一级字 ' + stats.level1 + ' 个、二级字 ' + stats.level2 + ' 个；可组成 <b>' + formatNumber(stats.combos) + '</b> 种有序两字组合。另有 ' + formatNumber(stats.lookup) + ' 个一二级字用于测名时补全读音与笔画；' + (stats.multiReadings || 0) + ' 个多音字保留可选读音。</p>' +
+        '<p class="micro">拼音、部首、笔画、五行、繁体来自 <b>通用规范汉字表</b>（ben-hua/general_standard_chinese，Apache-2.0）；结构、气质、标签、释义与评分规则由本项目人工整理。五行仅作趣味参考。</p>';
+    }
+    var query = state.libraryFilters.query;
+    var tag = state.libraryFilters.tag;
+    var all = E.getChars().filter(function (char) {
+      if (tag && (char.tags || []).indexOf(tag) < 0) return false;
+      if (!query) return true;
+      return [char.c, char.p, char.m, char.u].concat(char.tags || []).join(' ').toLowerCase().indexOf(query.toLowerCase()) >= 0;
+    });
+    els.charTable.innerHTML = all.map(function (char) {
+      return '<button class="table-row" data-char="' + esc(char.c) + '" type="button"><b>' + esc(char.c) + '</b><span>' + esc(char.p) + '</span><span>' + char.s + ' 画</span><span>' + esc(char.st) + '</span><span>' + esc(GENDER_LABELS[char.g]) + '</span><span class="table-tags">' + (char.tags || []).slice(0, 2).map(esc).join(' / ') + '</span><span class="table-mean">' + esc(truncate(char.m, 34)) + '</span></button>';
+    }).join('') || '<div class="empty small"><p>没有匹配的字。</p></div>';
+  }
+
+  function renderFamous() {
+    if (!els.famousList) return;
+    var all = E.getFamous();
+    var q = state.famousFilters.query.toLowerCase();
+    var cat = state.famousFilters.cat;
+    var filtered = all.filter(function (item) {
+      if (cat && item.cat !== cat) return false;
+      if (!q) return true;
+      return [item.n, item.cat, item.note].join(' ').toLowerCase().indexOf(q) >= 0;
+    });
+    if (els.famousCount) els.famousCount.textContent = filtered.length + ' 条';
+    var shown = filtered.slice(0, state.famousLimit);
+    els.famousList.innerHTML = shown.map(function (item) {
+      return '<div class="famous-item"><div><b>' + esc(item.n) + '</b><span>' + esc(item.cat) + '</span><p>' + esc(item.note) + '</p></div><div class="famous-actions"><button class="tiny" data-famous-action="test" data-name="' + esc(item.n) + '" type="button">测名</button><button class="tiny" data-famous-action="avoid" data-name="' + esc(item.n) + '" type="button">加入避讳</button></div></div>';
+    }).join('') || '<div class="empty small"><p>没有匹配的名人条目。</p></div>';
+    if (els.famousMoreBtn) els.famousMoreBtn.hidden = filtered.length <= shown.length;
+  }
+
+  function renderCompare() {
+    if (!els.compareBox) return;
+    state.compare = state.compare.filter(function (name) {
+      return state.favorites.some(function (item) { return item.full === name; });
+    });
+    var items = state.compare.map(function (name) {
+      return state.favorites.find(function (item) { return item.full === name; });
+    }).filter(Boolean);
+    if (items.length < 2) {
+      els.compareBox.hidden = !items.length;
+      els.compareBox.innerHTML = items.length ? '<p class="micro">已选 1 个，再点一个“对比”即可并排比较。</p>' : '';
+      return;
+    }
+    var rows = [
+      ['综合', function (item) { return item.score + ' 分 · ' + item.grade; }],
+      ['音韵', function (item) { return item.dims ? item.dims.sound : '—'; }],
+      ['字形', function (item) { return item.dims ? item.dims.shape : '—'; }],
+      ['寓意', function (item) { return item.dims ? item.dims.meaning : '—'; }],
+      ['独特', function (item) { return item.dims ? item.dims.unique : '—'; }],
+      ['提示', function (item) { return (item.badges || []).join(' / ') || '—'; }],
+      ['备注', function (item) { return item.note || '—'; }]
+    ];
+    els.compareBox.hidden = false;
+    els.compareBox.innerHTML = '<div class="compare-head"><b>并排对比</b><button class="tiny" data-compare-clear type="button">清空</button></div>' +
+      '<table class="compare-table"><thead><tr><th></th>' + items.map(function (item) {
+        return '<th>' + esc(item.full) + '</th>';
+      }).join('') + '</tr></thead><tbody>' + rows.map(function (row) {
+        return '<tr><th>' + row[0] + '</th>' + items.map(function (item) {
+          return '<td>' + esc(String(row[1](item))) + '</td>';
+        }).join('') + '</tr>';
+      }).join('') + '</tbody></table>';
+  }
+
+  function renderFavorites() {
+    if (els.favoriteCount) els.favoriteCount.textContent = state.favorites.length + ' 个';
+    renderCompare();
+    if (els.favoriteList) {
+      els.favoriteList.innerHTML = state.favorites.length ? state.favorites.map(function (item) {
+        var selected = state.compare.indexOf(item.full) >= 0;
+        var badges = (item.badges || []).map(function (badge) {
+          return '<span class="flag ' + (badge === '正面联想' ? 'good' : 'warn') + '">' + esc(badge) + '</span>';
+        }).join('');
+        return '<div class="favorite-item"><div class="favorite-top"><div><b>' + esc(item.full) + '</b><span>' + esc(item.pinyin) + '</span></div><div class="score-badge small ' + gradeClass(item.grade) + '"><b>' + item.score + '</b><span>' + esc(item.grade) + '</span></div></div>' +
+          '<div class="favorite-meta">' + esc((item.tags || []).join(' / ')) + ' · ' + formatDate(item.savedAt) + '</div>' +
+          (badges ? '<div class="flags">' + badges + '</div>' : '') +
+          '<input class="fav-note" data-note-name="' + esc(item.full) + '" maxlength="80" placeholder="备注（可选）：为什么喜欢它" value="' + esc(item.note || '') + '" aria-label="' + esc(item.full) + ' 备注">' +
+          '<div class="card-actions"><button class="tiny" data-fav-action="test" data-name="' + esc(item.full) + '" type="button">测名</button><button class="tiny' + (selected ? ' on' : '') + '" data-fav-action="compare" data-name="' + esc(item.full) + '" type="button">' + (selected ? '已选对比' : '对比') + '</button><button class="tiny" data-fav-action="copy" data-name="' + esc(item.full) + '" type="button">复制</button><button class="tiny" data-fav-action="remove" data-name="' + esc(item.full) + '" type="button">移除</button></div></div>';
+      }).join('') : '<div class="empty small"><p>还没有收藏。生成或测名后，点“收藏”就会留在这里。</p></div>';
+    }
+    if (els.historyList) {
+      els.historyList.innerHTML = state.history.length ? state.history.map(function (item) {
+        return '<button class="history-row" data-history-name="' + esc(item.full) + '" type="button"><span>' + esc(item.full) + '</span><em>' + item.score + ' 分 · ' + esc(item.grade) + '</em><small>' + formatDate(item.at) + '</small></button>';
+      }).join('') : '<p class="micro">还没有测名记录。</p>';
+    }
+  }
+
+  function testName(name) {
+    if (!els.testName) return;
+    els.testName.value = name;
+    state.testReadingChoices = {};
+    switchTab('test');
+    runTest();
+  }
+
+  function avoidName(name) {
+    if (!els.avoidInput) return;
+    var existing = els.avoidInput.value.trim();
+    var value = (existing ? existing + '、' : '') + name;
+    els.avoidInput.value = value.slice(0, 24);
+    state.prefs.avoid = els.avoidInput.value;
+    persist();
+    switchTab('generate');
+    toast('已加入避讳，下次生成会避开');
+  }
+
+  function downloadFavorites() {
+    if (!state.favorites.length) {
+      toast('还没有收藏');
+      return;
+    }
+    try {
+      var blob = new Blob([JSON.stringify({ app: '字斟名酌', version: 1, favorites: state.favorites }, null, 2)], { type: 'application/json' });
+      var url = URL.createObjectURL(blob);
+      var link = document.createElement('a');
+      link.href = url;
+      link.download = '字斟名酌-收藏.json';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+      toast('已导出收藏');
+    } catch (err) {
+      toast('导出失败');
+    }
+  }
+
+  function importFavorites(file) {
+    if (!file) return;
+    if (file.size && file.size > 2 * 1024 * 1024) {
+      toast('收藏文件过大，请检查后再导入');
+      return;
+    }
+    var reader = new (root.FileReader || FileReader)();
+    reader.onload = function () {
+      try {
+        var payload = JSON.parse(String(reader.result || '{}'));
+        var incoming = Array.isArray(payload) ? payload : (Array.isArray(payload.favorites) ? payload.favorites : []);
+        if (!incoming.length) {
+          toast('文件里没有可导入的收藏');
+          return;
+        }
+        var before = state.favorites.length;
+        state.favorites = normalizeFavorites(state.favorites.concat(incoming));
+        persist();
+        renderFavorites();
+        toast('已导入 ' + Math.max(0, state.favorites.length - before) + ' 个收藏');
+      } catch (err) {
+        toast('导入失败：文件不是有效的收藏 JSON');
+      }
+    };
+    reader.onerror = function () {
+      toast('读取文件失败');
+    };
+    reader.readAsText(file, 'utf-8');
+  }
+
+  function showAbout() {
+    openModal('<h2 id="modalTitle" class="modal-title">方法与数据</h2>' +
+      '<p>字斟名酌不是“算命”，也不承诺“好名”。它做的事情很朴素：先把候选字限制在常用、好写、适合入名的范围内，再按音韵、字形、寓意与撞名风险逐项打分，帮父母更快地缩小范围。</p>' +
+      '<h3>四项评分</h3><ul><li><b>音韵 32%</b>：声调起伏、相邻声母/韵母是否重复、声母发音部位与方法、末字收尾；复姓会完整纳入。</li><li><b>寓意 30%</b>：人工整理的意象标签、字义强度与气质软匹配。</li><li><b>字形 20%</b>：笔画总量、字与字笔画差、结构变化与书写负担。</li><li><b>独特 18%</b>：名人撞名、内置常见名参考、高频起名字、叠字、避雷与谐音；与“重名风险”共用同一模型。</li></ul>' +
+      '<h3>数据与边界</h3><p>单字读音、部首、笔画、五行、繁体来自《通用规范汉字表》公开数据（Apache-2.0）；500 字的释义、用法、气质与标签由本项目人工整理，另有 6492 个一二级字用于测名补全。多音字保留多个读音，名字场景的默认读音是人工约定，可在测名结果中切换。</p><p>名人库、常见名参考、谐音词与避雷示例都是项目人工整理的参考表，不是户籍统计或真实频率数据。重名风险只表示“在内置表里是否常见”，不能推断现实中的同龄重名率。数据置信度只表示字库字段完整度，不代表名字好坏。五行只作趣味参考，不作为命理依据。</p>' +
+      '<p class="micro">向 YaoZeyuan/name-generator 的音韵规则与多音字取音思路、SiwuXue/chinese-naming-mcp-toolset 的重名检查框架致意；本项目未直接复制其数据或代码，重名判断以本地可解释规则实现。</p>');
+  }
+
+  function bindEvents() {
+    if (els.tabs) {
+      els.tabs.addEventListener('click', function (event) {
+        var button = event.target.closest('[data-tab]');
+        if (button) switchTab(button.getAttribute('data-tab'));
+      });
+      els.tabs.addEventListener('keydown', function (event) {
+        if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].indexOf(event.key) < 0) return;
+        event.preventDefault();
+        var current = TABS.indexOf((document.activeElement && document.activeElement.getAttribute('data-tab')) || 'generate');
+        var next = current;
+        if (event.key === 'ArrowLeft') next = (current - 1 + TABS.length) % TABS.length;
+        if (event.key === 'ArrowRight') next = (current + 1) % TABS.length;
+        if (event.key === 'Home') next = 0;
+        if (event.key === 'End') next = TABS.length - 1;
+        switchTab(TABS[next]);
+        var target = document.getElementById('tab-' + TABS[next]);
+        if (target) target.focus();
+      });
+    }
+    if (els.genderSeg) {
+      els.genderSeg.addEventListener('click', function (event) {
+        var button = event.target.closest('[data-gender]');
+        if (!button) return;
+        state.prefs.gender = button.getAttribute('data-gender');
+        setActive('#genderSeg button', 'data-gender', state.prefs.gender);
+        persist();
+      });
+    }
+    if (els.tagPicker) {
+      els.tagPicker.addEventListener('click', function (event) {
+        var button = event.target.closest('[data-tag]');
+        if (!button) return;
+        var tag = button.getAttribute('data-tag');
+        var index = state.prefs.tags.indexOf(tag);
+        if (index >= 0) state.prefs.tags.splice(index, 1);
+        else state.prefs.tags.push(tag);
+        button.classList.toggle('active', index < 0);
+        persist();
+      });
+    }
+    if (els.strokeRange) {
+      els.strokeRange.addEventListener('input', function () {
+        state.prefs.maxStrokes = clamp(parseInt(els.strokeRange.value, 10) || 15, 5, 18);
+        if (els.strokeVal) els.strokeVal.textContent = String(state.prefs.maxStrokes);
+      });
+    }
+    if (els.minScoreRange) {
+      els.minScoreRange.addEventListener('input', function () {
+        state.prefs.minScore = clamp(parseInt(els.minScoreRange.value, 10) || 76, 68, 90);
+        if (els.minScoreVal) els.minScoreVal.textContent = String(state.prefs.minScore);
+      });
+    }
+    [['surnameInput', 'input', updateSurnameNote], ['styleSelect', 'change', null], ['toneSelect', 'change', null], ['nameLength', 'change', null], ['countSelect', 'change', null], ['avoidInput', 'input', null], ['mustInput', 'input', null], ['mustPosition', 'change', null]].forEach(function (pair) {
+      var el = els[pair[0]];
+      if (!el) return;
+      el.addEventListener(pair[1], function () {
+        if (pair[2]) pair[2]();
+        state.prefs = collectPrefs();
+        if (pair[0] === 'nameLength') syncMustPositionOptions();
+        persist();
+      });
+    });
+    ['avoidFamous', 'avoidCommon', 'avoidHomophone', 'allowRepeat', 'genderStrict'].forEach(function (id) {
+      if (!els[id]) return;
+      els[id].addEventListener('change', function () {
+        state.prefs = collectPrefs();
+        persist();
+      });
+    });
+    if (els.generateBtn) els.generateBtn.addEventListener('click', function () { runGenerate(false); });
+    if (els.scanBtn) els.scanBtn.addEventListener('click', function () {
+      if (state.scanning) {
+        cancelScan();
+        return;
+      }
+      runGenerate(true);
+    });
+    if (els.resultList) els.resultList.addEventListener('click', handleNameAction);
+    if (els.testResult) els.testResult.addEventListener('click', function (event) {
+      var action = event.target.closest('[data-test-action]');
+      if (!action) return;
+      var kind = action.getAttribute('data-test-action');
+      if (kind === 'copy') copyText(buildShareText(state.testResult));
+      if (kind === 'share') shareText(buildShareText(state.testResult));
+      if (kind === 'favorite') {
+        state.favorites = toggleFavorite(state.favorites, favoriteFromResult(state.testResult));
+        persist();
+        renderTestResult();
+        renderResults();
+        renderFavorites();
+        toast(state.favorites.some(function (item) { return item.full === state.testResult.full; }) ? '已收藏' : '已取消收藏');
+      }
+      if (kind === 'test') runTest();
+    });
+    if (els.testResult) els.testResult.addEventListener('change', function (event) {
+      var select = event.target.closest('[data-reading-char]');
+      if (!select) return;
+      state.testReadingChoices[select.getAttribute('data-reading-char')] = select.value;
+      runTest(true);
+    });
+    if (els.testBtn) els.testBtn.addEventListener('click', function () { runTest(false); });
+    if (els.testName) {
+      els.testName.addEventListener('keydown', function (event) {
+        if (event.key === 'Enter') runTest();
+      });
+      els.testName.addEventListener('input', function () {
+        state.testReadingChoices = {};
+      });
+    }
+    if (els.randomCharBtn) els.randomCharBtn.addEventListener('click', function () {
+      var chars = E.getChars();
+      openCharDetail(chars[Math.floor(Math.random() * chars.length)].c);
+    });
+    if (els.charSearch) els.charSearch.addEventListener('input', function () {
+      state.charFilters.query = els.charSearch.value;
+      state.charLimit = 36;
+      renderCharGrid();
+    });
+    if (els.charGender) els.charGender.addEventListener('change', function () {
+      state.charFilters.gender = els.charGender.value;
+      state.charLimit = 36;
+      renderCharGrid();
+    });
+    if (els.charTag) els.charTag.addEventListener('change', function () {
+      state.charFilters.tag = els.charTag.value;
+      state.charLimit = 36;
+      renderCharGrid();
+    });
+    if (els.charStroke) els.charStroke.addEventListener('input', function () {
+      state.charFilters.maxStrokes = clamp(parseInt(els.charStroke.value, 10) || 15, 5, 18);
+      state.charLimit = 36;
+      renderCharGrid();
+    });
+    if (els.charMoreBtn) els.charMoreBtn.addEventListener('click', function () {
+      state.charLimit += 36;
+      renderCharGrid();
+    });
+    if (els.charGrid) els.charGrid.addEventListener('click', function (event) {
+      var button = event.target.closest('[data-char]');
+      if (button) openCharDetail(button.getAttribute('data-char'));
+    });
+    if (els.dailyCard) els.dailyCard.addEventListener('click', function (event) {
+      var charButton = event.target.closest('[data-daily-char]');
+      var nameButton = event.target.closest('[data-daily-name]');
+      if (charButton) openCharDetail(charButton.getAttribute('data-daily-char'));
+      if (nameButton && nameButton.getAttribute('data-daily-name')) testName(nameButton.getAttribute('data-daily-name'));
+    });
+    if (els.librarySearch) els.librarySearch.addEventListener('input', function () {
+      state.libraryFilters.query = els.librarySearch.value;
+      renderLibrary();
+    });
+    if (els.libraryTag) els.libraryTag.addEventListener('change', function () {
+      state.libraryFilters.tag = els.libraryTag.value;
+      renderLibrary();
+    });
+    if (els.charTable) els.charTable.addEventListener('click', function (event) {
+      var row = event.target.closest('[data-char]');
+      if (row) openCharDetail(row.getAttribute('data-char'));
+    });
+    if (els.famousSearch) els.famousSearch.addEventListener('input', function () {
+      state.famousFilters.query = els.famousSearch.value;
+      state.famousLimit = 60;
+      renderFamous();
+    });
+    if (els.famousCat) els.famousCat.addEventListener('change', function () {
+      state.famousFilters.cat = els.famousCat.value;
+      state.famousLimit = 60;
+      renderFamous();
+    });
+    if (els.famousMoreBtn) els.famousMoreBtn.addEventListener('click', function () {
+      state.famousLimit += 60;
+      renderFamous();
+    });
+    if (els.famousList) els.famousList.addEventListener('click', function (event) {
+      var button = event.target.closest('[data-famous-action]');
+      if (!button) return;
+      var name = button.getAttribute('data-name');
+      if (button.getAttribute('data-famous-action') === 'avoid') avoidName(name);
+      else testName(name);
+    });
+    if (els.favoriteList) els.favoriteList.addEventListener('click', function (event) {
+      var button = event.target.closest('[data-fav-action]');
+      if (!button) return;
+      var name = button.getAttribute('data-name');
+      var action = button.getAttribute('data-fav-action');
+      var item = state.favorites.find(function (entry) { return entry.full === name; });
+      if (action === 'remove') {
+        state.favorites = state.favorites.filter(function (entry) { return entry.full !== name; });
+        persist();
+        renderFavorites();
+        toast('已移除');
+      } else if (action === 'copy' && item) {
+        copyText(item.full + '  ' + item.pinyin + '\n' + item.score + ' 分 · ' + item.grade);
+      } else if (action === 'test') {
+        testName(name);
+      } else if (action === 'compare' && item) {
+        var compareIndex = state.compare.indexOf(name);
+        if (compareIndex >= 0) {
+          state.compare.splice(compareIndex, 1);
+        } else {
+          if (state.compare.length >= 4) {
+            toast('最多同时对比 4 个');
+            return;
+          }
+          state.compare.push(name);
+        }
+        renderFavorites();
+      }
+    });
+    if (els.favoriteList) els.favoriteList.addEventListener('change', function (event) {
+      var input = event.target.closest('[data-note-name]');
+      if (!input) return;
+      var noteName = input.getAttribute('data-note-name');
+      var noteItem = state.favorites.find(function (entry) { return entry.full === noteName; });
+      if (!noteItem) return;
+      noteItem.note = String(input.value || '').slice(0, 80);
+      persist();
+      renderFavorites();
+      toast('备注已保存');
+    });
+    if (els.compareBox) els.compareBox.addEventListener('click', function (event) {
+      if (!event.target.closest('[data-compare-clear]')) return;
+      state.compare = [];
+      renderFavorites();
+    });
+    if (els.historyList) els.historyList.addEventListener('click', function (event) {
+      var button = event.target.closest('[data-history-name]');
+      if (button) testName(button.getAttribute('data-history-name'));
+    });
+    if (els.exportFavorites) els.exportFavorites.addEventListener('click', downloadFavorites);
+    if (els.importFavoritesBtn && els.importFavorites) {
+      els.importFavoritesBtn.addEventListener('click', function () { els.importFavorites.click(); });
+      els.importFavorites.addEventListener('change', function () {
+        importFavorites(els.importFavorites.files && els.importFavorites.files[0]);
+        els.importFavorites.value = '';
+      });
+    }
+    if (els.clearFavorites) els.clearFavorites.addEventListener('click', function () {
+      if (!state.favorites.length) return;
+      if (root.confirm && !root.confirm('确定清空全部收藏吗？')) return;
+      state.favorites = [];
+      persist();
+      renderFavorites();
+      toast('收藏已清空');
+    });
+    if (els.aboutBtn) els.aboutBtn.addEventListener('click', showAbout);
+    if (els.modalClose) els.modalClose.addEventListener('click', closeModal);
+    if (els.modal) {
+      els.modal.addEventListener('click', function (event) {
+        if (event.target === els.modal) closeModal();
+      });
+      els.modalBody.addEventListener('click', function (event) {
+        var related = event.target.closest('[data-modal-char]');
+        if (related) {
+          openCharDetail(related.getAttribute('data-modal-char'));
+          return;
+        }
+        var action = event.target.closest('[data-modal-action]');
+        if (!action) return;
+        var kind = action.getAttribute('data-modal-action');
+        var char = action.getAttribute('data-char');
+        if (kind === 'copy-char') copyText(char);
+        if (kind === 'test-char') {
+          closeModal();
+          if (els.testName) els.testName.value = state.prefs.surname + char;
+          switchTab('test');
+          runTest();
+        }
+      });
+    }
+    document.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape') closeModal();
+      trapModalFocus(event);
+    });
+  }
+
+  function cacheElements() {
+    [
+      'statRow', 'tabs', 'surnameInput', 'surnameNote', 'surnameList', 'genderSeg', 'genderStrict', 'tagPicker',
+      'styleSelect', 'toneSelect', 'nameLength', 'countSelect', 'strokeRange', 'strokeVal',
+      'minScoreRange', 'minScoreVal', 'avoidInput', 'mustInput',
+      'mustPosition', 'avoidFamous', 'avoidCommon', 'avoidHomophone', 'allowRepeat', 'generateBtn', 'scanBtn',
+      'generateMeta', 'resultsTitle', 'resultsCount', 'resultList', 'randomCharBtn', 'dailyCard',
+      'charSearch', 'charGender', 'charTag', 'charStroke', 'charStrokeVal', 'charGrid', 'charMoreBtn',
+      'testName', 'testStyle', 'testBtn', 'testResult', 'libraryCount', 'libraryNote',
+      'librarySearch', 'libraryTag', 'charTable', 'famousCount', 'famousSearch', 'famousCat',
+      'famousList', 'famousMoreBtn', 'favoriteCount', 'exportFavorites', 'importFavoritesBtn',
+      'importFavorites', 'clearFavorites', 'compareBox',
+      'favoriteList', 'historyList', 'aboutBtn', 'modal', 'modalBody', 'modalClose', 'toast'
+    ].forEach(function (id) {
+      els[id] = document.getElementById(id);
+    });
+  }
+
+  function boot() {
+    if (!E) {
+      document.body.innerHTML = '<p style="padding:24px;font-family:sans-serif">字库加载失败，请刷新页面。</p>';
+      return;
+    }
+    E.ensure();
+    cacheElements();
+    var saved;
+    try {
+      saved = loadState(JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}'));
+    } catch (err) {
+      saved = loadState({});
+    }
+    state.prefs = saved.prefs;
+    state.favorites = saved.favorites;
+    state.history = saved.history;
+    populate();
+    applyPrefsToForm();
+    bindEvents();
+    renderDaily();
+    renderTestResult();
+    renderFavorites();
+    renderLibrary();
+    renderCharGrid();
+    if (navigator.serviceWorker) {
+      navigator.serviceWorker.register('./sw.js').catch(function () {});
+    }
+  }
+
+  root.__naming = {
+    TABS: TABS.slice(),
+    TASTE_TAGS: TASTE_TAGS.slice(),
+    defaultPrefs: defaultPrefs,
+    normalizePrefs: normalizePrefs,
+    normalizeFavorite: normalizeFavorite,
+    normalizeFavorites: normalizeFavorites,
+    normalizeHistory: normalizeHistory,
+    loadState: loadState,
+    favoriteFromResult: favoriteFromResult,
+    toggleFavorite: toggleFavorite,
+    addHistory: addHistory,
+    buildShareText: buildShareText,
+    searchChars: searchChars,
+    gradeClass: gradeClass,
+    state: state
+  };
+
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+    else boot();
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : this);

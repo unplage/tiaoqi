@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#f4efe2">
+<title>字斟名酌 · 宝宝起名 · TiaoQi Arcade</title>
+<meta name="description" content="从常用规范汉字中挑字，按音韵、字形、寓意与重名风险评分，生成好听、好写的宝宝名字。数据来源与评分边界透明，离线可用。">
+<link rel="manifest" href="./manifest.json">
+<link rel="icon" href="../../icons/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="../../icons/icon-180.png" sizes="180x180">
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<div class="app">
+  <header class="hero">
+    <div class="hero-top">
+      <div class="brand">
+        <span class="seal" aria-hidden="true">名</span>
+        <div>
+          <p class="eyebrow">宝宝起名 · 字斟名酌</p>
+          <h1>把好字，酿成好名</h1>
+        </div>
+      </div>
+      <button class="ghost small" id="aboutBtn" type="button">方法与数据</button>
+    </div>
+    <p class="lede">以《通用规范汉字表》为底，收 500 个适合入名的常用字：先看音韵与字形，再读人工整理的寓意与用法，最后查名人撞名与谐音风险。常见名为人工参考而非户籍统计，所有结果只作参考。</p>
+    <div class="stat-row" id="statRow" aria-label="字库统计"></div>
+  </header>
+
+  <nav class="tabs" id="tabs" role="tablist" aria-label="功能导航">
+    <button class="tab active" id="tab-generate" data-tab="generate" type="button" role="tab" aria-controls="panel-generate" aria-selected="true" tabindex="0"><span>起</span>起名</button>
+    <button class="tab" id="tab-char" data-tab="char" type="button" role="tab" aria-controls="panel-char" aria-selected="false" tabindex="-1"><span>字</span>单字</button>
+    <button class="tab" id="tab-test" data-tab="test" type="button" role="tab" aria-controls="panel-test" aria-selected="false" tabindex="-1"><span>测</span>测名</button>
+    <button class="tab" id="tab-library" data-tab="library" type="button" role="tab" aria-controls="panel-library" aria-selected="false" tabindex="-1"><span>典</span>字库</button>
+    <button class="tab" id="tab-famous" data-tab="famous" type="button" role="tab" aria-controls="panel-famous" aria-selected="false" tabindex="-1"><span>贤</span>名人</button>
+    <button class="tab" id="tab-favorites" data-tab="favorites" type="button" role="tab" aria-controls="panel-favorites" aria-selected="false" tabindex="-1"><span>藏</span>收藏</button>
+  </nav>
+
+  <main>
+    <section class="panel active" id="panel-generate" data-panel="generate" role="tabpanel" aria-labelledby="tab-generate" tabindex="0">
+      <div class="workspace">
+        <aside class="form-card">
+          <div class="section-head">
+            <div>
+              <p class="kicker">第一步</p>
+              <h2>说说你想要的名字</h2>
+            </div>
+            <span class="hint-mark" title="姓氏与偏好只保存在本机">本地</span>
+          </div>
+
+          <label class="field-label" for="surnameInput">姓氏</label>
+          <div class="input-with-note">
+            <input id="surnameInput" type="text" maxlength="2" inputmode="text" placeholder="例如：李" list="surnameList" autocomplete="off">
+            <span id="surnameNote" class="micro">支持单姓、复姓与父母双姓</span>
+          </div>
+          <datalist id="surnameList"></datalist>
+
+          <div class="grid2">
+            <div>
+              <label class="field-label" for="nameLength">名字长度</label>
+              <select id="nameLength">
+                <option value="1">单字名</option>
+                <option value="2" selected>两字名</option>
+                <option value="3">三字名</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="countSelect">展示数量</label>
+              <select id="countSelect">
+                <option value="6">6 个</option>
+                <option value="12" selected>12 个</option>
+                <option value="24">24 个</option>
+                <option value="36">36 个</option>
+              </select>
+            </div>
+          </div>
+
+          <label class="field-label">宝宝气质</label>
+          <div class="seg" id="genderSeg" role="group" aria-label="宝宝气质">
+            <button class="active" data-gender="n" type="button">不限</button>
+            <button data-gender="m" type="button">男宝</button>
+            <button data-gender="f" type="button">女宝</button>
+          </div>
+
+          <div class="field-head">
+            <label class="field-label">意境偏好</label>
+            <span class="micro">可多选，留空为不限</span>
+          </div>
+          <div class="tag-picker" id="tagPicker"></div>
+          <label class="toggle gender-strict"><input id="genderStrict" type="checkbox"> 只显示偏男宝/偏女宝字（严格过滤；默认只作软偏好）</label>
+
+          <div class="grid2">
+            <div>
+              <label class="field-label" for="styleSelect">音色</label>
+              <select id="styleSelect">
+                <option value="any">不限</option>
+                <option value="loud">响亮</option>
+                <option value="soft">柔和</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="toneSelect">声调收尾</label>
+              <select id="toneSelect">
+                <option value="any">不限</option>
+                <option value="levelEnd">平声收尾</option>
+                <option value="obliqueEnd">仄声收尾</option>
+                <option value="alternating">声调交替</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="grid2">
+            <div>
+              <label class="field-label" for="strokeRange">单字笔画上限 <b id="strokeVal">15</b> 画</label>
+              <input id="strokeRange" type="range" min="5" max="18" step="1" value="15">
+            </div>
+            <div>
+              <label class="field-label" for="minScoreRange">最低展示分 <b id="minScoreVal">76</b></label>
+              <input id="minScoreRange" type="range" min="68" max="90" step="1" value="76">
+            </div>
+          </div>
+
+          <div class="grid2">
+            <div>
+              <label class="field-label" for="avoidInput">避讳字 / 长辈名</label>
+              <input id="avoidInput" type="text" maxlength="24" placeholder="多字按整名避开，单字按字避开" autocomplete="off">
+            </div>
+            <div>
+              <label class="field-label" for="mustInput">辈分字</label>
+              <div class="inline-input">
+                <input id="mustInput" type="text" maxlength="1" placeholder="可选" autocomplete="off">
+                <select id="mustPosition" aria-label="辈分字位置">
+                  <option value="any">任意</option>
+                  <option value="first">第一字</option>
+                  <option value="second">第二字</option>
+                  <option value="third">第三字</option>
+                  <option value="last">末字</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div class="toggle-grid">
+            <label class="toggle"><input id="avoidFamous" type="checkbox"> 排除名人同名（默认只提示）</label>
+            <label class="toggle"><input id="avoidCommon" type="checkbox"> 排除常见名参考</label>
+            <label class="toggle"><input id="avoidHomophone" type="checkbox" checked> 避开内置谐音表</label>
+            <label class="toggle"><input id="allowRepeat" type="checkbox"> 允许叠字</label>
+          </div>
+
+          <div class="form-actions">
+            <button class="primary" id="generateBtn" type="button">生成名字</button>
+            <button class="ghost" id="scanBtn" type="button">扫全库选优</button>
+          </div>
+          <p class="micro" id="generateMeta">会在候选字中组合、过滤，再按音形义排序，并给出撞名与谐音提示。</p>
+        </aside>
+
+        <section class="results-card" aria-live="polite">
+          <div class="section-head">
+            <div>
+              <p class="kicker">候选名字</p>
+              <h2 id="resultsTitle">从一声好听的读音开始</h2>
+            </div>
+            <span class="count" id="resultsCount">0 个</span>
+          </div>
+          <div class="result-list" id="resultList">
+            <div class="empty">
+              <span class="empty-seal">名</span>
+              <h3>还没有生成名字</h3>
+              <p>填好姓氏与偏好，点“生成名字”。也可以先点“扫全库选优”，看看当前条件下分数最高的一批。</p>
+            </div>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <section class="panel" id="panel-char" data-panel="char" role="tabpanel" aria-labelledby="tab-char" tabindex="0">
+      <div class="section-head">
+        <div>
+          <p class="kicker">逐字推敲</p>
+          <h2>单字库</h2>
+        </div>
+        <button class="ghost small" id="randomCharBtn" type="button">随机一字</button>
+      </div>
+      <div class="daily-card" id="dailyCard"></div>
+      <div class="filter-bar">
+        <input id="charSearch" type="search" placeholder="搜字、拼音、释义或标签" autocomplete="off">
+        <select id="charGender" aria-label="气质筛选">
+          <option value="n">全部气质</option>
+          <option value="m">偏男宝</option>
+          <option value="f">偏女宝</option>
+        </select>
+        <select id="charTag" aria-label="标签筛选">
+          <option value="">全部标签</option>
+        </select>
+        <label class="range-inline">笔画 ≤ <b id="charStrokeVal">15</b><input id="charStroke" type="range" min="5" max="18" step="1" value="15"></label>
+      </div>
+      <div class="char-grid" id="charGrid"></div>
+      <div class="center"><button class="ghost" id="charMoreBtn" type="button">再看一些</button></div>
+    </section>
+
+    <section class="panel" id="panel-test" data-panel="test" role="tabpanel" aria-labelledby="tab-test" tabindex="0">
+      <div class="section-head">
+        <div>
+          <p class="kicker">回头看看</p>
+          <h2>测一测已有名字</h2>
+        </div>
+        <span class="micro">支持 2–4 字姓名</span>
+      </div>
+      <div class="test-box">
+        <input id="testName" type="text" maxlength="4" placeholder="输入姓名，例如：李思远" autocomplete="off">
+        <select id="testStyle" aria-label="音色偏好">
+          <option value="any">音色不限</option>
+          <option value="loud">响亮</option>
+          <option value="soft">柔和</option>
+        </select>
+        <button class="primary" id="testBtn" type="button">测一测</button>
+      </div>
+      <p class="micro">测名只评估字面音形义与内置撞名库，不做八字、五行或命理判断。字库外的字会标注“从宽评估”；多音字测完后可手动选择读音。</p>
+      <div id="testResult" class="test-result"></div>
+    </section>
+
+    <section class="panel" id="panel-library" data-panel="library" role="tabpanel" aria-labelledby="tab-library" tabindex="0">
+      <div class="section-head">
+        <div>
+          <p class="kicker">工具箱</p>
+          <h2>字库与数据</h2>
+        </div>
+        <span class="count" id="libraryCount">500 字</span>
+      </div>
+      <div class="library-note" id="libraryNote"></div>
+      <div class="filter-bar">
+        <input id="librarySearch" type="search" placeholder="在 500 个字里搜" autocomplete="off">
+        <select id="libraryTag" aria-label="标签筛选">
+          <option value="">全部标签</option>
+        </select>
+      </div>
+      <div class="char-table" id="charTable"></div>
+    </section>
+
+    <section class="panel" id="panel-famous" data-panel="famous" role="tabpanel" aria-labelledby="tab-famous" tabindex="0">
+      <div class="section-head">
+        <div>
+          <p class="kicker">撞名提醒</p>
+          <h2>名人名库</h2>
+        </div>
+        <span class="count" id="famousCount">0 条</span>
+      </div>
+      <p class="micro">用于提醒“与古今人物重名”，不评价人物，也不代表名字好坏。发现喜欢或需要避开的组合，可以直接测名或加入避讳。</p>
+      <div class="filter-bar">
+        <input id="famousSearch" type="search" placeholder="搜姓名、类别或备注" autocomplete="off">
+        <select id="famousCat" aria-label="名人类别">
+          <option value="">全部类别</option>
+        </select>
+      </div>
+      <div class="famous-list" id="famousList"></div>
+      <div class="center"><button class="ghost" id="famousMoreBtn" type="button">再看一些</button></div>
+    </section>
+
+    <section class="panel" id="panel-favorites" data-panel="favorites" role="tabpanel" aria-labelledby="tab-favorites" tabindex="0">
+      <div class="section-head">
+        <div>
+          <p class="kicker">留给未来</p>
+          <h2>我的收藏</h2>
+        </div>
+        <span class="count" id="favoriteCount">0 个</span>
+      </div>
+      <div class="row">
+        <button class="ghost" id="exportFavorites" type="button">导出收藏</button>
+        <button class="ghost" id="importFavoritesBtn" type="button">导入收藏</button>
+        <input id="importFavorites" type="file" accept="application/json,.json" hidden>
+        <button class="warn" id="clearFavorites" type="button">清空收藏</button>
+      </div>
+      <div id="compareBox" class="compare-box" hidden></div>
+      <div id="favoriteList" class="favorite-list"></div>
+      <h3 class="history-title">最近测名</h3>
+      <div id="historyList" class="history-list"></div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <p>字斟名酌 · 静态离线 PWA。数据来源：通用规范汉字表（Apache-2.0）；寓意、结构与评分规则由本项目整理。所有内容仅作起名参考。</p>
+  </footer>
+</div>
+
+<div class="modal" id="modal" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalTitle" tabindex="-1">
+    <button class="modal-close" id="modalClose" type="button" aria-label="关闭">×</button>
+    <div id="modalBody"></div>
+  </div>
+</div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script src="./data.js"></script>
+<script src="./engine.js"></script>
+<script src="./app.js"></script>
+</body>
+</html>

@@ -185,7 +185,8 @@ check(rootSw.indexOf('games/cheerboard/index.html') >= 0, '根 SW 未预缓存�
 check(rootSw.indexOf('games/cheerboard/app.js') >= 0, '根 SW 未预缓存 app.js');
 check(rootSw.indexOf('games/cheerboard/styles.css') >= 0, '根 SW 未预缓存 styles.css');
 check(rootSw.indexOf('games/cheerboard/manifest.json') >= 0, '根 SW 未预缓存 manifest');
-check(/CACHE_NAME\s*=\s*`\$\{CACHE_PREFIX\}v10[6-9]`/.test(rootSw), '根 SW 缓存版本未升级（需 >= v106）');
+const rootSwVersion = (rootSw.match(/CACHE_NAME\s*=\s*`\$\{CACHE_PREFIX\}v(\d+)`/) || [])[1];
+check(rootSwVersion && Number(rootSwVersion) >= 106, '根 SW 缓存版本未升级（需 >= v106）');
 check(appSource.indexOf("serviceWorker.register('../../sw.js')") >= 0, '应援牌未注册根 Service Worker');
 
 if (fails.length) {
