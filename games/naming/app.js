@@ -16,6 +16,7 @@
   var state = {
     prefs: null,
     results: [],
+    resultShown: 0,
     testResult: null,
     favorites: [],
     compare: [],
@@ -535,18 +536,36 @@
     }
   }
 
+  function resultPageSize() {
+    return Math.max(parseInt(state.prefs && state.prefs.count, 10) || 12, 12);
+  }
+
+  function updateResultsCount() {
+    if (!els.resultsCount) return;
+    var total = state.results.length;
+    if (!total) {
+      els.resultsCount.textContent = '0 个';
+      return;
+    }
+    els.resultsCount.textContent = state.resultShown >= total ? total + ' 个' : state.resultShown + ' / ' + total + ' 个';
+  }
+
   function applyGenerateResult(result) {
     state.results = result.names;
+    state.resultShown = Math.min(state.results.length, Math.max(parseInt(state.prefs && state.prefs.count, 10) || 12, 1));
     if (els.generateMeta) {
       var note = result.sampled ? '（三字名采用抽样扫描）' : '';
       if (result.scanned !== undefined) {
-        els.generateMeta.textContent = '已扫描 ' + formatNumber(result.scanned) + ' 种组合' + note + '，用时 ' + (result.elapsed / 1000).toFixed(1) + ' 秒；展示前 ' + result.names.length + ' 个。';
+        var tail = result.names.length > state.resultShown
+          ? '；保留前 ' + result.names.length + ' 个，先展示 ' + state.resultShown + ' 个，可继续展开。'
+          : '；展示前 ' + result.names.length + ' 个。';
+        els.generateMeta.textContent = '已扫描 ' + formatNumber(result.scanned) + ' 种组合' + note + '，用时 ' + (result.elapsed / 1000).toFixed(1) + ' 秒' + tail;
       } else {
         var below = (result.names || []).filter(function (item) { return item.relaxedBelow; }).length;
         els.generateMeta.textContent = '候选字筛后 ' + result.poolSize + ' 个，共 ' + formatNumber(result.combos) + ' 种有效组合' + (result.relaxed ? '；达到最低分的不足，已放宽展示' + (below ? '，其中 ' + below + ' 个低于目标分已标注' : '') : '') + '。';
       }
     }
-    if (els.resultsCount) els.resultsCount.textContent = state.results.length + ' 个';
+    updateResultsCount();
     renderResults();
     if (!state.results.length && els.resultList) {
       els.resultList.innerHTML = '<div class="empty"><span class="empty-seal">宽</span><h3>没有找到合适的组合</h3><p>' + esc(result.message || '试试放宽笔画、意境或避讳条件。') + '</p></div>';
@@ -657,7 +676,7 @@
     if (els.resultList) {
       els.resultList.innerHTML = '<div class="empty"><span class="empty-seal">扫</span><h3>正在扫库</h3><p>扫描在后台进行，页面仍可滚动；点“取消扫描”可随时停止。</p></div>';
     }
-    scanAsync(Object.assign({}, state.prefs, { limit: state.prefs.count }), function (progress) {
+    scanAsync(Object.assign({}, state.prefs, { limit: Math.max(state.prefs.count, 200) }), function (progress) {
       if (!els.generateMeta) return;
       var percent = progress.total > 0 ? Math.max(1, Math.min(99, Math.round(progress.scanned / progress.total * 100))) : 0;
       els.generateMeta.textContent = '正在扫描 ' + formatNumber(progress.scanned) + ' / ' + formatNumber(progress.total) + (percent ? '（' + percent + '%）' : '') + '…';
@@ -673,7 +692,7 @@
       }
       applyGenerateResult(result);
     }).catch(function () {
-      applyGenerateResult(E.scanTop(Object.assign({}, state.prefs, { limit: state.prefs.count })));
+      applyGenerateResult(E.scanTop(Object.assign({}, state.prefs, { limit: Math.max(state.prefs.count, 200) })));
     }).finally(function () {
       state.scanning = false;
       state.scanCancel = null;
@@ -723,9 +742,15 @@
   function renderResults() {
     if (!els.resultList) return;
     if (!state.results.length) return;
-    els.resultList.innerHTML = state.results.map(function (result, index) {
+    if (state.resultShown < 1) state.resultShown = state.results.length;
+    var html = state.results.slice(0, state.resultShown).map(function (result, index) {
       return nameCard(result, index, 'results');
     }).join('');
+    if (state.results.length > state.resultShown) {
+      html += '<button class="ghost more-results" id="moreResults" type="button">继续展开（还有 ' + (state.results.length - state.resultShown) + ' 个）</button>';
+    }
+    els.resultList.innerHTML = html;
+    updateResultsCount();
   }
 
   function findResult(context, index) {
@@ -1150,6 +1175,11 @@
       runGenerate(true);
     });
     if (els.resultList) els.resultList.addEventListener('click', handleNameAction);
+    if (els.resultList) els.resultList.addEventListener('click', function (event) {
+      if (!event.target.closest('#moreResults')) return;
+      state.resultShown = Math.min(state.results.length, state.resultShown + resultPageSize());
+      renderResults();
+    });
     if (els.testResult) els.testResult.addEventListener('click', function (event) {
       var action = event.target.closest('[data-test-action]');
       if (!action) return;

@@ -325,6 +325,7 @@ input[type="range"] {
 .primary.small, .ghost.small, .warn.small { padding: 8px 12px; font-size: 0.82rem; }
 
 .result-list { display: grid; gap: 12px; }
+.more-results { width: 100%; min-height: 46px; margin-top: 2px; font-size: 0.85rem; }
 .name-card {
   padding: 15px;
   border: 1px solid var(--line);

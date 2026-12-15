@@ -1521,7 +1521,7 @@
     var prepared = preparePool(opts);
     var pool = prepared.pool;
     var locks = prepared.locks;
-    var limit = clamp(parseInt(opts.limit, 10) || opts.count || 30, 1, 100);
+    var limit = clamp(parseInt(opts.limit, 10) || opts.count || 30, 1, 500);
     var started = Date.now();
     if (prepared.error) {
       return { names: [], poolSize: pool.length, scanned: 0, total: 0, sampled: false, elapsed: 0, options: opts, message: prepared.error };

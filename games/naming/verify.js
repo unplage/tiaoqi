@@ -307,6 +307,12 @@ const scannedMust = E.scanTop({ surname: '李', must: '思', mustPosition: 'firs
 check(scannedMust.names.length > 0 && scannedMust.names.every((item) => item.given.charAt(0) === '思'), '扫库未执行辈分字首位约束');
 eq(scannedMust.scanned, scannedMust.total, '锁定首位时扫描数量应等于有效组合');
 eq(scannedMust.total, 499, '锁定首位后组合数计算错误');
+const scannedWide = E.scanTop({ surname: '李', must: '思', mustPosition: 'first', limit: 500, minScore: 40 });
+check(scannedWide.names.length > 100, '扫库 limit 应突破 100 上限，实际 ' + scannedWide.names.length);
+check(scannedWide.names.length <= 500, '扫库 limit 不应超过 500');
+for (let i = 1; i < scannedWide.names.length; i += 1) {
+  check(scannedWide.names[i - 1].score >= scannedWide.names[i].score, '大 limit 扫描结果应按分数降序');
+}
 const scannedThree = E.scanTop({ surname: '李', length: 3, limit: 5, minScore: 74, sampleSize: 5000, seed: 18 });
 check(scannedThree.sampled === true, '三字名扫库应标记为抽样');
 check(scannedThree.scanned === 5000, '三字名抽样数量错误');
@@ -401,6 +407,10 @@ check(html.includes('id="compareBox"'), 'index.html 缺少对比容器');
 check(appSource.includes('data-fav-action="compare"'), '收藏应提供对比入口');
 check(appSource.includes('data-note-name'), '收藏应提供备注输入');
 check(appSource.includes('relaxedBelow'), '应用应展示低于目标分标注');
+check(appSource.includes('继续展开') && appSource.includes('moreResults'), '结果列表末尾应提供继续展开入口');
+check(appSource.includes('resultShown') && appSource.includes('updateResultsCount'), '应用应记录并展示已展开数量');
+const scanPoolMatch = appSource.match(/limit:\s*Math\.max\(state\.prefs\.count,\s*(\d+)\)/);
+check(scanPoolMatch && Number(scanPoolMatch[1]) > 36, '扫库保留池应大于展示数量上限 36');
 check(!html.includes('有出处'), '页面不应再声称名字有出处');
 check(!manifest.description.includes('有出处'), 'manifest 不应再声称名字有出处');
 check(A.TABS.join(',') === 'generate,char,test,library,famous,favorites', '导航页签错误');
@@ -412,8 +422,8 @@ check(Array.isArray(manifest.icons) && manifest.icons.length >= 4, 'manifest 图
 check(manifest.background_color === '#f4efe2', 'manifest 背景色应为宣纸色');
 check(rootHtml.includes("openGame('naming')"), '根页面缺少命名应用入口');
 check(rootHtml.includes('宝宝起名'), '根页面缺少命名应用文案');
-check(rootSw.includes('v111'), '根 Service Worker 版本应升级到 v111');
-check(localSw.includes("const CACHE = 'naming-v5'"), '缺少独立命名应用缓存版本');
+check(rootSw.includes('v112'), '根 Service Worker 版本应升级到 v112');
+check(localSw.includes("const CACHE = 'naming-v6'"), '缺少独立命名应用缓存版本');
 ['./index.html', './data.js', './engine.js', './app.js', './naming-worker.js'].forEach((asset) => {
   check(localSw.includes(asset), '独立 Service Worker 缺少缓存：' + asset);
 });
