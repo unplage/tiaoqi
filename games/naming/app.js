@@ -31,7 +31,7 @@
     modalReturnFocus: null,
     charLimit: 36,
     famousLimit: 60,
-    charFilters: { query: '', gender: 'n', tag: '', maxStrokes: 15 },
+    charFilters: { query: '', gender: 'n', tag: '', minStrokes: 1, maxStrokes: 15 },
     libraryFilters: { query: '', tag: '' },
     famousFilters: { query: '', cat: '' }
   };
@@ -79,6 +79,7 @@
       tags: [],
       style: 'any',
       tonePref: 'any',
+      minStrokes: 1,
       maxStrokes: 15,
       length: 2,
       avoid: '',
@@ -103,7 +104,9 @@
     p.tags = Array.isArray(p.tags) ? p.tags.filter(function (tag) { return allowedTags.indexOf(tag) >= 0; }) : [];
     p.style = ['any', 'loud', 'soft'].indexOf(p.style) >= 0 ? p.style : 'any';
     p.tonePref = ['any', 'levelEnd', 'obliqueEnd', 'alternating'].indexOf(p.tonePref) >= 0 ? p.tonePref : 'any';
-    p.maxStrokes = clamp(parseInt(p.maxStrokes, 10) || 15, 5, 18);
+    p.minStrokes = clamp(parseInt(p.minStrokes, 10) || 1, 1, 18);
+    p.maxStrokes = clamp(parseInt(p.maxStrokes, 10) || 15, 1, 18);
+    if (p.minStrokes > p.maxStrokes) p.minStrokes = p.maxStrokes;
     p.length = clamp(parseInt(p.length, 10) || 2, 1, 3);
     p.avoid = String(p.avoid || '').slice(0, 24);
     p.must = Array.from(String(p.must || '')).filter(function (ch) { return /[\u3400-\u9fff]/.test(ch); }).join('').slice(0, 1);
@@ -273,6 +276,7 @@
       if (!char) return false;
       if (opts.gender && opts.gender !== 'n' && char.g !== opts.gender && char.g !== 'n') return false;
       if (opts.tag && (char.tags || []).indexOf(opts.tag) < 0) return false;
+      if (opts.minStrokes && char.s < opts.minStrokes) return false;
       if (opts.maxStrokes && char.s > opts.maxStrokes) return false;
       if (!q) return true;
       var haystack = [char.c, char.p, char.py, char.st, char.m, char.u].concat(char.tags || []).join(' ').toLowerCase();
@@ -490,8 +494,11 @@
     if (els.toneSelect) els.toneSelect.value = p.tonePref;
     if (els.nameLength) els.nameLength.value = String(p.length);
     if (els.countSelect) els.countSelect.value = String(p.count);
+    if (els.strokeMinRange) els.strokeMinRange.value = String(p.minStrokes);
     if (els.strokeRange) els.strokeRange.value = String(p.maxStrokes);
-    if (els.strokeVal) els.strokeVal.textContent = String(p.maxStrokes);
+    if (els.strokeVal) els.strokeVal.textContent = p.minStrokes + '–' + p.maxStrokes;
+    if (els.strokeMinVal) els.strokeMinVal.textContent = String(p.minStrokes);
+    if (els.strokeMaxVal) els.strokeMaxVal.textContent = String(p.maxStrokes);
     if (els.minScoreRange) els.minScoreRange.value = String(p.minScore);
     if (els.minScoreVal) els.minScoreVal.textContent = String(p.minScore);
     if (els.avoidInput) els.avoidInput.value = p.avoid;
@@ -517,6 +524,7 @@
     if (els.toneSelect) p.tonePref = els.toneSelect.value;
     if (els.nameLength) p.length = els.nameLength.value;
     if (els.countSelect) p.count = els.countSelect.value;
+    if (els.strokeMinRange) p.minStrokes = els.strokeMinRange.value;
     if (els.strokeRange) p.maxStrokes = els.strokeRange.value;
     if (els.minScoreRange) p.minScore = els.minScoreRange.value;
     if (els.avoidInput) p.avoid = els.avoidInput.value;
@@ -853,13 +861,36 @@
     '</button>';
   }
 
+  function updateCharStrokeControls() {
+    if (els.charStrokeMin) els.charStrokeMin.value = String(state.charFilters.minStrokes);
+    if (els.charStroke) els.charStroke.value = String(state.charFilters.maxStrokes);
+    if (els.charStrokeVal) els.charStrokeVal.textContent = state.charFilters.minStrokes + '–' + state.charFilters.maxStrokes;
+    if (els.charStrokeMinVal) els.charStrokeMinVal.textContent = String(state.charFilters.minStrokes);
+    if (els.charStrokeMaxVal) els.charStrokeMaxVal.textContent = String(state.charFilters.maxStrokes);
+  }
+
+  function applyCharStrokeFilter(changed) {
+    if (!els.charStrokeMin && !els.charStroke) return;
+    var min = clamp(parseInt(els.charStrokeMin ? els.charStrokeMin.value : state.charFilters.minStrokes, 10) || 1, 1, 18);
+    var max = clamp(parseInt(els.charStroke ? els.charStroke.value : state.charFilters.maxStrokes, 10) || 15, 1, 18);
+    if (min > max) {
+      if (changed === 'min') max = min;
+      else min = max;
+    }
+    state.charFilters.minStrokes = min;
+    state.charFilters.maxStrokes = max;
+    state.charLimit = 36;
+    updateCharStrokeControls();
+    renderCharGrid();
+  }
+
   function renderCharGrid() {
     if (!els.charGrid) return;
     var all = searchChars(mergedChars(), state.charFilters.query, state.charFilters);
     var shown = all.slice(0, state.charLimit);
     els.charGrid.innerHTML = shown.length ? shown.map(charCard).join('') : '<div class="empty small"><p>没有符合条件的字，换个关键词或放宽笔画。</p></div>';
     if (els.charMoreBtn) els.charMoreBtn.hidden = all.length <= shown.length;
-    if (els.charStrokeVal) els.charStrokeVal.textContent = String(state.charFilters.maxStrokes);
+    updateCharStrokeControls();
   }
 
   function openCharDetail(c) {
@@ -1370,11 +1401,27 @@
         persist();
       });
     }
+    function updateStrokePrefs(changed) {
+      if (!els.strokeMinRange && !els.strokeRange) return;
+      var min = clamp(parseInt(els.strokeMinRange ? els.strokeMinRange.value : state.prefs.minStrokes, 10) || 1, 1, 18);
+      var max = clamp(parseInt(els.strokeRange ? els.strokeRange.value : state.prefs.maxStrokes, 10) || 15, 1, 18);
+      if (min > max) {
+        if (changed === 'min') max = min;
+        else min = max;
+      }
+      state.prefs.minStrokes = min;
+      state.prefs.maxStrokes = max;
+      if (els.strokeMinRange) els.strokeMinRange.value = String(min);
+      if (els.strokeRange) els.strokeRange.value = String(max);
+      if (els.strokeVal) els.strokeVal.textContent = min + '–' + max;
+      if (els.strokeMinVal) els.strokeMinVal.textContent = String(min);
+      if (els.strokeMaxVal) els.strokeMaxVal.textContent = String(max);
+    }
+    if (els.strokeMinRange) {
+      els.strokeMinRange.addEventListener('input', function () { updateStrokePrefs('min'); });
+    }
     if (els.strokeRange) {
-      els.strokeRange.addEventListener('input', function () {
-        state.prefs.maxStrokes = clamp(parseInt(els.strokeRange.value, 10) || 15, 5, 18);
-        if (els.strokeVal) els.strokeVal.textContent = String(state.prefs.maxStrokes);
-      });
+      els.strokeRange.addEventListener('input', function () { updateStrokePrefs('max'); });
     }
     if (els.minScoreRange) {
       els.minScoreRange.addEventListener('input', function () {
@@ -1463,11 +1510,8 @@
       state.charLimit = 36;
       renderCharGrid();
     });
-    if (els.charStroke) els.charStroke.addEventListener('input', function () {
-      state.charFilters.maxStrokes = clamp(parseInt(els.charStroke.value, 10) || 15, 5, 18);
-      state.charLimit = 36;
-      renderCharGrid();
-    });
+    if (els.charStrokeMin) els.charStrokeMin.addEventListener('input', function () { applyCharStrokeFilter('min'); });
+    if (els.charStroke) els.charStroke.addEventListener('input', function () { applyCharStrokeFilter('max'); });
     if (els.charMoreBtn) els.charMoreBtn.addEventListener('click', function () {
       state.charLimit += 36;
       renderCharGrid();
@@ -1657,11 +1701,11 @@
   function cacheElements() {
     [
       'statRow', 'tabs', 'surnameInput', 'surnameNote', 'surnameList', 'genderSeg', 'genderStrict', 'tagPicker',
-      'styleSelect', 'toneSelect', 'nameLength', 'countSelect', 'strokeRange', 'strokeVal',
-      'minScoreRange', 'minScoreVal', 'avoidInput', 'mustInput',
+      'styleSelect', 'toneSelect', 'nameLength', 'countSelect', 'strokeMinRange', 'strokeMaxVal', 'strokeRange', 'strokeVal',
+      'strokeMinVal', 'minScoreRange', 'minScoreVal', 'avoidInput', 'mustInput',
       'mustPosition', 'avoidFamous', 'avoidCommon', 'avoidHomophone', 'allowRepeat', 'generateBtn', 'scanBtn',
       'generateMeta', 'resultsTitle', 'resultsCount', 'resultList', 'randomCharBtn', 'dailyCard',
-      'charSearch', 'charGender', 'charTag', 'charStroke', 'charStrokeVal', 'charGrid', 'charMoreBtn',
+      'charSearch', 'charGender', 'charTag', 'charStrokeMin', 'charStrokeMaxVal', 'charStroke', 'charStrokeVal', 'charStrokeMinVal', 'charGrid', 'charMoreBtn',
       'testName', 'testStyle', 'testBtn', 'testResult', 'libraryCount', 'libraryNote',
       'librarySearch', 'libraryTag', 'charTable', 'customCount', 'customLookupCount',
       'customEnabled', 'customFormTitle', 'customEditMark', 'customChar', 'customPinyin',

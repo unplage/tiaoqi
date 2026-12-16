@@ -113,8 +113,11 @@
 
           <div class="grid2">
             <div>
-              <label class="field-label" for="strokeRange">单字笔画上限 <b id="strokeVal">15</b> 画</label>
-              <input id="strokeRange" type="range" min="5" max="18" step="1" value="15">
+              <label class="field-label">单字笔画区间 <b id="strokeVal">1–15</b> 画</label>
+              <div class="range-pair">
+                <label class="range-inline">最少 <b id="strokeMinVal">1</b><input id="strokeMinRange" type="range" min="1" max="18" step="1" value="1" aria-label="单字笔画下限"></label>
+                <label class="range-inline">最多 <b id="strokeMaxVal">15</b><input id="strokeRange" type="range" min="1" max="18" step="1" value="15" aria-label="单字笔画上限"></label>
+              </div>
             </div>
             <div>
               <label class="field-label" for="minScoreRange">最低展示分 <b id="minScoreVal">76</b></label>
@@ -194,7 +197,11 @@
         <select id="charTag" aria-label="标签筛选">
           <option value="">全部标签</option>
         </select>
-        <label class="range-inline">笔画 ≤ <b id="charStrokeVal">15</b><input id="charStroke" type="range" min="5" max="18" step="1" value="15"></label>
+        <div class="range-pair char-range">
+          <span class="range-title">笔画 <b id="charStrokeVal">1–15</b></span>
+          <label class="range-inline">最少 <b id="charStrokeMinVal">1</b><input id="charStrokeMin" type="range" min="1" max="18" step="1" value="1" aria-label="单字笔画下限"></label>
+          <label class="range-inline">最多 <b id="charStrokeMaxVal">15</b><input id="charStroke" type="range" min="1" max="18" step="1" value="15" aria-label="单字笔画上限"></label>
+        </div>
       </div>
       <div class="char-grid" id="charGrid"></div>
       <div class="center"><button class="ghost" id="charMoreBtn" type="button">再看一些</button></div>

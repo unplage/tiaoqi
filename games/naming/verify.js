@@ -13,6 +13,7 @@ const engineSource = fs.readFileSync(path.join(dir, 'engine.js'), 'utf8');
 const customLibSource = fs.readFileSync(path.join(dir, 'custom-lib.js'), 'utf8');
 const appSource = fs.readFileSync(path.join(dir, 'app.js'), 'utf8');
 const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
+const css = fs.readFileSync(path.join(dir, 'styles.css'), 'utf8');
 const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
 const rootHtml = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
 const rootSw = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
@@ -433,11 +434,15 @@ check(similar.every((item) => typeof item.similarity === 'number' && item.simila
 check(similar.every((item) => item.reason && item.reason.length > 0), '相似名应有原因');
 
 /* 7. 应用纯函数 */
-const prefs = A.normalizePrefs({ surname: 'abc李', gender: 'bad', tags: ['草木', '声音', '不存在'], maxStrokes: 99, avoid: 'x'.repeat(80), mustPosition: 'nope', count: 999 });
+const prefs = A.normalizePrefs({ surname: 'abc李', gender: 'bad', tags: ['草木', '声音', '不存在'], minStrokes: 0, maxStrokes: 99, avoid: 'x'.repeat(80), mustPosition: 'nope', count: 999 });
 eq(prefs.surname, '李', '偏好中的姓氏应清洗');
 eq(prefs.gender, 'n', '非法气质应回退不限');
 eq(prefs.tags.join(','), '草木,声音', '标签应过滤');
+eq(prefs.minStrokes, 1, '笔画下限应钳制');
 eq(prefs.maxStrokes, 18, '笔画上限应钳制');
+eq(A.normalizePrefs({ minStrokes: 12, maxStrokes: 8 }).minStrokes, 8, '笔画下限超过上限时应回退到上限');
+check(html.includes('id="strokeMinRange"') && html.includes('id="strokeRange"') && html.includes('id="charStrokeMin"') && html.includes('id="charStroke"'), '名字与单字筛选应提供笔画区间控件');
+check(!css.includes('rotate(-3deg)') && !css.includes('rotate(-2deg)'), '印章与空状态框不应倾斜');
 eq(prefs.avoid.length, 24, '避讳输入应截断');
 eq(prefs.mustPosition, 'any', '非法辈分位置应回退');
 eq(prefs.count, 60, '数量应钳制');
@@ -460,6 +465,12 @@ check(share.includes('李思远') && share.includes('综合') && share.includes(
 check(appSource.includes("pair: '搭配'") && appSource.includes('result.pair'), '应用应展示搭配维度');
 const filteredChars = A.searchChars(D.chars, '', { gender: 'f', tag: '草木', maxStrokes: 8 });
 check(filteredChars.length > 0 && filteredChars.every((char) => char.g !== 'm' && char.tags.includes('草木') && char.s <= 8), '单字筛选错误');
+const rangedChars = A.searchChars(D.chars, '', { minStrokes: 5, maxStrokes: 8 });
+check(rangedChars.length > 0 && rangedChars.every((char) => char.s >= 5 && char.s <= 8), '单字笔画区间筛选错误');
+const rangedNames = E.generateNames({ surname: '李', minStrokes: 5, maxStrokes: 8, count: 6, seed: 20240101 });
+check(rangedNames.names.length > 0 && rangedNames.names.every((item) => item.chars.every((char) => char.s >= 5 && char.s <= 8)), '起名笔画区间筛选错误');
+const lowStrokeNames = E.generateNames({ surname: '李', minStrokes: 1, maxStrokes: 2, count: 4, seed: 20240101 });
+check(lowStrokeNames.names.every((item) => item.chars.every((char) => char.s >= 1 && char.s <= 2)), '低笔画区间筛选错误');
 check(A.loadState({ prefs: { surname: '李' }, favorites: 'bad', history: null }).favorites.length === 0, '损坏存档应回退空列表');
 eq(A.gradeClass('A'), 'grade-a', '等级样式类名错误');
 eq(A.defaultPrefs().length, 2, '默认名字长度应为两字');
@@ -577,8 +588,8 @@ check(Array.isArray(manifest.icons) && manifest.icons.length >= 4, 'manifest 图
 check(manifest.background_color === '#f4efe2', 'manifest 背景色应为宣纸色');
 check(rootHtml.includes("openGame('naming')"), '根页面缺少命名应用入口');
 check(rootHtml.includes('宝宝起名'), '根页面缺少命名应用文案');
-check(rootSw.includes('v118'), '根 Service Worker 版本应升级到 v118');
-check(localSw.includes("const CACHE = 'naming-v12'"), '缺少独立命名应用缓存版本');
+check(rootSw.includes('v120'), '根 Service Worker 版本应升级到 v120');
+check(localSw.includes("const CACHE = 'naming-v14'"), '缺少独立命名应用缓存版本');
 ['./index.html', './data.js', './engine.js', './custom-lib.js', './app.js', './naming-worker.js'].forEach((asset) => {
   check(localSw.includes(asset), '独立 Service Worker 缺少缓存：' + asset);
 });

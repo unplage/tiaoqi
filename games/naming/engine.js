@@ -2086,7 +2086,7 @@
     opts.genderStrict = !!opts.genderStrict;
     opts.tags = Array.isArray(opts.tags) ? opts.tags.filter(function (tag) { return TAGS.indexOf(tag) >= 0; }) : [];
     opts.minStrokes = clamp(parseInt(opts.minStrokes, 10) || 1, 1, 30);
-    opts.maxStrokes = clamp(parseInt(opts.maxStrokes, 10) || 18, 3, 30);
+    opts.maxStrokes = clamp(parseInt(opts.maxStrokes, 10) || 18, 1, 30);
     if (opts.minStrokes > opts.maxStrokes) opts.minStrokes = opts.maxStrokes;
     opts.count = clamp(parseInt(opts.count, 10) || 8, 1, 60);
     opts.totalLimit = clamp(parseInt(opts.totalLimit, 10) || opts.count, opts.count, 500);

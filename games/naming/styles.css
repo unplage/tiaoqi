@@ -105,7 +105,6 @@ h1, h2, h3 { font-family: var(--serif); font-weight: 700; letter-spacing: 0.02em
   font-size: 2rem;
   line-height: 1;
   box-shadow: inset 0 0 0 2px rgba(255, 245, 226, 0.32), 0 10px 24px rgba(141, 43, 36, 0.24);
-  transform: rotate(-3deg);
 }
 
 .eyebrow, .kicker {
@@ -413,7 +412,6 @@ input[type="range"] {
   background: var(--cinnabar-soft);
   font-family: var(--serif);
   font-size: 1.5rem;
-  transform: rotate(-2deg);
 }
 .empty h3 { margin: 0 0 6px; color: var(--ink); font-size: 1.05rem; }
 .empty p { max-width: 380px; margin: 0; font-size: 0.82rem; line-height: 1.65; }
@@ -437,6 +435,11 @@ input[type="range"] {
 .range-inline { display: flex; align-items: center; gap: 6px; min-width: 180px; color: var(--muted); font-size: 0.76rem; }
 .range-inline input { flex: 1 1 80px; min-width: 60px; }
 .range-inline b { color: var(--ink-soft); }
+.range-pair { display: flex; flex-direction: column; gap: 3px; }
+.range-pair .range-inline { min-width: 0; }
+.range-pair .range-title { color: var(--muted); font-size: 0.76rem; }
+.range-pair .range-title b { color: var(--ink-soft); }
+.char-range { min-width: 190px; }
 
 .char-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(138px, 1fr)); gap: 10px; }
 .char-card {
