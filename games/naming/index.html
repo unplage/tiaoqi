@@ -33,6 +33,7 @@
     <button class="tab" id="tab-char" data-tab="char" type="button" role="tab" aria-controls="panel-char" aria-selected="false" tabindex="-1"><span>字</span>单字</button>
     <button class="tab" id="tab-test" data-tab="test" type="button" role="tab" aria-controls="panel-test" aria-selected="false" tabindex="-1"><span>测</span>测名</button>
     <button class="tab" id="tab-library" data-tab="library" type="button" role="tab" aria-controls="panel-library" aria-selected="false" tabindex="-1"><span>典</span>字库</button>
+    <button class="tab" id="tab-custom" data-tab="custom" type="button" role="tab" aria-controls="panel-custom" aria-selected="false" tabindex="-1"><span>增</span>自定义</button>
     <button class="tab" id="tab-famous" data-tab="famous" type="button" role="tab" aria-controls="panel-famous" aria-selected="false" tabindex="-1"><span>贤</span>名人</button>
     <button class="tab" id="tab-favorites" data-tab="favorites" type="button" role="tab" aria-controls="panel-favorites" aria-selected="false" tabindex="-1"><span>藏</span>收藏</button>
   </nav>
@@ -238,6 +239,108 @@
       <div class="char-table" id="charTable"></div>
     </section>
 
+    <section class="panel" id="panel-custom" data-panel="custom" role="tabpanel" aria-labelledby="tab-custom" tabindex="0">
+      <div class="section-head">
+        <div>
+          <p class="kicker">可插拔扩展</p>
+          <h2>自定义字库</h2>
+        </div>
+        <span class="count" id="customCount">0 个</span>
+      </div>
+      <div class="library-note" id="customNote">
+        <p>从内置《通用规范汉字表》一、二级字补充表（<b id="customLookupCount">6492</b> 字）里挑选尚未进入 500 字库的字，补充气质、结构、意境标签与释义后，即可并入生成、扫库与测名。</p>
+        <p class="micro">自定义字独立保存在本机，不修改内置 data.js，也不覆盖内置 500 字；可随时停用、删除或整体导入导出。关闭启用开关后，所有评分与生成逻辑回到原始内置字库。</p>
+      </div>
+      <label class="toggle custom-enabled"><input id="customEnabled" type="checkbox" checked> 启用自定义字库（生成、扫库、测名时并入）</label>
+      <div class="workspace custom-workspace">
+        <aside class="form-card custom-form">
+          <div class="section-head">
+            <div>
+              <p class="kicker">从一、二级字补充</p>
+              <h2 id="customFormTitle">添加一个字</h2>
+            </div>
+            <span class="hint-mark" id="customEditMark" hidden>编辑中</span>
+          </div>
+          <p class="micro">先输入一、二级字补充表中的字，会自动带入读音、笔画、部首等客观数据；释义与标签可继续完善。</p>
+          <div class="grid2">
+            <div>
+              <label class="field-label" for="customChar">汉字</label>
+              <input id="customChar" type="text" maxlength="1" placeholder="如：栩" autocomplete="off">
+            </div>
+            <div>
+              <label class="field-label" for="customPinyin">拼音</label>
+              <input id="customPinyin" type="text" maxlength="12" placeholder="如：xǔ" autocomplete="off">
+            </div>
+          </div>
+          <p class="micro" id="customLookupNote">输入后自动从一、二级字表补全读音与笔画；仅支持未进入 500 字库的字。</p>
+          <div class="grid2">
+            <div>
+              <label class="field-label" for="customTone">声调</label>
+              <select id="customTone">
+                <option value="1">1 声（阴平）</option>
+                <option value="2">2 声（阳平）</option>
+                <option value="3">3 声（上声）</option>
+                <option value="4">4 声（去声）</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="customStrokes">笔画</label>
+              <input id="customStrokes" type="number" min="1" max="30" placeholder="笔画数">
+            </div>
+          </div>
+          <div class="grid2">
+            <div>
+              <label class="field-label" for="customGender">气质</label>
+              <select id="customGender">
+                <option value="n">中性</option>
+                <option value="m">偏男宝</option>
+                <option value="f">偏女宝</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="customStructure">字形结构</label>
+              <select id="customStructure">
+                <option value="未知">未知</option>
+                <option value="上下">上下</option>
+                <option value="左右">左右</option>
+                <option value="独体">独体</option>
+                <option value="半包围">半包围</option>
+                <option value="品字">品字</option>
+              </select>
+            </div>
+          </div>
+          <div class="field-head">
+            <label class="field-label">意境标签</label>
+            <span class="micro">可多选，留空则按中性寓意评估</span>
+          </div>
+          <div class="tag-picker" id="customTagPicker"></div>
+          <label class="field-label" for="customMeaning">字义</label>
+          <input id="customMeaning" type="text" maxlength="160" placeholder="简短释义，可选" autocomplete="off">
+          <label class="field-label" for="customUsage">入名参考</label>
+          <input id="customUsage" type="text" maxlength="200" placeholder="适合搭配或寓意说明，可选" autocomplete="off">
+          <div class="form-actions">
+            <button class="primary" id="customSaveBtn" type="button">保存自定义字</button>
+            <button class="ghost" id="customResetBtn" type="button">清空表单</button>
+          </div>
+          <p class="micro" id="customFormNote">自定义字只保存在本机，不会改写内置字库。</p>
+        </aside>
+        <section class="results-card custom-results">
+          <div class="section-head">
+            <div>
+              <p class="kicker">本机扩展</p>
+              <h2>我的自定义字</h2>
+            </div>
+            <div class="row custom-io">
+              <button class="ghost small" id="exportCustomBtn" type="button">导出</button>
+              <button class="ghost small" id="importCustomBtn" type="button">导入</button>
+              <input id="importCustom" type="file" accept="application/json,.json" hidden>
+            </div>
+          </div>
+          <div id="customList" class="custom-list"></div>
+        </section>
+      </div>
+    </section>
+
     <section class="panel" id="panel-famous" data-panel="famous" role="tabpanel" aria-labelledby="tab-famous" tabindex="0">
       <div class="section-head">
         <div>
@@ -293,6 +396,7 @@
 
 <script src="./data.js"></script>
 <script src="./engine.js"></script>
+<script src="./custom-lib.js"></script>
 <script src="./app.js"></script>
 </body>
 </html>

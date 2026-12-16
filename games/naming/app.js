@@ -6,9 +6,10 @@
   'use strict';
 
   var E = root.NamingEngine;
+  var CustomLib = root.NamingCustomLib || null;
   var STORAGE_KEY = 'tiaoqi.naming.v1';
-  var TABS = ['generate', 'char', 'test', 'library', 'famous', 'favorites'];
-  var DIM_LABELS = { sound: '音韵', shape: '字形', meaning: '寓意', unique: '独特' };
+  var TABS = ['generate', 'char', 'test', 'library', 'custom', 'famous', 'favorites'];
+  var DIM_LABELS = { sound: '音韵', shape: '字形', meaning: '寓意', unique: '独特', pair: '搭配' };
   var GENDER_LABELS = { n: '中性', m: '偏男宝', f: '偏女宝' };
   var STYLE_LABELS = { any: '不限', loud: '响亮', soft: '柔和' };
   var RISK_CLASS = { very_low: 'risk-low', low: 'risk-low', medium: 'risk-mid', high: 'risk-high', very_high: 'risk-high' };
@@ -17,6 +18,9 @@
     prefs: null,
     results: [],
     resultShown: 0,
+    custom: { enabled: true, chars: [] },
+    customEditing: null,
+    customFormTags: [],
     testResult: null,
     favorites: [],
     compare: [],
@@ -168,6 +172,30 @@
     return result.slice(0, 30);
   }
 
+  function customCharsAll() {
+    return state.custom && Array.isArray(state.custom.chars) ? state.custom.chars : [];
+  }
+
+  function activeCustomChars() {
+    if (!state.custom || state.custom.enabled === false) return [];
+    return customCharsAll().slice();
+  }
+
+  function customOptions() {
+    var chars = activeCustomChars();
+    return chars.length ? { customChars: chars } : {};
+  }
+
+  function mergedChars() {
+    var chars = customCharsAll();
+    return chars.length ? E.getChars(chars) : E.getChars();
+  }
+
+  function charAny(c) {
+    var chars = customCharsAll();
+    return chars.length ? E.getChar(c, chars) : E.getChar(c);
+  }
+
   function loadState(raw) {
     var value = raw || {};
     var prefsRaw = value.prefs || {};
@@ -232,7 +260,8 @@
     var confidence = result.confidence ? ' · 数据置信度' + result.confidence.label : '';
     return result.full + '  ' + result.pinyin + '\n' +
       '综合 ' + result.score + ' 分 · ' + result.grade + ' 级' + risk + confidence + '\n' +
-      '音韵 ' + result.dims.sound + ' · 字形 ' + result.dims.shape + ' · 寓意 ' + result.dims.meaning + ' · 独特 ' + result.dims.unique + '\n' +
+      '音韵 ' + result.dims.sound + ' · 字形 ' + result.dims.shape + ' · 寓意 ' + result.dims.meaning + ' · 独特 ' + result.dims.unique +
+      (result.pair && typeof result.pair.score === 'number' ? ' · 搭配 ' + result.pair.score : '') + '\n' +
       (result.review ? result.review.summary : '') + '\n' +
       '评分来自字斟名酌的本地规则；常见名为人工参考，不是户籍统计。';
   }
@@ -396,6 +425,7 @@
 
   function switchTab(tab) {
     if (TABS.indexOf(tab) < 0) return;
+    if (tab === 'custom' && !CustomLib) return;
     setActive('.tab', 'data-tab', tab);
     $$('.tab').forEach(function (button) {
       var selected = button.getAttribute('data-tab') === tab;
@@ -407,6 +437,7 @@
     });
     if (tab === 'char') renderCharGrid();
     if (tab === 'library') renderLibrary();
+    if (tab === 'custom') renderCustom();
     if (tab === 'famous') renderFamous();
     if (tab === 'favorites') renderFavorites();
   }
@@ -415,9 +446,11 @@
     var stats = E.getStats();
     var tags = E.getTags();
     if (els.statRow) {
+      var activeCustom = activeCustomChars().length;
+      var totalChars = stats.chars + activeCustom;
       els.statRow.innerHTML = [
-        ['字库', formatNumber(stats.chars) + ' 字'],
-        ['组合', formatNumber(stats.combos)],
+        ['字库', formatNumber(totalChars) + ' 字'],
+        ['组合', formatNumber(totalChars * Math.max(0, totalChars - 1))],
         ['名人', formatNumber(stats.famous) + ' 条'],
         ['姓氏', formatNumber(stats.surnames) + ' 个']
       ].map(function (item) {
@@ -447,6 +480,7 @@
         return '<option value="' + esc(cat) + '">' + esc(cat) + '</option>';
       }).join('');
     }
+    if (els.customLookupCount) els.customLookupCount.textContent = formatNumber(stats.lookup);
   }
 
   function applyPrefsToForm() {
@@ -520,7 +554,8 @@
       return;
     }
     if (surname && !surname.unknown) {
-      els.surnameNote.textContent = (surname.p || '') + ' · ' + (surname.s || '?') + ' 画';
+      var profile = E.getSurnameProfile(surname.n);
+      els.surnameNote.textContent = (surname.p || '') + ' · ' + (surname.s || '?') + ' 画' + (profile && profile.note ? ' · ' + profile.note : '');
       els.surnameNote.className = 'micro ok';
     } else {
       els.surnameNote.textContent = '未收录该姓氏，可继续使用';
@@ -667,7 +702,7 @@
     if (state.prefs.tags.length) title += ' · ' + state.prefs.tags.slice(0, 2).join(' / ');
     if (els.resultsTitle) els.resultsTitle.textContent = title;
     if (!scan) {
-      applyGenerateResult(E.generateNames(Object.assign({}, state.prefs, { count: state.prefs.count, totalLimit: 200 })));
+      applyGenerateResult(E.generateNames(Object.assign({}, state.prefs, { count: state.prefs.count, totalLimit: 200 }, customOptions())));
       return;
     }
     state.scanning = true;
@@ -676,7 +711,7 @@
     if (els.resultList) {
       els.resultList.innerHTML = '<div class="empty"><span class="empty-seal">扫</span><h3>正在扫库</h3><p>扫描在后台进行，页面仍可滚动；点“取消扫描”可随时停止。</p></div>';
     }
-    scanAsync(Object.assign({}, state.prefs, { limit: Math.max(state.prefs.count, 200) }), function (progress) {
+    scanAsync(Object.assign({}, state.prefs, { limit: Math.max(state.prefs.count, 200) }, customOptions()), function (progress) {
       if (!els.generateMeta) return;
       var percent = progress.total > 0 ? Math.max(1, Math.min(99, Math.round(progress.scanned / progress.total * 100))) : 0;
       els.generateMeta.textContent = '正在扫描 ' + formatNumber(progress.scanned) + ' / ' + formatNumber(progress.total) + (percent ? '（' + percent + '%）' : '') + '…';
@@ -692,7 +727,7 @@
       }
       applyGenerateResult(result);
     }).catch(function () {
-      applyGenerateResult(E.scanTop(Object.assign({}, state.prefs, { limit: Math.max(state.prefs.count, 200) })));
+      applyGenerateResult(E.scanTop(Object.assign({}, state.prefs, { limit: Math.max(state.prefs.count, 200) }, customOptions())));
     }).finally(function () {
       state.scanning = false;
       state.scanCancel = null;
@@ -701,8 +736,11 @@
   }
 
   function dimBars(result) {
-    return Object.keys(DIM_LABELS).map(function (key) {
-      var value = result.dims[key];
+    var keys = ['sound', 'shape', 'meaning', 'unique'];
+    if (result.pair && typeof result.pair.score === 'number') keys.push('pair');
+    return keys.map(function (key) {
+      var value = key === 'pair' ? result.pair.score : (result.dims ? result.dims[key] : undefined);
+      if (typeof value !== 'number') return '';
       return '<div class="dim"><span>' + DIM_LABELS[key] + '</span><div class="bar"><i style="width:' + value + '%"></i></div><b>' + value + '</b></div>';
     }).join('');
   }
@@ -783,7 +821,7 @@
     } else if (action === 'test') {
       state.testReadingChoices = {};
       if (els.testName) els.testName.value = result.full;
-      state.testResult = E.scoreName(E.parseFullName(result.full).surname, E.parseFullName(result.full).given, { style: els.testStyle ? els.testStyle.value : 'any' });
+      state.testResult = E.scoreName(E.parseFullName(result.full).surname, E.parseFullName(result.full).given, Object.assign({ style: els.testStyle ? els.testStyle.value : 'any' }, customOptions()));
       if (state.testResult) state.history = addHistory(state.history, state.testResult);
       persist();
       renderTestResult();
@@ -809,7 +847,7 @@
     return '<button class="char-card" data-char="' + esc(char.c) + '" type="button">' +
       '<span class="char-glyph">' + esc(char.c) + '</span>' +
       '<span class="char-pinyin">' + esc(char.p) + '</span>' +
-      '<span class="char-meta">' + char.s + ' 画 · ' + esc(char.st) + '</span>' +
+      '<span class="char-meta">' + char.s + ' 画 · ' + esc(char.st) + (char.custom ? ' · 自定义' : '') + '</span>' +
       '<span class="char-tags">' + (char.tags || []).slice(0, 2).map(function (tag) { return '<i>' + esc(tag) + '</i>'; }).join('') + '</span>' +
       '<span class="char-mean">' + esc(truncate(char.m, 30)) + '</span>' +
     '</button>';
@@ -817,7 +855,7 @@
 
   function renderCharGrid() {
     if (!els.charGrid) return;
-    var all = searchChars(E.getChars(), state.charFilters.query, state.charFilters);
+    var all = searchChars(mergedChars(), state.charFilters.query, state.charFilters);
     var shown = all.slice(0, state.charLimit);
     els.charGrid.innerHTML = shown.length ? shown.map(charCard).join('') : '<div class="empty small"><p>没有符合条件的字，换个关键词或放宽笔画。</p></div>';
     if (els.charMoreBtn) els.charMoreBtn.hidden = all.length <= shown.length;
@@ -825,10 +863,11 @@
   }
 
   function openCharDetail(c) {
-    var char = E.getChar(c);
+    var char = charAny(c);
     if (!char) return;
-    var related = E.relatedChars(c, 8);
+    var related = E.relatedChars(char, 8);
     var source = [];
+    if (char.custom) source.push('自定义字库');
     if (char.wx) source.push('五行 ' + char.wx);
     if (char.rad) source.push('部首 ' + char.rad);
     if (char.trad && char.trad !== char.c) source.push('繁体 ' + char.trad);
@@ -838,7 +877,7 @@
       '<div class="modal-tags">' + (char.tags || []).map(function (tag) { return '<span>' + esc(tag) + '</span>'; }).join('') + '</div>' +
       '<h3>释义</h3><p>' + esc(char.m) + '</p>' +
       '<h3>入名参考</h3><p>' + esc(char.u) + '</p>' +
-      '<div class="modal-actions"><button class="primary small" data-modal-action="test-char" data-char="' + esc(char.c) + '" type="button">用这个字测名</button><button class="ghost small" data-modal-action="copy-char" data-char="' + esc(char.c) + '" type="button">复制</button></div>' +
+      '<div class="modal-actions"><button class="primary small" data-modal-action="test-char" data-char="' + esc(char.c) + '" type="button">用这个字测名</button>' + (char.custom ? '<button class="ghost small" data-modal-action="edit-custom" data-char="' + esc(char.c) + '" type="button">编辑自定义字</button>' : '') + '<button class="ghost small" data-modal-action="copy-char" data-char="' + esc(char.c) + '" type="button">复制</button></div>' +
       (related.length ? '<h3>意境相近</h3><div class="related-row">' + related.map(function (item) {
         return '<button class="related-chip" data-modal-char="' + esc(item.c) + '" type="button">' + esc(item.c) + ' <small>' + esc(item.p) + '</small></button>';
       }).join('') + '</div>' : '');
@@ -849,7 +888,7 @@
     if (!els.testResult) return;
     var result = state.testResult;
     if (!result) {
-      els.testResult.innerHTML = '<div class="empty"><span class="empty-seal">测</span><h3>输入一个名字，看看它落在哪里</h3><p>会从音韵、字形、寓意、独特性四项给出分数，并提示名人撞名与谐音。</p></div>';
+      els.testResult.innerHTML = '<div class="empty"><span class="empty-seal">测</span><h3>输入一个名字，看看它落在哪里</h3><p>会从音韵、字形、寓意、独特性与搭配五项给出分数，并提示名人撞名与谐音。</p></div>';
       return;
     }
     var collision = result.collision || E.collisionCheck(result.full, result.given, result.surnameInfo, result.chars);
@@ -914,7 +953,7 @@
     Object.keys(state.testReadingChoices || {}).forEach(function (char) {
       if (parsed.given.indexOf(char) >= 0) choices[char] = state.testReadingChoices[char];
     });
-    state.testResult = E.scoreName(parsed.surname, parsed.given, { style: style, readings: choices });
+    state.testResult = E.scoreName(parsed.surname, parsed.given, Object.assign({ style: style, readings: choices }, customOptions()));
     if (!state.testResult) {
       toast('这个名字暂时测不了');
       return;
@@ -927,20 +966,23 @@
   function renderLibrary() {
     if (!els.charTable) return;
     var stats = E.getStats();
-    if (els.libraryCount) els.libraryCount.textContent = stats.chars + ' 字';
+    var customTotal = customCharsAll().length;
+    var activeCustom = activeCustomChars().length;
+    var totalChars = stats.chars + activeCustom;
+    if (els.libraryCount) els.libraryCount.textContent = totalChars + ' 字';
     if (els.libraryNote) {
-      els.libraryNote.innerHTML = '<p>当前字库共 <b>' + stats.chars + '</b> 字，其中一级字 ' + stats.level1 + ' 个、二级字 ' + stats.level2 + ' 个；可组成 <b>' + formatNumber(stats.combos) + '</b> 种有序两字组合。另有 ' + formatNumber(stats.lookup) + ' 个一二级字用于测名时补全读音与笔画；' + (stats.multiReadings || 0) + ' 个多音字保留可选读音。</p>' +
-        '<p class="micro">拼音、部首、笔画、五行、繁体来自 <b>通用规范汉字表</b>（ben-hua/general_standard_chinese，Apache-2.0）；结构、气质、标签、释义与评分规则由本项目人工整理。五行仅作趣味参考。</p>';
+      els.libraryNote.innerHTML = '<p>内置字库共 <b>' + stats.chars + '</b> 字，其中一级字 ' + stats.level1 + ' 个、二级字 ' + stats.level2 + ' 个；' + (customTotal ? '另有 <b>' + customTotal + '</b> 个自定义字（' + (state.custom.enabled === false ? '已停用' : '启用 ' + activeCustom + ' 个') + '）；' : '') + '当前启用 <b>' + totalChars + '</b> 字，可组成 <b>' + formatNumber(totalChars * Math.max(0, totalChars - 1)) + '</b> 种有序两字组合。另有 ' + formatNumber(stats.lookup) + ' 个一二级字用于测名时补全读音与笔画；' + (stats.multiReadings || 0) + ' 个多音字保留可选读音。</p>' +
+        '<p class="micro">拼音、部首、笔画、五行、繁体来自 <b>通用规范汉字表</b>（ben-hua/general_standard_chinese，Apache-2.0）；结构、气质、标签、释义与评分规则由本项目人工整理。自定义字由用户在本机补充，不属于内置人工校对字库。五行仅作趣味参考。</p>';
     }
     var query = state.libraryFilters.query;
     var tag = state.libraryFilters.tag;
-    var all = E.getChars().filter(function (char) {
+    var all = mergedChars().filter(function (char) {
       if (tag && (char.tags || []).indexOf(tag) < 0) return false;
       if (!query) return true;
-      return [char.c, char.p, char.m, char.u].concat(char.tags || []).join(' ').toLowerCase().indexOf(query.toLowerCase()) >= 0;
+      return [char.c, char.p, char.m, char.u, char.custom ? '自定义' : ''].concat(char.tags || []).join(' ').toLowerCase().indexOf(query.toLowerCase()) >= 0;
     });
     els.charTable.innerHTML = all.map(function (char) {
-      return '<button class="table-row" data-char="' + esc(char.c) + '" type="button"><b>' + esc(char.c) + '</b><span>' + esc(char.p) + '</span><span>' + char.s + ' 画</span><span>' + esc(char.st) + '</span><span>' + esc(GENDER_LABELS[char.g]) + '</span><span class="table-tags">' + (char.tags || []).slice(0, 2).map(esc).join(' / ') + '</span><span class="table-mean">' + esc(truncate(char.m, 34)) + '</span></button>';
+      return '<button class="table-row" data-char="' + esc(char.c) + '" type="button"><b>' + esc(char.c) + '</b><span>' + esc(char.p) + '</span><span>' + char.s + ' 画</span><span>' + esc(char.st) + '</span><span>' + esc(GENDER_LABELS[char.g]) + '</span><span class="table-tags">' + (char.custom ? '自定义' : (char.tags || []).slice(0, 2).map(esc).join(' / ')) + '</span><span class="table-mean">' + esc(truncate(char.m, 34)) + '</span></button>';
     }).join('') || '<div class="empty small"><p>没有匹配的字。</p></div>';
   }
 
@@ -1091,9 +1133,200 @@
   function showAbout() {
     openModal('<h2 id="modalTitle" class="modal-title">方法与数据</h2>' +
       '<p>字斟名酌不是“算命”，也不承诺“好名”。它做的事情很朴素：先把候选字限制在常用、好写、适合入名的范围内，再按音韵、字形、寓意与撞名风险逐项打分，帮父母更快地缩小范围。</p>' +
-      '<h3>四项评分</h3><ul><li><b>音韵 32%</b>：声调起伏、相邻声母/韵母是否重复、声母发音部位与方法、末字收尾；复姓会完整纳入。</li><li><b>寓意 30%</b>：人工整理的意象标签、字义强度与气质软匹配。</li><li><b>字形 20%</b>：笔画总量、字与字笔画差、结构变化与书写负担。</li><li><b>独特 18%</b>：名人撞名、内置常见名参考、高频起名字、叠字、避雷与谐音；与“重名风险”共用同一模型。</li></ul>' +
+      '<h3>五项评分</h3><ul><li><b>音韵 28%</b>：声调起伏、相邻声母/韵母是否重复、声母发音部位与方法、末字收尾；复姓会完整纳入。</li><li><b>寓意 24%</b>：人工整理的意象标签、字义强度与气质软匹配。</li><li><b>字形 17%</b>：笔画总量、字与字笔画差、结构变化与书写负担。</li><li><b>独特 15%</b>：名人撞名、内置常见名参考、高频起名字、叠字、避雷与谐音；与“重名风险”共用同一模型。</li><li><b>搭配 16%</b>：按二字顺序判断经典佳名搭配、意象呼应、反向语感与不宜搭配提醒。两字及以上按以上权重；单字名沿用音韵 32%、寓意 30%、字形 20%、独特 18% 的旧权重。</li></ul>' +
       '<h3>数据与边界</h3><p>单字读音、部首、笔画、五行、繁体来自《通用规范汉字表》公开数据（Apache-2.0）；500 字的释义、用法、气质与标签由本项目人工整理，另有 6492 个一二级字用于测名补全。多音字保留多个读音，名字场景的默认读音是人工约定，可在测名结果中切换。</p><p>名人库、常见名参考、谐音词与避雷示例都是项目人工整理的参考表，不是户籍统计或真实频率数据。重名风险只表示“在内置表里是否常见”，不能推断现实中的同龄重名率。数据置信度只表示字库字段完整度，不代表名字好坏。五行只作趣味参考，不作为命理依据。</p>' +
+      '<h3>自定义字库</h3><p>自定义字库是可插拔的本机扩展：只能从内置一、二级字补充表中选择未进入 500 字库的字，补充气质、结构、标签与释义后参与生成、扫库与测名；不会修改或覆盖内置 500 字。可随时停用、删除或导入导出，关闭后所有规则与原始内置字库一致。</p>' +
       '<p class="micro">向 YaoZeyuan/name-generator 的音韵规则与多音字取音思路、SiwuXue/chinese-naming-mcp-toolset 的重名检查框架致意；本项目未直接复制其数据或代码，重名判断以本地可解释规则实现。</p>');
+  }
+
+  var CUSTOM_LOOKUP_DEFAULT = '输入后自动从一、二级字表补全读音与笔画；仅支持未进入 500 字库的字。';
+
+  function renderCustomTagPicker() {
+    if (!els.customTagPicker) return;
+    var tags = E.getTags();
+    var selected = state.customFormTags || [];
+    els.customTagPicker.innerHTML = tags.map(function (tag) {
+      return '<button class="tag' + (selected.indexOf(tag) >= 0 ? ' active' : '') + '" data-custom-tag="' + esc(tag) + '" type="button">' + esc(tag) + '</button>';
+    }).join('');
+  }
+
+  function handleCustomLookup() {
+    if (!els.customChar) return;
+    var chars = Array.from(els.customChar.value.trim());
+    var c = chars[0] || '';
+    if (!c) {
+      if (els.customLookupNote) { els.customLookupNote.textContent = CUSTOM_LOOKUP_DEFAULT; els.customLookupNote.className = 'micro'; }
+      return;
+    }
+    var info = E.getChar(c);
+    if (!info) {
+      if (els.customLookupNote) { els.customLookupNote.textContent = '该字不在一、二级字补充表中，无法加入自定义字库。'; els.customLookupNote.className = 'micro warn'; }
+      return;
+    }
+    if (!info.supplement) {
+      if (els.customLookupNote) { els.customLookupNote.textContent = '「' + c + '」已在内置 500 字库中，无需重复添加。'; els.customLookupNote.className = 'micro warn'; }
+      return;
+    }
+    if (els.customPinyin) els.customPinyin.value = info.p || '';
+    if (els.customTone) els.customTone.value = String(info.t || 1);
+    if (els.customStrokes) els.customStrokes.value = String(info.s || '');
+    if (els.customLookupNote) {
+      els.customLookupNote.textContent = '已从一、二级字表带入：' + (info.p || '') + ' · ' + info.s + ' 画' + (info.lv ? ' · ' + info.lv + ' 级字' : '') + '；可继续补充标签与释义。';
+      els.customLookupNote.className = 'micro ok';
+    }
+  }
+
+  function resetCustomForm() {
+    state.customEditing = null;
+    state.customFormTags = [];
+    if (els.customChar) els.customChar.value = '';
+    if (els.customPinyin) els.customPinyin.value = '';
+    if (els.customTone) els.customTone.value = '1';
+    if (els.customStrokes) els.customStrokes.value = '';
+    if (els.customGender) els.customGender.value = 'n';
+    if (els.customStructure) els.customStructure.value = '未知';
+    if (els.customMeaning) els.customMeaning.value = '';
+    if (els.customUsage) els.customUsage.value = '';
+    if (els.customFormTitle) els.customFormTitle.textContent = '添加一个字';
+    if (els.customEditMark) els.customEditMark.hidden = true;
+    if (els.customSaveBtn) els.customSaveBtn.textContent = '保存自定义字';
+    if (els.customFormNote) { els.customFormNote.textContent = '自定义字只保存在本机，不会改写内置字库。'; els.customFormNote.className = 'micro'; }
+    if (els.customLookupNote) { els.customLookupNote.textContent = CUSTOM_LOOKUP_DEFAULT; els.customLookupNote.className = 'micro'; }
+    renderCustomTagPicker();
+  }
+
+  function editCustomChar(c) {
+    var char = customCharsAll().filter(function (item) { return item.c === c; })[0];
+    if (!char || !CustomLib) return;
+    state.customEditing = char.c;
+    state.customFormTags = (char.tags || []).slice();
+    if (els.customChar) els.customChar.value = char.c;
+    if (els.customPinyin) els.customPinyin.value = char.p || '';
+    if (els.customTone) els.customTone.value = String(char.t || 1);
+    if (els.customStrokes) els.customStrokes.value = String(char.s || '');
+    if (els.customGender) els.customGender.value = char.g || 'n';
+    if (els.customStructure) els.customStructure.value = char.st || '未知';
+    if (els.customMeaning) els.customMeaning.value = char.m || '';
+    if (els.customUsage) els.customUsage.value = char.u || '';
+    if (els.customFormTitle) els.customFormTitle.textContent = '编辑：' + char.c;
+    if (els.customEditMark) els.customEditMark.hidden = false;
+    if (els.customSaveBtn) els.customSaveBtn.textContent = '更新自定义字';
+    if (els.customFormNote) { els.customFormNote.textContent = '正在编辑「' + char.c + '」，保存后会更新本机数据。'; els.customFormNote.className = 'micro'; }
+    if (els.customLookupNote) { els.customLookupNote.textContent = '已带入原自定义数据，可修改气质、结构、标签与释义。'; els.customLookupNote.className = 'micro'; }
+    renderCustomTagPicker();
+    switchTab('custom');
+  }
+
+  function saveCustomForm() {
+    if (!CustomLib) { toast('自定义字库插件未加载'); return; }
+    var raw = {
+      c: els.customChar ? els.customChar.value.trim() : '',
+      p: els.customPinyin ? els.customPinyin.value.trim() : '',
+      t: els.customTone ? els.customTone.value : '1',
+      s: els.customStrokes ? els.customStrokes.value : '',
+      g: els.customGender ? els.customGender.value : 'n',
+      st: els.customStructure ? els.customStructure.value : '未知',
+      tags: (state.customFormTags || []).slice(),
+      m: els.customMeaning ? els.customMeaning.value.trim() : '',
+      u: els.customUsage ? els.customUsage.value.trim() : ''
+    };
+    var result = CustomLib.upsertChar(state.custom, raw);
+    if (!result.ok) {
+      if (els.customFormNote) { els.customFormNote.textContent = result.error; els.customFormNote.className = 'micro warn'; }
+      toast(result.error);
+      return;
+    }
+    state.custom = result.state;
+    populate();
+    renderCustom();
+    renderLibrary();
+    renderCharGrid();
+    resetCustomForm();
+    toast(result.updated ? '已更新自定义字' : '已添加自定义字');
+  }
+
+  function deleteCustomChar(c) {
+    if (!CustomLib) return;
+    if (root.confirm && !root.confirm('确定删除自定义字「' + c + '」吗？')) return;
+    var result = CustomLib.removeChar(state.custom, c);
+    state.custom = result.state;
+    if (state.customEditing === c) resetCustomForm();
+    populate();
+    renderCustom();
+    renderLibrary();
+    renderCharGrid();
+    toast(result.removed ? '已删除自定义字' : '未找到该自定义字');
+  }
+
+  function renderCustom() {
+    if (!els.customList) return;
+    var chars = customCharsAll();
+    var enabled = !state.custom || state.custom.enabled !== false;
+    if (els.customCount) els.customCount.textContent = chars.length + ' 个';
+    if (els.customEnabled) {
+      els.customEnabled.checked = enabled;
+      els.customEnabled.disabled = !CustomLib;
+    }
+    if (!chars.length) {
+      els.customList.innerHTML = '<div class="empty small"><span class="empty-seal">增</span><h3>还没有自定义字</h3><p>从左侧选择一、二级字补充表中的字，补充标签与释义后就会出现在这里，并可并入起名与测名。</p></div>';
+      return;
+    }
+    els.customList.innerHTML = chars.map(function (char) {
+      return '<div class="custom-item' + (enabled ? '' : ' off') + '" data-custom-row="' + esc(char.c) + '">' +
+        '<div class="custom-top"><b>' + esc(char.c) + '</b><span>' + esc(char.p) + '</span><em>' + char.s + ' 画 · ' + esc(char.st) + ' · ' + esc(GENDER_LABELS[char.g] || '中性') + (char.lv ? ' · ' + char.lv + ' 级字' : '') + '</em>' +
+          (enabled ? '' : '<span class="flag warn">已停用</span>') + '</div>' +
+        '<div class="name-tags">' + (char.tags || []).map(function (tag) { return '<span>' + esc(tag) + '</span>'; }).join('') + '<span class="flag good">自定义</span></div>' +
+        '<p>' + esc(char.m) + '</p><small>' + esc(char.u) + '</small>' +
+        '<div class="card-actions">' +
+          '<button class="tiny" data-custom-action="edit" data-char="' + esc(char.c) + '" type="button">编辑</button>' +
+          '<button class="tiny" data-custom-action="test" data-char="' + esc(char.c) + '" type="button">测名</button>' +
+          '<button class="tiny" data-custom-action="copy" data-char="' + esc(char.c) + '" type="button">复制</button>' +
+          '<button class="tiny" data-custom-action="delete" data-char="' + esc(char.c) + '" type="button">删除</button>' +
+        '</div></div>';
+    }).join('');
+  }
+
+  function downloadCustomLib() {
+    if (!CustomLib) return;
+    if (!customCharsAll().length) { toast('还没有自定义字'); return; }
+    try {
+      var blob = new Blob([CustomLib.exportPayload(state.custom)], { type: 'application/json' });
+      var url = URL.createObjectURL(blob);
+      var link = document.createElement('a');
+      link.href = url;
+      link.download = '字斟名酌-自定义字库.json';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+      toast('已导出自定义字库');
+    } catch (err) {
+      toast('导出失败');
+    }
+  }
+
+  function importCustomLib(file) {
+    if (!CustomLib || !file) return;
+    if (file.size && file.size > 2 * 1024 * 1024) {
+      toast('自定义字库文件过大，请检查后再导入');
+      return;
+    }
+    var reader = new (root.FileReader || FileReader)();
+    reader.onload = function () {
+      var result = CustomLib.importPayload(state.custom, String(reader.result || ''));
+      if (!result.ok) {
+        toast(result.error);
+        return;
+      }
+      state.custom = result.state;
+      populate();
+      renderCustom();
+      renderLibrary();
+      renderCharGrid();
+      toast('已导入：新增 ' + result.added + ' 个，更新 ' + result.updated + ' 个' + (result.skipped ? '，跳过 ' + result.skipped + ' 个' : ''));
+    };
+    reader.onerror = function () { toast('读取文件失败'); };
+    reader.readAsText(file, 'utf-8');
   }
 
   function bindEvents() {
@@ -1212,7 +1445,7 @@
       });
     }
     if (els.randomCharBtn) els.randomCharBtn.addEventListener('click', function () {
-      var chars = E.getChars();
+      var chars = mergedChars();
       openCharDetail(chars[Math.floor(Math.random() * chars.length)].c);
     });
     if (els.charSearch) els.charSearch.addEventListener('input', function () {
@@ -1347,6 +1580,45 @@
       renderFavorites();
       toast('收藏已清空');
     });
+    if (els.customChar) els.customChar.addEventListener('input', handleCustomLookup);
+    if (els.customTagPicker) els.customTagPicker.addEventListener('click', function (event) {
+      var button = event.target.closest('[data-custom-tag]');
+      if (!button) return;
+      var tag = button.getAttribute('data-custom-tag');
+      var index = state.customFormTags.indexOf(tag);
+      if (index >= 0) state.customFormTags.splice(index, 1);
+      else state.customFormTags.push(tag);
+      renderCustomTagPicker();
+    });
+    if (els.customSaveBtn) els.customSaveBtn.addEventListener('click', saveCustomForm);
+    if (els.customResetBtn) els.customResetBtn.addEventListener('click', resetCustomForm);
+    if (els.customEnabled) els.customEnabled.addEventListener('change', function () {
+      if (!CustomLib) return;
+      state.custom = CustomLib.setEnabled(state.custom, els.customEnabled.checked);
+      populate();
+      renderCustom();
+      renderLibrary();
+      renderCharGrid();
+      toast(state.custom.enabled ? '已启用自定义字库' : '已停用自定义字库');
+    });
+    if (els.customList) els.customList.addEventListener('click', function (event) {
+      var button = event.target.closest('[data-custom-action]');
+      if (!button) return;
+      var c = button.getAttribute('data-char');
+      var action = button.getAttribute('data-custom-action');
+      if (action === 'edit') editCustomChar(c);
+      else if (action === 'test') testName(state.prefs.surname + c);
+      else if (action === 'copy') copyText(c);
+      else if (action === 'delete') deleteCustomChar(c);
+    });
+    if (els.exportCustomBtn) els.exportCustomBtn.addEventListener('click', downloadCustomLib);
+    if (els.importCustomBtn && els.importCustom) {
+      els.importCustomBtn.addEventListener('click', function () { els.importCustom.click(); });
+      els.importCustom.addEventListener('change', function () {
+        importCustomLib(els.importCustom.files && els.importCustom.files[0]);
+        els.importCustom.value = '';
+      });
+    }
     if (els.aboutBtn) els.aboutBtn.addEventListener('click', showAbout);
     if (els.modalClose) els.modalClose.addEventListener('click', closeModal);
     if (els.modal) {
@@ -1364,6 +1636,10 @@
         var kind = action.getAttribute('data-modal-action');
         var char = action.getAttribute('data-char');
         if (kind === 'copy-char') copyText(char);
+        if (kind === 'edit-custom') {
+          closeModal();
+          editCustomChar(char);
+        }
         if (kind === 'test-char') {
           closeModal();
           if (els.testName) els.testName.value = state.prefs.surname + char;
@@ -1387,7 +1663,12 @@
       'generateMeta', 'resultsTitle', 'resultsCount', 'resultList', 'randomCharBtn', 'dailyCard',
       'charSearch', 'charGender', 'charTag', 'charStroke', 'charStrokeVal', 'charGrid', 'charMoreBtn',
       'testName', 'testStyle', 'testBtn', 'testResult', 'libraryCount', 'libraryNote',
-      'librarySearch', 'libraryTag', 'charTable', 'famousCount', 'famousSearch', 'famousCat',
+      'librarySearch', 'libraryTag', 'charTable', 'customCount', 'customLookupCount',
+      'customEnabled', 'customFormTitle', 'customEditMark', 'customChar', 'customPinyin',
+      'customTone', 'customStrokes', 'customGender', 'customStructure', 'customTagPicker',
+      'customMeaning', 'customUsage', 'customSaveBtn', 'customResetBtn', 'customFormNote',
+      'customLookupNote', 'customList', 'exportCustomBtn', 'importCustomBtn', 'importCustom',
+      'famousCount', 'famousSearch', 'famousCat',
       'famousList', 'famousMoreBtn', 'favoriteCount', 'exportFavorites', 'importFavoritesBtn',
       'importFavorites', 'clearFavorites', 'compareBox',
       'favoriteList', 'historyList', 'aboutBtn', 'modal', 'modalBody', 'modalClose', 'toast'
@@ -1412,6 +1693,15 @@
     state.prefs = saved.prefs;
     state.favorites = saved.favorites;
     state.history = saved.history;
+    if (CustomLib) {
+      state.custom = CustomLib.load();
+    } else {
+      state.custom = { enabled: false, chars: [] };
+      ['tab-custom', 'panel-custom'].forEach(function (id) {
+        var node = document.getElementById(id);
+        if (node) node.hidden = true;
+      });
+    }
     populate();
     applyPrefsToForm();
     bindEvents();
@@ -1420,7 +1710,18 @@
     renderFavorites();
     renderLibrary();
     renderCharGrid();
+    if (CustomLib) {
+      resetCustomForm();
+      renderCustom();
+    }
     if (navigator.serviceWorker) {
+      var swReloading = false;
+      var hadController = !!navigator.serviceWorker.controller;
+      navigator.serviceWorker.addEventListener('controllerchange', function () {
+        if (!hadController || swReloading) return;
+        swReloading = true;
+        root.location.reload();
+      });
       navigator.serviceWorker.register('./sw.js').catch(function () {});
     }
   }

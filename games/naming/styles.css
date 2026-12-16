@@ -233,9 +233,9 @@ input[type="text"]:focus, input[type="search"]:focus, select:focus, textarea:foc
 }
 input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 select { appearance: none; background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%); background-position: calc(100% - 16px) 50%, calc(100% - 11px) 50%; background-size: 5px 5px, 5px 5px; background-repeat: no-repeat; padding-right: 30px; }
-.input-with-note { display: flex; align-items: center; gap: 10px; }
-.input-with-note input { flex: 1 1 auto; min-width: 0; }
-.input-with-note .micro { margin: 0; flex: 0 0 auto; }
+.input-with-note { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.input-with-note input { flex: 1 1 140px; min-width: 0; }
+.input-with-note .micro { margin: 0; flex: 1 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 
 .seg { display: flex; gap: 6px; padding: 4px; border: 1px solid var(--line); border-radius: 12px; background: rgba(63, 54, 38, 0.035); }
 .seg button {
@@ -620,3 +620,21 @@ body.modal-open { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.001ms !important; transition-duration: 0.001ms !important; scroll-behavior: auto !important; }
 }
+.custom-enabled { margin: 10px 0 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 13px; background: rgba(255, 252, 244, 0.78); }
+.custom-workspace { grid-template-columns: minmax(300px, 430px) minmax(0, 1fr); }
+.custom-form .tag-picker { max-height: 190px; overflow: auto; padding-right: 2px; }
+.custom-list { display: grid; gap: 9px; }
+.custom-item { padding: 12px 13px; border: 1px solid var(--line); border-radius: 14px; background: rgba(255, 253, 247, 0.72); }
+.custom-item.off { opacity: 0.72; }
+.custom-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+.custom-top b { font-family: var(--serif); font-size: 1.35rem; }
+.custom-top span { color: var(--cinnabar); font-size: 0.78rem; }
+.custom-top em { color: var(--muted); font-style: normal; font-size: 0.7rem; }
+.custom-top .flag { margin-left: auto; }
+.custom-item p { margin: 6px 0 0; color: var(--ink-soft); font-size: 0.77rem; line-height: 1.55; }
+.custom-item small { display: block; margin-top: 4px; color: var(--muted); font-size: 0.7rem; line-height: 1.5; }
+.custom-side-note { color: var(--muted); font-size: 0.72rem; }
+@media (max-width: 900px) {
+  .custom-workspace { grid-template-columns: 1fr; }
+}
+.custom-io { display: flex; align-items: center; gap: 8px; }

@@ -287,6 +287,45 @@ def main():
         'note': '常见名与常见姓氏为项目人工整理的参考表，不是户籍统计或真实频率数据。',
         'fullNote': '原 commonFull 是常见姓氏与常见名字的人工交叉组合，不能当作真实高频全名，已停用；风险仅按常见姓氏与常见名参考叠加提示。',
     }
+    good_given_raw = names.get('goodGiven') or []
+    good_given = []
+    seen_good = set()
+    for item in good_given_raw:
+        name = str(item).strip()
+        if not name or name in seen_good:
+            continue
+        if len(name) < 2 or len(name) > 3 or any(c not in char_set for c in name):
+            errors.append(f'佳名搭配参考不合规：{name}')
+            continue
+        seen_good.add(name)
+        good_given.append(name)
+    good_given.sort()
+    good_given_note = str(names.get('goodGivenNote') or '').strip() or '佳名搭配参考为项目人工整理，不是户籍统计或真实频率数据。'
+    bad_given = []
+    seen_bad = set()
+    for item in names.get('badGiven') or []:
+        if isinstance(item, str):
+            raw = {'name': item}
+        elif isinstance(item, dict):
+            raw = item
+        else:
+            errors.append('不宜搭配数据格式错误')
+            continue
+        name = str(raw.get('name') or '').strip()
+        level = raw.get('level') if raw.get('level') in ('bad', 'warn') else 'warn'
+        reason = str(raw.get('reason') or '搭配风险').strip()
+        note = str(raw.get('note') or '').strip()
+        if len(name) != 2 or any(c not in char_set for c in name):
+            errors.append(f'不宜搭配参考不合规：{name}')
+            continue
+        key = name
+        if key in seen_bad:
+            errors.append(f'不宜搭配参考重复：{name}')
+            continue
+        seen_bad.add(key)
+        bad_given.append({'name': name, 'level': level, 'reason': reason, 'note': note})
+    bad_given.sort(key=lambda x: x['name'])
+
     homophones = []
     seen_hp = set()
     for item in names.get('homophones') or []:
@@ -315,6 +354,78 @@ def main():
             continue
         seen_pos.add(py)
         positive_homophones.append({'py': py, 'text': text, 'note': note})
+
+    # 姓氏专属提示：目前用于“介”等罕见姓氏的同音词/联想提示。
+    surname_profiles = {}
+    profiles_raw = names.get('surnameProfiles') or {}
+    if not isinstance(profiles_raw, dict):
+        errors.append('surnameProfiles 必须是对象')
+        profiles_raw = {}
+    for surname, profile in profiles_raw.items():
+        surname = str(surname).strip()
+        if surname not in seen_surnames:
+            errors.append(f'姓氏画像 {surname} 不在姓氏库中')
+            continue
+        if not isinstance(profile, dict):
+            errors.append(f'姓氏画像 {surname} 格式错误')
+            continue
+        note = str(profile.get('note') or '').strip()
+        if not note:
+            errors.append(f'姓氏画像 {surname} 缺少说明')
+        entries_ok = True
+        parsed_groups = {}
+        seen_words = set()
+        for group in ('badWords', 'cautionWords'):
+            raw_words = profile.get(group) or []
+            if not isinstance(raw_words, list):
+                errors.append(f'姓氏画像 {surname} 的 {group} 必须是数组')
+                entries_ok = False
+                continue
+            words = []
+            for entry in raw_words:
+                if not isinstance(entry, dict):
+                    errors.append(f'姓氏画像 {surname} 的 {group} 条目格式错误')
+                    entries_ok = False
+                    continue
+                py = re.sub(r'[^a-z]', '', str(entry.get('py') or '').lower())
+                text = str(entry.get('text') or '').strip()
+                word_note = str(entry.get('note') or '').strip()
+                tones_raw = entry.get('tones')
+                if not py or not text or not word_note or not isinstance(tones_raw, list):
+                    errors.append(f'姓氏画像 {surname} 的同音词条目缺少字段：{text or py or entry!r}')
+                    entries_ok = False
+                    continue
+                if len(tones_raw) < 2 or len(tones_raw) > 4:
+                    errors.append(f'姓氏画像 {surname} 的同音词“{text}”声调数量不合规')
+                    entries_ok = False
+                    continue
+                try:
+                    tones = [int(t) for t in tones_raw]
+                except (TypeError, ValueError):
+                    errors.append(f'姓氏画像 {surname} 的同音词“{text}”声调不合规')
+                    entries_ok = False
+                    continue
+                if any(t not in (1, 2, 3, 4) for t in tones):
+                    errors.append(f'姓氏画像 {surname} 的同音词“{text}”声调不合规')
+                    entries_ok = False
+                    continue
+                key = py + '|' + ''.join(str(t) for t in tones)
+                if key in seen_words:
+                    errors.append(f'姓氏画像 {surname} 存在重复同音词：{text}')
+                    entries_ok = False
+                    continue
+                seen_words.add(key)
+                words.append({'py': py, 'tones': tones, 'text': text, 'note': word_note})
+            parsed_groups[group] = words
+        if entries_ok and not parsed_groups.get('badWords') and not parsed_groups.get('cautionWords'):
+            errors.append(f'姓氏画像 {surname} 至少需要一条同音词提示')
+            continue
+        if entries_ok:
+            surname_profiles[surname] = {
+                'note': note,
+                'badWords': parsed_groups.get('badWords') or [],
+                'cautionWords': parsed_groups.get('cautionWords') or [],
+            }
 
     if errors:
         print('构建失败：', file=sys.stderr)
@@ -367,9 +478,12 @@ def main():
         'lookup': len(lookup),
         'multiReadings': sum(1 for item in chars if len(item.get('readings') or []) > 1),
         'positiveHomophones': len(positive_homophones),
+        'goodGiven': len(good_given),
+        'badGiven': len(bad_given),
+        'surnameProfiles': len(surname_profiles),
     }
     data = {
-        'version': '1.1.0',
+        'version': '1.2.0',
         'source': {
             'name': '通用规范汉字表',
             'repo': 'ben-hua/general_standard_chinese',
@@ -377,7 +491,7 @@ def main():
             'license': 'Apache-2.0',
             'note': '拼音、部首、笔画、五行、繁体来自原数据；结构、气质、标签、释义、用法、常见名参考由本项目人工整理。',
             'readingsNote': '多音字读音列表来自原数据；名字场景默认读音优先采用项目人工约定，可在测名页手动切换。',
-            'referenceNote': '常见名、谐音、避雷与名人库均为项目人工参考，不构成户籍统计、命理判断或姓名优劣结论。',
+            'referenceNote': '常见名、佳名搭配、姓氏专属提示、谐音、避雷与名人库均为项目人工参考，不构成户籍统计、命理判断或姓名优劣结论。',
         },
         'stats': stats,
         'tags': TAGS,
@@ -386,6 +500,10 @@ def main():
         'surnames': surnames,
         'famous': famous,
         'common': common,
+        'goodGiven': good_given,
+        'goodGivenNote': good_given_note,
+        'badGiven': bad_given,
+        'surnameProfiles': surname_profiles,
         'homophones': homophones,
         'positiveHomophones': positive_homophones,
         'avoid': avoid,
