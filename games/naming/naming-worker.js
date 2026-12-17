@@ -4,10 +4,25 @@
  */
 importScripts('./data.js', './engine.js');
 
+var idiomLoaded = false;
+
+function ensureIdiomLoaded() {
+  if (idiomLoaded) return;
+  importScripts('./idiom-data.js');
+  self.NamingEngine.setIdiomData(self.NAMING_IDIOM_DATA);
+  idiomLoaded = true;
+}
+
 self.onmessage = function (event) {
   var data = event.data || {};
-  if (data.type !== 'scan') return;
+  if (data.type !== 'scan' && data.type !== 'idiom') return;
   try {
+    if (data.type === 'idiom') {
+      ensureIdiomLoaded();
+      var idiomResult = self.NamingEngine.idiomCandidates(data.options || {});
+      self.postMessage({ id: data.id, result: idiomResult });
+      return;
+    }
     var result = self.NamingEngine.scanTop(data.options || {}, function (progress) {
       self.postMessage({ id: data.id, progress: progress });
     });

@@ -10,6 +10,7 @@
 """
 
 import csv
+import gzip
 import json
 import os
 import re
@@ -18,6 +19,46 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, 'games', 'naming', 'source')
 OUT = os.path.join(ROOT, 'games', 'naming', 'data.js')
+IDIOM_OUT = os.path.join(ROOT, 'games', 'naming', 'idiom-data.js')
+IDIOM_SOURCE = {
+    'name': 'chinese-xinhua 成语',
+    'repo': 'pwxcoo/chinese-xinhua',
+    'url': 'https://github.com/pwxcoo/chinese-xinhua',
+    'commit': 'fe6d6c2e8baa82187f4c96bbe042e43f96c05666',
+    'license': 'MIT',
+    'note': '成语词条来自 chinese-xinhua；取字位置、负面词过滤与释义截断由本项目处理，仅作起名参考。',
+}
+# 与 engine.js / app.js 的 IDIOM_PATTERNS 顺序保持一致。
+IDIOM_PATTERNS = [
+    {'key': 'first2', 'label': '首两字', 'indices': [0, 1], 'example': '春暖'},
+    {'key': 'last2', 'label': '末两字', 'indices': [2, 3], 'example': '花开'},
+    {'key': 'first3', 'label': '首三字', 'indices': [0, 2], 'example': '春花'},
+    {'key': 'second4', 'label': '二四字', 'indices': [1, 3], 'example': '暖开'},
+    {'key': 'firstLast', 'label': '首尾字', 'indices': [0, 3], 'example': '春开'},
+    {'key': 'middle2', 'label': '中两字', 'indices': [1, 2], 'example': '暖花'},
+]
+# 同一条搭配优先保留更自然的取字位置：首三字 > 二四字 > 首两字 > 末两字 > 首尾字 > 中两字。
+IDIOM_PATTERN_PRIORITY = [2, 3, 0, 1, 4, 5]
+# 明显负面、情色、暴力或贬损的成语不进入候选；其余条目保留原成语与释义，由用户自行判断。
+BAD_IDIOM_WORDS = {
+    '劳思逸淫', '明知故犯', '泰山鸿毛', '予智予雄', '断香零玉', '负德背义', '负恩昧良',
+    '伯玉知非', '暗送秋波', '巫山云雨', '春梦一场', '一枕黄粱', '南柯一梦', '黄粱美梦',
+    '狼心狗肺', '口蜜腹剑', '笑里藏刀', '两面三刀', '同流合污', '助纣为虐', '为虎作伥',
+    '丧心病狂', '草菅人命', '偷鸡摸狗', '鼠窃狗盗', '男盗女娼', '卖身投靠', '认贼作父',
+    '奴颜婢膝', '卑躬屈膝', '阿谀奉承', '溜须拍马', '趋炎附势', '见利忘义', '背信弃义',
+    '忘恩负义', '恩将仇报', '过河拆桥', '落井下石', '幸灾乐祸', '嫁祸于人', '栽赃陷害',
+    '颠倒是非', '混淆黑白', '指鹿为马', '自欺欺人', '掩耳盗铃', '画饼充饥', '饮鸩止渴',
+    '剜肉补疮', '苟且偷生', '醉生梦死', '纸醉金迷', '灯红酒绿', '花天酒地', '骄奢淫逸',
+    '穷奢极欲', '贪得无厌', '利欲熏心', '见钱眼开', '唯利是图', '财迷心窍', '为富不仁',
+    '鱼肉乡里', '横行霸道', '耀武扬威', '盛气凌人', '不可一世', '目空一切', '狂妄自大',
+    '自吹自擂', '自命不凡', '刚愎自用', '一意孤行', '怙恶不悛', '罪大恶极', '十恶不赦',
+    '恶贯满盈', '罄竹难书', '臭名昭著', '声名狼藉', '遗臭万年', '身败名裂', '一败涂地',
+    '萎靡不振', '垂头丧气', '心灰意冷', '万念俱灰', '自暴自弃', '自甘堕落', '破罐破摔',
+    '苟延残喘', '奄奄一息', '朝不保夕', '危在旦夕', '断子绝孙', '家破人亡', '妻离子散',
+    '流离失所', '颠沛流离', '饥寒交迫', '民不聊生', '生灵涂炭', '血流成河', '尸横遍野',
+    '惨不忍睹', '惨绝人寰', '灭绝人性', '丧尽天良', '天理难容', '人神共愤', '罪该万死',
+    '死有余辜', '男欢女爱', '露水夫妻', '烟花柳巷', '寻花问柳', '拈花惹草', '招蜂引蝶',
+}
 
 TAGS = [
     '安宁', '品德', '智慧', '文采', '草木', '山水', '星辰', '光明',
@@ -106,6 +147,69 @@ def read_levels():
 def load_json(name):
     with open(os.path.join(SRC, name), encoding='utf-8') as fh:
         return json.load(fh)
+
+
+def load_idioms():
+    path = os.path.join(SRC, 'idioms.json.gz')
+    with gzip.open(path, 'rt', encoding='utf-8') as fh:
+        return json.load(fh)
+
+
+def valid_idiom_pinyin(text, word):
+    tokens = str(text or '').strip().split()
+    if len(tokens) != len(word):
+        return False
+    for token in tokens:
+        py, tone = parse_pinyin(token)
+        if not py or tone not in (1, 2, 3, 4):
+            return False
+    return True
+
+
+def build_idiom_dataset(items, allowed_chars, bad_pairs, multi_chars):
+    rank = {pattern_index: pos for pos, pattern_index in enumerate(IDIOM_PATTERN_PRIORITY)}
+    best = {}
+    for item in items:
+        word = item.get('word') or ''
+        if len(word) != 4 or word in BAD_IDIOM_WORDS:
+            continue
+        chars = list(word)
+        for pattern_index in IDIOM_PATTERN_PRIORITY:
+            i, j = IDIOM_PATTERNS[pattern_index]['indices']
+            a, b = chars[i], chars[j]
+            if a not in allowed_chars or b not in allowed_chars:
+                continue
+            pair = a + b
+            if pair in bad_pairs:
+                continue
+            current = best.get(pair)
+            if current is None or rank[pattern_index] < rank[current[1]]:
+                best[pair] = (item, pattern_index)
+
+    idioms = []
+    idiom_index = {}
+    pairs = []
+    for pair, (item, pattern_index) in best.items():
+        word = item['word']
+        idx = idiom_index.get(word)
+        if idx is None:
+            pinyin = item.get('pinyin') or ''
+            if not any(ch in multi_chars for ch in word) or not valid_idiom_pinyin(pinyin, word):
+                pinyin = ''
+            explanation = (item.get('explanation') or '').strip()
+            if len(explanation) > 64:
+                explanation = explanation[:64]
+            idx = len(idioms)
+            idiom_index[word] = idx
+            idioms.append([word, pinyin, explanation])
+        pairs.append(f'{pair}:{idx}:{pattern_index}')
+    return {
+        'version': '1.0.0',
+        'source': IDIOM_SOURCE,
+        'patterns': IDIOM_PATTERNS,
+        'idioms': idioms,
+        'pairs': '|'.join(pairs),
+    }
 
 
 def main():
@@ -467,6 +571,15 @@ def main():
             item['readings'] = parsed
         lookup[word] = item
 
+    # 成语搭配：主包只放 500 字库内组合，完整版写入按需加载的 idiom-data.js。
+    idiom_items = load_idioms()
+    bad_pair_set = {item['name'] for item in bad_given if len(item['name']) == 2}
+    multi_chars = {word for word, item in lookup.items() if item.get('multi')}
+    idiom_in500 = build_idiom_dataset(idiom_items, char_set, bad_pair_set, multi_chars)
+    idiom_full = build_idiom_dataset(idiom_items, set(lookup.keys()), bad_pair_set, multi_chars)
+    idiom_in500_pairs = [x for x in idiom_in500['pairs'].split('|') if x]
+    idiom_full_pairs = [x for x in idiom_full['pairs'].split('|') if x]
+
     stats = {
         'chars': len(chars),
         'level1': sum(1 for c in chars if c['lv'] == 1),
@@ -481,9 +594,11 @@ def main():
         'goodGiven': len(good_given),
         'badGiven': len(bad_given),
         'surnameProfiles': len(surname_profiles),
+        'idiomPairs': len(idiom_in500_pairs),
+        'idiomIdioms': len(idiom_in500['idioms']),
     }
     data = {
-        'version': '1.2.0',
+        'version': '1.3.0',
         'source': {
             'name': '通用规范汉字表',
             'repo': 'ben-hua/general_standard_chinese',
@@ -507,6 +622,7 @@ def main():
         'homophones': homophones,
         'positiveHomophones': positive_homophones,
         'avoid': avoid,
+        'idiomGiven': idiom_in500,
     }
 
     body = json.dumps(data, ensure_ascii=False, separators=(',', ':'))
@@ -522,7 +638,21 @@ def main():
         fh.write(body)
         fh.write(';\n')
 
+    idiom_body = json.dumps(idiom_full, ensure_ascii=False, separators=(',', ':'))
+    idiom_banner = (
+        '/* 自动生成，请勿直接修改。\n'
+        ' * 生成命令：python3 tools/build_naming_data.py\n'
+        ' * 数据来源：chinese-xinhua（pwxcoo/chinese-xinhua，MIT）\n'
+        ' */\n'
+    )
+    with open(IDIOM_OUT, 'w', encoding='utf-8') as fh:
+        fh.write(idiom_banner)
+        fh.write("(typeof self !== 'undefined' ? self : window).NAMING_IDIOM_DATA = ")
+        fh.write(idiom_body)
+        fh.write(';\n')
+
     print('已生成', os.path.relpath(OUT, ROOT))
+    print('已生成', os.path.relpath(IDIOM_OUT, ROOT), f"（{len(idiom_full['idioms'])} 条成语，{len(idiom_full_pairs)} 个搭配）")
     print(json.dumps(stats, ensure_ascii=False))
     return 0
 

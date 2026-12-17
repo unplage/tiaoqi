@@ -30,6 +30,7 @@
 
   <nav class="tabs" id="tabs" role="tablist" aria-label="功能导航">
     <button class="tab active" id="tab-generate" data-tab="generate" type="button" role="tab" aria-controls="panel-generate" aria-selected="true" tabindex="0"><span>起</span>起名</button>
+    <button class="tab" id="tab-idiom" data-tab="idiom" type="button" role="tab" aria-controls="panel-idiom" aria-selected="false" tabindex="-1"><span>语</span>成语</button>
     <button class="tab" id="tab-char" data-tab="char" type="button" role="tab" aria-controls="panel-char" aria-selected="false" tabindex="-1"><span>字</span>单字</button>
     <button class="tab" id="tab-test" data-tab="test" type="button" role="tab" aria-controls="panel-test" aria-selected="false" tabindex="-1"><span>测</span>测名</button>
     <button class="tab" id="tab-library" data-tab="library" type="button" role="tab" aria-controls="panel-library" aria-selected="false" tabindex="-1"><span>典</span>字库</button>
@@ -89,6 +90,33 @@
             <span class="micro">可多选，留空为不限</span>
           </div>
           <div class="tag-picker" id="tagPicker"></div>
+          <div class="structure-filter">
+            <div class="field-head">
+              <label class="field-label">字形结构</label>
+              <span class="micro">可多选；每个字属于任一已选结构即可，与笔画、气质、意境等条件同时生效</span>
+            </div>
+            <div class="tag-picker" id="structurePicker" role="group" aria-label="字形结构多选"></div>
+          </div>
+          <div class="structure-filter">
+            <div class="field-head">
+              <label class="field-label">按字结构约束</label>
+              <span class="micro">可分别指定第一、二、三个字的结构；留空不限，与上方整体结构同时生效</span>
+            </div>
+            <div class="grid3">
+              <div class="structure-slot">
+                <label class="field-label" for="posStructureFirst">第一个字</label>
+                <select id="posStructureFirst"><option value="">不限</option></select>
+              </div>
+              <div class="structure-slot">
+                <label class="field-label" for="posStructureSecond">第二个字</label>
+                <select id="posStructureSecond"><option value="">不限</option></select>
+              </div>
+              <div class="structure-slot">
+                <label class="field-label" for="posStructureThird">第三个字</label>
+                <select id="posStructureThird"><option value="">不限</option></select>
+              </div>
+            </div>
+          </div>
           <label class="toggle gender-strict"><input id="genderStrict" type="checkbox"> 只显示偏男宝/偏女宝字（严格过滤；默认只作软偏好）</label>
 
           <div class="grid2">
@@ -178,6 +206,85 @@
       </div>
     </section>
 
+    <section class="panel" id="panel-idiom" data-panel="idiom" role="tabpanel" aria-labelledby="tab-idiom" tabindex="0">
+      <div class="section-head">
+        <div>
+          <p class="kicker">典故取字</p>
+          <h2>成语起名</h2>
+        </div>
+        <span class="count" id="idiomCount">…</span>
+      </div>
+      <div class="form-card idiom-controls">
+        <div class="grid2">
+          <div>
+            <label class="field-label" for="idiomSurname">姓氏</label>
+            <input id="idiomSurname" type="text" maxlength="2" placeholder="例如：李" list="surnameList" autocomplete="off">
+          </div>
+          <div>
+            <label class="field-label" for="idiomSearch">搜搭配 / 成语 / 释义</label>
+            <input id="idiomSearch" type="search" placeholder="例如：春花、月明、形容" autocomplete="off">
+          </div>
+        </div>
+        <div class="field-head">
+          <label class="field-label" for="idiomSort">排序方式</label>
+          <span class="micro">综合分含音韵律、寓意、字形、独特性与搭配；随机排序每次搜索会换一批</span>
+        </div>
+        <select id="idiomSort">
+          <option value="score">综合排序（默认）</option>
+          <option value="sound">音律优先（按音韵分）</option>
+          <option value="meaning">寓意优先（按寓意分）</option>
+          <option value="pattern">取字位置自然优先</option>
+          <option value="random">随机排序（每次搜索换一批）</option>
+        </select>
+        <div class="structure-filter">
+          <div class="field-head">
+            <label class="field-label">字形结构</label>
+            <span class="micro">可多选；补充字未标注结构，开启结构筛选时不参与</span>
+          </div>
+          <div class="tag-picker" id="idiomStructures" role="group" aria-label="成语用字结构多选"></div>
+        </div>
+        <div class="structure-filter">
+          <div class="field-head">
+            <label class="field-label">按字结构约束</label>
+            <span class="micro">可分别指定第一个字、第二个字的结构；留空不限，与上方整体结构同时生效</span>
+          </div>
+          <div class="grid2">
+            <div>
+              <label class="field-label" for="idiomStructureFirst">第一个字</label>
+              <select id="idiomStructureFirst"><option value="">不限</option></select>
+            </div>
+            <div>
+              <label class="field-label" for="idiomStructureSecond">第二个字</label>
+              <select id="idiomStructureSecond"><option value="">不限</option></select>
+            </div>
+          </div>
+        </div>
+        <div class="structure-filter">
+          <div class="field-head">
+            <label class="field-label">用字笔画</label>
+            <span class="micro">按成语取出的两个字分别校验笔画；1–30 为不限</span>
+          </div>
+          <div class="range-pair">
+            <span class="range-title">笔画 <b id="idiomStrokeVal">1–30</b></span>
+            <label class="range-inline">最少 <b id="idiomStrokeMinVal">1</b><input id="idiomStrokeMin" type="range" min="1" max="30" step="1" value="1" aria-label="成语用字笔画下限"></label>
+            <label class="range-inline">最多 <b id="idiomStrokeMaxVal">30</b><input id="idiomStrokeMax" type="range" min="1" max="30" step="1" value="30" aria-label="成语用字笔画上限"></label>
+          </div>
+        </div>
+        <div class="field-head">
+          <label class="field-label">取字方式</label>
+          <span class="micro">可多选；同一搭配优先保留更自然位置</span>
+        </div>
+        <div class="tag-picker" id="idiomPatterns"></div>
+        <label class="toggle"><input id="idiomAllowSupplement" type="checkbox" checked> 允许从一、二级字补充表取字（补充字会保守扣分并降低置信度）</label>
+        <div class="form-actions">
+          <button class="primary" id="idiomBtn" type="button">找成语搭配</button>
+        </div>
+        <p class="micro" id="idiomMeta">…</p>
+        <p class="micro">成语释义与拼音来自 chinese-xinhua（MIT）；取字与负面词过滤由本项目处理。评分仅作弱参考，请读原成语与释义后再判断是否适合取名。</p>
+      </div>
+      <div class="result-list" id="idiomResults" aria-live="polite"></div>
+    </section>
+
     <section class="panel" id="panel-char" data-panel="char" role="tabpanel" aria-labelledby="tab-char" tabindex="0">
       <div class="section-head">
         <div>
@@ -202,6 +309,13 @@
           <label class="range-inline">最少 <b id="charStrokeMinVal">1</b><input id="charStrokeMin" type="range" min="1" max="18" step="1" value="1" aria-label="单字笔画下限"></label>
           <label class="range-inline">最多 <b id="charStrokeMaxVal">15</b><input id="charStroke" type="range" min="1" max="18" step="1" value="15" aria-label="单字笔画上限"></label>
         </div>
+      </div>
+      <div class="structure-filter">
+        <div class="field-head">
+          <label class="field-label">字形结构</label>
+          <span class="micro">可多选；与关键词、气质、标签、笔画条件同时生效</span>
+        </div>
+        <div class="tag-picker" id="charStructures" role="group" aria-label="单字结构多选"></div>
       </div>
       <div class="char-grid" id="charGrid"></div>
       <div class="center"><button class="ghost" id="charMoreBtn" type="button">再看一些</button></div>
@@ -389,7 +503,7 @@
   </main>
 
   <footer class="footer">
-    <p>字斟名酌 · 静态离线 PWA。数据来源：通用规范汉字表（Apache-2.0）；寓意、结构与评分规则由本项目整理。所有内容仅作起名参考。</p>
+    <p>字斟名酌 · 静态离线 PWA。数据来源：通用规范汉字表（Apache-2.0）与 chinese-xinhua（MIT）；成语释义与拼音来自 chinese-xinhua，取字、寓意、结构与评分规则由本项目整理。所有内容仅作起名参考。</p>
   </footer>
 </div>
 

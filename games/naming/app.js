@@ -8,10 +8,13 @@
   var E = root.NamingEngine;
   var CustomLib = root.NamingCustomLib || null;
   var STORAGE_KEY = 'tiaoqi.naming.v1';
-  var TABS = ['generate', 'char', 'test', 'library', 'custom', 'famous', 'favorites'];
+  var TABS = ['generate', 'idiom', 'char', 'test', 'library', 'custom', 'famous', 'favorites'];
   var DIM_LABELS = { sound: '音韵', shape: '字形', meaning: '寓意', unique: '独特', pair: '搭配' };
   var GENDER_LABELS = { n: '中性', m: '偏男宝', f: '偏女宝' };
   var STYLE_LABELS = { any: '不限', loud: '响亮', soft: '柔和' };
+  var IDIOM_PAGE = 36;
+  var IDIOM_MAX = 300;
+  var IDIOM_SORT_LABELS = { score: '综合排序', sound: '音律优先', meaning: '寓意优先', pattern: '取字自然优先', random: '随机排序' };
   var RISK_CLASS = { very_low: 'risk-low', low: 'risk-low', medium: 'risk-mid', high: 'risk-high', very_high: 'risk-high' };
   var TASTE_TAGS = ['安宁', '品德', '智慧', '文采', '草木', '山水', '星辰', '光明', '美玉', '福泽', '志向', '美好', '温柔', '纯真', '包容', '声音', '时光', '坚韧', '快乐', '自然', '希望', '健康', '自由'];
   var state = {
@@ -31,9 +34,28 @@
     modalReturnFocus: null,
     charLimit: 36,
     famousLimit: 60,
-    charFilters: { query: '', gender: 'n', tag: '', minStrokes: 1, maxStrokes: 15 },
+    charFilters: { query: '', gender: 'n', tag: '', structures: [], minStrokes: 1, maxStrokes: 15 },
     libraryFilters: { query: '', tag: '' },
-    famousFilters: { query: '', cat: '' }
+    famousFilters: { query: '', cat: '' },
+    idiom: {
+      patterns: [0, 1, 2, 3, 4],
+      allowSupplement: true,
+      sort: 'score',
+      seed: '',
+      limit: IDIOM_PAGE,
+      structures: [],
+      positionStructures: ['', ''],
+      minStrokes: 1,
+      maxStrokes: 30,
+      query: '',
+      loading: false,
+      result: null,
+      error: '',
+      dataPromise: null,
+      patternsRendered: false,
+      worker: undefined,
+      seq: 0
+    }
   };
   var els = {};
   var toastTimer = 0;
@@ -49,6 +71,11 @@
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;');
+  }
+
+  function genderLabelOf(char) {
+    if (!char || !char.g) return '未知';
+    return GENDER_LABELS[char.g] || '中性';
   }
 
   function truncate(text, length) {
@@ -77,6 +104,8 @@
       gender: 'n',
       genderStrict: false,
       tags: [],
+      structures: [],
+      positionStructures: ['', '', ''],
       style: 'any',
       tonePref: 'any',
       minStrokes: 1,
@@ -102,6 +131,15 @@
     p.genderStrict = !!p.genderStrict;
     var allowedTags = E && E.getTags ? E.getTags() : TASTE_TAGS;
     p.tags = Array.isArray(p.tags) ? p.tags.filter(function (tag) { return allowedTags.indexOf(tag) >= 0; }) : [];
+    var allowedStructures = getStructureOptions();
+    p.structures = Array.isArray(p.structures) ? p.structures.filter(function (structure, index, arr) {
+      return allowedStructures.indexOf(structure) >= 0 && arr.indexOf(structure) === index;
+    }) : [];
+    var rawPositions = Array.isArray(p.positionStructures) ? p.positionStructures : [];
+    p.positionStructures = [0, 1, 2].map(function (index) {
+      var structure = String(rawPositions[index] || '');
+      return allowedStructures.indexOf(structure) >= 0 ? structure : '';
+    });
     p.style = ['any', 'loud', 'soft'].indexOf(p.style) >= 0 ? p.style : 'any';
     p.tonePref = ['any', 'levelEnd', 'obliqueEnd', 'alternating'].indexOf(p.tonePref) >= 0 ? p.tonePref : 'any';
     p.minStrokes = clamp(parseInt(p.minStrokes, 10) || 1, 1, 18);
@@ -138,6 +176,7 @@
       } : null,
       tags: Array.isArray(item.tags) ? item.tags.slice(0, 6).map(String) : [],
       badges: Array.isArray(item.badges) ? item.badges.slice(0, 3).map(function (text) { return String(text).slice(0, 12); }) : [],
+      idiom: String(item.idiom || '').slice(0, 16),
       note: String(item.note || '').slice(0, 80),
       savedAt: Number(item.savedAt) || Date.now()
     };
@@ -221,10 +260,12 @@
     if (collision.homophone) badges.push('谐音风险');
     if (result.avoidHit) badges.push('避讳命中');
     if (collision.positiveHomophone) badges.push('正面联想');
+    if (result.idiom || (result.idioms && result.idioms.length)) badges.push('成语化用');
     return badges.slice(0, 3);
   }
 
   function favoriteFromResult(result) {
+    var idiom = result.idiom ? result.idiom.word : (result.idioms && result.idioms[0] ? result.idioms[0].word : '');
     return {
       full: result.full,
       pinyin: result.pinyin,
@@ -233,6 +274,7 @@
       dims: Object.assign({}, result.dims),
       tags: (result.tags || []).slice(0, 6),
       badges: badgesOf(result),
+      idiom: idiom || '',
       note: '',
       savedAt: Date.now()
     };
@@ -261,10 +303,13 @@
     if (!result) return '';
     var risk = result.collision ? ' · 重名风险' + result.collision.label : '';
     var confidence = result.confidence ? ' · 数据置信度' + result.confidence.label : '';
+    var idiom = result.idiom || (result.idioms && result.idioms[0]) || null;
+    var idiomLine = idiom && idiom.word ? '可化用成语：' + idiom.word + (idiom.explanation ? '（' + truncate(idiom.explanation, 28) + '）' : '') + '\n' : '';
     return result.full + '  ' + result.pinyin + '\n' +
       '综合 ' + result.score + ' 分 · ' + result.grade + ' 级' + risk + confidence + '\n' +
       '音韵 ' + result.dims.sound + ' · 字形 ' + result.dims.shape + ' · 寓意 ' + result.dims.meaning + ' · 独特 ' + result.dims.unique +
       (result.pair && typeof result.pair.score === 'number' ? ' · 搭配 ' + result.pair.score : '') + '\n' +
+      idiomLine +
       (result.review ? result.review.summary : '') + '\n' +
       '评分来自字斟名酌的本地规则；常见名为人工参考，不是户籍统计。';
   }
@@ -276,6 +321,7 @@
       if (!char) return false;
       if (opts.gender && opts.gender !== 'n' && char.g !== opts.gender && char.g !== 'n') return false;
       if (opts.tag && (char.tags || []).indexOf(opts.tag) < 0) return false;
+      if (opts.structures && opts.structures.length && opts.structures.indexOf(char.st) < 0) return false;
       if (opts.minStrokes && char.s < opts.minStrokes) return false;
       if (opts.maxStrokes && char.s > opts.maxStrokes) return false;
       if (!q) return true;
@@ -319,6 +365,36 @@
     $$(selector).forEach(function (button) {
       button.classList.toggle('active', button.getAttribute(attr) === value);
     });
+  }
+
+  function getStructureOptions() {
+    return E && E.getStructures ? E.getStructures() : ['上下', '左右', '独体', '半包围', '品字'];
+  }
+
+  function renderStructurePicker(container, selected) {
+    if (!container) return;
+    var chosen = Array.isArray(selected) ? selected : [];
+    container.innerHTML = getStructureOptions().map(function (structure) {
+      var active = chosen.indexOf(structure) >= 0;
+      return '<button class="tag' + (active ? ' active' : '') + '" data-structure="' + esc(structure) + '" type="button" aria-pressed="' + (active ? 'true' : 'false') + '">' + esc(structure) + '</button>';
+    }).join('');
+  }
+
+  function renderPositionStructureSelect(select, selected) {
+    if (!select) return;
+    var options = getStructureOptions();
+    var value = String(selected || '');
+    select.innerHTML = '<option value="">不限</option>' + options.map(function (structure) {
+      return '<option value="' + esc(structure) + '">' + esc(structure) + '</option>';
+    }).join('');
+    select.value = options.indexOf(value) >= 0 ? value : '';
+  }
+
+  function toggleStructureList(list, structure) {
+    var index = list.indexOf(structure);
+    if (index >= 0) list.splice(index, 1);
+    else list.push(structure);
+    return index < 0;
   }
 
   function persist() {
@@ -439,6 +515,7 @@
     $$('.panel').forEach(function (panel) {
       panel.classList.toggle('active', panel.getAttribute('data-panel') === tab);
     });
+    if (tab === 'idiom') ensureIdiomTab();
     if (tab === 'char') renderCharGrid();
     if (tab === 'library') renderLibrary();
     if (tab === 'custom') renderCustom();
@@ -472,6 +549,14 @@
         return '<button class="tag' + (selected.has(tag) ? ' active' : '') + '" data-tag="' + esc(tag) + '" type="button">' + esc(tag) + '</button>';
       }).join('');
     }
+    renderStructurePicker(els.structurePicker, state.prefs.structures);
+    renderStructurePicker(els.idiomStructures, state.idiom.structures);
+    renderStructurePicker(els.charStructures, state.charFilters.structures);
+    renderPositionStructureSelect(els.posStructureFirst, state.prefs.positionStructures[0]);
+    renderPositionStructureSelect(els.posStructureSecond, state.prefs.positionStructures[1]);
+    renderPositionStructureSelect(els.posStructureThird, state.prefs.positionStructures[2]);
+    renderPositionStructureSelect(els.idiomStructureFirst, state.idiom.positionStructures[0]);
+    renderPositionStructureSelect(els.idiomStructureSecond, state.idiom.positionStructures[1]);
     ['charTag', 'libraryTag'].forEach(function (id) {
       if (!els[id]) return;
       els[id].innerHTML = '<option value="">全部标签</option>' + tags.map(function (tag) {
@@ -490,9 +575,13 @@
   function applyPrefsToForm() {
     var p = state.prefs;
     if (els.surnameInput) els.surnameInput.value = p.surname;
+    if (els.idiomSurname && !els.idiomSurname.value.trim()) els.idiomSurname.value = p.surname;
     if (els.styleSelect) els.styleSelect.value = p.style;
     if (els.toneSelect) els.toneSelect.value = p.tonePref;
     if (els.nameLength) els.nameLength.value = String(p.length);
+    if (els.posStructureFirst) els.posStructureFirst.value = p.positionStructures[0] || '';
+    if (els.posStructureSecond) els.posStructureSecond.value = p.positionStructures[1] || '';
+    if (els.posStructureThird) els.posStructureThird.value = p.positionStructures[2] || '';
     if (els.countSelect) els.countSelect.value = String(p.count);
     if (els.strokeMinRange) els.strokeMinRange.value = String(p.minStrokes);
     if (els.strokeRange) els.strokeRange.value = String(p.maxStrokes);
@@ -505,6 +594,7 @@
     if (els.mustInput) els.mustInput.value = p.must;
     if (els.mustPosition) els.mustPosition.value = p.mustPosition;
     syncMustPositionOptions();
+    syncPositionStructureControls();
     if (els.avoidFamous) els.avoidFamous.checked = p.avoidFamous;
     if (els.avoidCommon) els.avoidCommon.checked = p.avoidCommon;
     if (els.avoidHomophone) els.avoidHomophone.checked = p.avoidHomophone;
@@ -513,6 +603,11 @@
     setActive('#genderSeg button', 'data-gender', p.gender);
     $$('#tagPicker .tag').forEach(function (button) {
       button.classList.toggle('active', p.tags.indexOf(button.getAttribute('data-tag')) >= 0);
+    });
+    $$('#structurePicker .tag').forEach(function (button) {
+      var active = p.structures.indexOf(button.getAttribute('data-structure')) >= 0;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', active ? 'true' : 'false');
     });
     updateSurnameNote();
   }
@@ -536,6 +631,13 @@
     if (els.allowRepeat) p.allowRepeat = els.allowRepeat.checked;
     if (els.genderStrict) p.genderStrict = els.genderStrict.checked;
     p.tags = state.prefs.tags.slice();
+    p.structures = state.prefs.structures.slice();
+    var fallbackPositions = state.prefs.positionStructures || ['', '', ''];
+    p.positionStructures = [
+      els.posStructureFirst ? els.posStructureFirst.value : (fallbackPositions[0] || ''),
+      els.posStructureSecond ? els.posStructureSecond.value : (fallbackPositions[1] || ''),
+      els.posStructureThird ? els.posStructureThird.value : (fallbackPositions[2] || '')
+    ];
     return normalizePrefs(p);
   }
 
@@ -550,6 +652,22 @@
       els.mustPosition.value = 'any';
       if (state.prefs) state.prefs.mustPosition = 'any';
     }
+  }
+
+  function syncPositionStructureControls() {
+    var length = state.prefs ? state.prefs.length : 2;
+    if (els.nameLength) {
+      var parsed = parseInt(els.nameLength.value, 10);
+      if (parsed >= 1 && parsed <= 3) length = parsed;
+    }
+    [['posStructureSecond', 2], ['posStructureThird', 3]].forEach(function (pair) {
+      var el = els[pair[0]];
+      if (!el) return;
+      var disabled = length < pair[1];
+      el.disabled = disabled;
+      var slot = el.closest ? el.closest('.structure-slot') : null;
+      if (slot) slot.classList.toggle('is-disabled', disabled);
+    });
   }
 
   function updateSurnameNote() {
@@ -702,6 +820,308 @@
     setBusy(false);
   }
 
+  function ensureIdiomScript() {
+    if (root.NAMING_IDIOM_DATA) {
+      try { E.setIdiomData(root.NAMING_IDIOM_DATA); } catch (err) { /* ignore */ }
+      return Promise.resolve(root.NAMING_IDIOM_DATA);
+    }
+    if (state.idiom.dataPromise) return state.idiom.dataPromise;
+    state.idiom.dataPromise = new Promise(function (resolve, reject) {
+      var script = document.createElement('script');
+      script.src = './idiom-data.js';
+      script.async = true;
+      script.setAttribute('data-naming-idiom', '1');
+      script.onload = function () {
+        if (!root.NAMING_IDIOM_DATA) {
+          state.idiom.dataPromise = null;
+          reject(new Error('成语数据未就绪'));
+          return;
+        }
+        try {
+          E.setIdiomData(root.NAMING_IDIOM_DATA);
+        } catch (err) { /* ignore */ }
+        resolve(root.NAMING_IDIOM_DATA);
+      };
+      script.onerror = function () {
+        state.idiom.dataPromise = null;
+        reject(new Error('成语数据加载失败，请检查网络后重试'));
+      };
+      document.head.appendChild(script);
+    });
+    return state.idiom.dataPromise;
+  }
+
+  function getIdiomWorker() {
+    if (state.idiom.worker !== undefined) return state.idiom.worker;
+    if (!root.Worker) {
+      state.idiom.worker = null;
+      return null;
+    }
+    try {
+      state.idiom.worker = new root.Worker('./naming-worker.js');
+    } catch (err) {
+      state.idiom.worker = null;
+    }
+    return state.idiom.worker;
+  }
+
+  function idiomSearchWorker(options) {
+    return new Promise(function (resolve, reject) {
+      var worker = getIdiomWorker();
+      if (!worker) {
+        reject(new Error('worker unavailable'));
+        return;
+      }
+      var id = 'idiom-' + Date.now() + '-' + Math.random();
+      var settled = false;
+      function cleanup() {
+        worker.onmessage = null;
+        worker.onerror = null;
+      }
+      worker.onmessage = function (event) {
+        var data = event.data || {};
+        if (data.id !== id || settled) return;
+        settled = true;
+        cleanup();
+        if (data.error) reject(new Error(data.error));
+        else resolve(data.result);
+      };
+      worker.onerror = function () {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        state.idiom.worker = null;
+        try { if (worker.terminate) worker.terminate(); } catch (err) { /* ignore */ }
+        reject(new Error('worker error'));
+      };
+      try {
+        worker.postMessage({ id: id, type: 'idiom', options: options });
+      } catch (err) {
+        settled = true;
+        cleanup();
+        reject(err);
+      }
+    });
+  }
+
+  function collectIdiomOptions() {
+    var surname = els.idiomSurname ? els.idiomSurname.value.trim() : '';
+    if (!surname) surname = state.prefs.surname || '李';
+    var query = els.idiomSearch ? els.idiomSearch.value.trim() : state.idiom.query;
+    var allowSupplement = els.idiomAllowSupplement ? els.idiomAllowSupplement.checked : state.idiom.allowSupplement;
+    var sort = els.idiomSort ? els.idiomSort.value : state.idiom.sort;
+    var minStrokes = clamp(parseInt(els.idiomStrokeMin ? els.idiomStrokeMin.value : state.idiom.minStrokes, 10) || 1, 1, 30);
+    var maxStrokes = clamp(parseInt(els.idiomStrokeMax ? els.idiomStrokeMax.value : state.idiom.maxStrokes, 10) || 30, 1, 30);
+    if (minStrokes > maxStrokes) {
+      if (els.idiomStrokeMin && parseInt(els.idiomStrokeMin.value, 10) === minStrokes) maxStrokes = minStrokes;
+      else minStrokes = maxStrokes;
+    }
+    state.idiom.minStrokes = minStrokes;
+    state.idiom.maxStrokes = maxStrokes;
+    var options = Object.assign({
+      surname: surname,
+      patterns: state.idiom.patterns.slice(),
+      allowSupplement: allowSupplement,
+      structures: state.idiom.structures.slice(),
+      positionStructures: state.idiom.positionStructures.slice(),
+      query: query,
+      sort: sort,
+      seed: state.idiom.seed,
+      count: state.idiom.limit
+    }, customOptions());
+    if (minStrokes > 1 || maxStrokes < 30) {
+      options.minStrokes = minStrokes;
+      options.maxStrokes = maxStrokes;
+    }
+    return options;
+  }
+
+  function syncIdiomStrokeControls() {
+    var box = state.idiom;
+    if (els.idiomStrokeMin) els.idiomStrokeMin.value = String(box.minStrokes);
+    if (els.idiomStrokeMax) els.idiomStrokeMax.value = String(box.maxStrokes);
+    if (els.idiomStrokeMinVal) els.idiomStrokeMinVal.textContent = String(box.minStrokes);
+    if (els.idiomStrokeMaxVal) els.idiomStrokeMaxVal.textContent = String(box.maxStrokes);
+    if (els.idiomStrokeVal) els.idiomStrokeVal.textContent = box.minStrokes + '–' + box.maxStrokes;
+  }
+
+  function updateIdiomStroke(changed) {
+    if (!els.idiomStrokeMin && !els.idiomStrokeMax) return;
+    var min = clamp(parseInt(els.idiomStrokeMin ? els.idiomStrokeMin.value : state.idiom.minStrokes, 10) || 1, 1, 30);
+    var max = clamp(parseInt(els.idiomStrokeMax ? els.idiomStrokeMax.value : state.idiom.maxStrokes, 10) || 30, 1, 30);
+    if (min > max) {
+      if (changed === 'min') max = min;
+      else min = max;
+    }
+    state.idiom.minStrokes = min;
+    state.idiom.maxStrokes = max;
+    if (els.idiomStrokeMin) els.idiomStrokeMin.value = String(min);
+    if (els.idiomStrokeMax) els.idiomStrokeMax.value = String(max);
+    if (els.idiomStrokeMinVal) els.idiomStrokeMinVal.textContent = String(min);
+    if (els.idiomStrokeMaxVal) els.idiomStrokeMaxVal.textContent = String(max);
+    if (els.idiomStrokeVal) els.idiomStrokeVal.textContent = min + '–' + max;
+  }
+
+  function renderIdiomPatterns() {
+    if (!els.idiomPatterns) return;
+    var patterns = E.getIdiomPatterns ? E.getIdiomPatterns() : [];
+    els.idiomPatterns.innerHTML = patterns.map(function (item, index) {
+      var active = state.idiom.patterns.indexOf(index) >= 0;
+      return '<button class="tag' + (active ? ' active' : '') + '" data-idiom-pattern="' + index + '" type="button" aria-pressed="' + (active ? 'true' : 'false') + '" title="示例：' + esc(item.example) + '">' + esc(item.label) + '<small>' + esc(item.example) + '</small></button>';
+    }).join('');
+    state.idiom.patternsRendered = true;
+  }
+
+  function idiomHasMore(result) {
+    return !!(result && result.hasMore && state.idiom.limit < IDIOM_MAX);
+  }
+
+  function renderIdiomMeta() {
+    var result = state.idiom.result;
+    if (els.idiomCount) {
+      els.idiomCount.textContent = result && result.loaded ? formatNumber(result.total) + ' 个匹配' : '…';
+    }
+    if (!els.idiomMeta) return;
+    if (state.idiom.loading) {
+      els.idiomMeta.textContent = state.idiom.result && state.idiom.result.loaded
+        ? '正在展开更多结果…'
+        : '正在匹配成语库…首次打开需加载约 3.9MB 数据，之后由本地缓存读取。';
+    } else if (state.idiom.error) {
+      els.idiomMeta.textContent = '匹配失败：' + state.idiom.error;
+    } else if (result && result.loaded) {
+      var extra = result.limited ? '；先按字面与音形预筛前 ' + formatNumber(result.matched) + ' 个' : '';
+      var sortLabel = IDIOM_SORT_LABELS[result.sort || state.idiom.sort] || IDIOM_SORT_LABELS.score;
+      var moreText = idiomHasMore(result) ? '，可继续展开' : '';
+      els.idiomMeta.textContent = '共匹配 ' + formatNumber(result.total) + ' 个搭配' + extra + '，已展示 ' + formatNumber(result.candidates.length) + ' 个（' + sortLabel + '）' + moreText + '。数据来源：chinese-xinhua（MIT）。';
+    } else {
+      els.idiomMeta.textContent = '按成语取字位置生成两字名，支持补充字、关键词搜索与多种排序。';
+    }
+  }
+
+  function idiomCardHtml(result) {
+    var idiom = result.idiom || (result.idioms && result.idioms[0]) || null;
+    if (!idiom || !idiom.word) return '';
+    if (result.idiom) {
+      return '<div class="idiom-source">' +
+        '<div class="idiom-source-head"><b>' + esc(idiom.word) + '</b><span class="idiom-pattern">' + esc(idiom.patternLabel || '') + '取字</span></div>' +
+        (idiom.pinyin ? '<p class="idiom-pinyin">' + esc(idiom.pinyin) + '</p>' : '') +
+        '<p class="idiom-explanation">' + esc(idiom.explanation || '原数据未提供释义。') + '</p>' +
+        '<p class="micro">出处与释义来自 chinese-xinhua；评分仅作弱参考，请结合原意判断是否适合取名。</p>' +
+      '</div>';
+    }
+    return '<p class="idiom-line">可化用：' + esc(idiom.word) + (idiom.patternLabel ? '（' + esc(idiom.patternLabel) + '）' : '') + '</p>';
+  }
+
+  function renderIdiomResults() {
+    if (!els.idiomResults) return;
+    var box = state.idiom;
+    if (box.loading && !box.result) {
+      els.idiomResults.innerHTML = '<div class="empty"><span class="empty-seal">语</span><h3>正在翻成语库</h3><p>首次打开会加载完整成语数据，稍等一下。</p></div>';
+      return;
+    }
+    if (box.error) {
+      els.idiomResults.innerHTML = '<div class="empty"><span class="empty-seal">语</span><h3>成语库暂时没打开</h3><p>' + esc(box.error) + '</p></div>';
+      return;
+    }
+    if (!box.result) {
+      els.idiomResults.innerHTML = '<div class="empty"><span class="empty-seal">语</span><h3>从成语里借一点意思</h3><p>选好取字位置和姓氏，点“找成语搭配”，就能看到带原成语与释义的两字名。</p></div>';
+      return;
+    }
+    if (!box.result.candidates.length) {
+      els.idiomResults.innerHTML = '<div class="empty"><span class="empty-seal">空</span><h3>这组条件没有匹配</h3><p>可以换一个关键词、启用补充字，或至少保留一种取字方式。</p></div>';
+      return;
+    }
+    var html = box.result.candidates.map(function (result, index) {
+      return nameCard(result, index, 'idiom');
+    }).join('');
+    if (box.loading) {
+      html += '<button class="ghost more-results" id="idiomMoreBtn" type="button" disabled>正在展开更多…</button>';
+    } else if (idiomHasMore(box.result)) {
+      html += '<button class="ghost more-results" id="idiomMoreBtn" type="button">展开更多（已显示 ' + formatNumber(box.result.candidates.length) + ' / 共匹配 ' + formatNumber(box.result.total) + ' 个）</button>';
+    } else if (state.idiom.limit >= IDIOM_MAX && box.result.total > box.result.candidates.length) {
+      html += '<p class="micro">已展示前 ' + IDIOM_MAX + ' 个结果，可用关键词、取字方式或补充字开关缩小范围。</p>';
+    }
+    els.idiomResults.innerHTML = html;
+  }
+
+  function runIdiomSearch(more) {
+    if (!E || !els.idiomResults) return;
+    var expanding = more === true;
+    if (state.idiom.loading) {
+      state.idiom.queued = expanding ? 'more' : 'new';
+      return;
+    }
+    var sort = els.idiomSort ? els.idiomSort.value : state.idiom.sort;
+    if (!IDIOM_SORT_LABELS[sort]) sort = 'score';
+    state.idiom.sort = sort;
+    if (expanding) {
+      if (!state.idiom.result || !state.idiom.result.hasMore || state.idiom.limit >= IDIOM_MAX) return;
+      state.idiom.limit = Math.min(IDIOM_MAX, state.idiom.limit + IDIOM_PAGE);
+    } else {
+      state.idiom.limit = IDIOM_PAGE;
+    }
+    if (sort === 'random' && (!expanding || !state.idiom.seed)) {
+      state.idiom.seed = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+    } else if (sort !== 'random') {
+      state.idiom.seed = '';
+    }
+    var options = collectIdiomOptions();
+    state.idiom.query = options.query;
+    state.idiom.allowSupplement = options.allowSupplement;
+    if (!expanding) state.idiom.result = null;
+    var token = (state.idiom.seq || 0) + 1;
+    state.idiom.seq = token;
+    state.idiom.loading = true;
+    state.idiom.error = '';
+    renderIdiomMeta();
+    renderIdiomResults();
+    ensureIdiomScript().catch(function () {});
+    idiomSearchWorker(options).catch(function () {
+      return ensureIdiomScript().then(function () {
+        return E.idiomCandidates(options);
+      });
+    }).then(function (result) {
+      if (token !== state.idiom.seq) return;
+      if (!result || !result.loaded) throw new Error('成语数据未加载');
+      state.idiom.result = result;
+      state.idiom.loading = false;
+      state.idiom.error = '';
+      renderIdiomMeta();
+      renderIdiomResults();
+    }).catch(function (err) {
+      if (token !== state.idiom.seq) return;
+      state.idiom.loading = false;
+      state.idiom.error = err && err.message ? err.message : '匹配失败';
+      renderIdiomMeta();
+      renderIdiomResults();
+    }).then(function () {
+      if (state.idiom.queued) {
+        var queued = state.idiom.queued;
+        state.idiom.queued = false;
+        runIdiomSearch(queued === 'more');
+      }
+    });
+  }
+
+  function ensureIdiomTab() {
+    var box = state.idiom;
+    if (!box.patternsRendered) renderIdiomPatterns();
+    if (els.idiomSurname && !els.idiomSurname.value.trim()) els.idiomSurname.value = state.prefs.surname || '李';
+    if (els.idiomSearch && !els.idiomSearch.value && box.query) els.idiomSearch.value = box.query;
+    if (els.idiomAllowSupplement) els.idiomAllowSupplement.checked = box.allowSupplement !== false;
+    if (els.idiomSort) els.idiomSort.value = box.sort || 'score';
+    if (els.idiomStructureFirst) els.idiomStructureFirst.value = box.positionStructures[0] || '';
+    if (els.idiomStructureSecond) els.idiomStructureSecond.value = box.positionStructures[1] || '';
+    syncIdiomStrokeControls();
+    if (!box.result && !box.loading) {
+      runIdiomSearch();
+    } else {
+      renderIdiomMeta();
+      renderIdiomResults();
+    }
+    ensureIdiomScript().catch(function () {});
+  }
+
   function runGenerate(scan) {
     state.prefs = collectPrefs();
     if (!scan) state.prefs.seed = Date.now();
@@ -770,8 +1190,10 @@
       '<div class="name-tags">' + (result.tags || []).slice(0, 4).map(function (tag) { return '<span>' + esc(tag) + '</span>'; }).join('') +
         (result.collision ? '<span class="risk ' + riskClass(result.collision) + '">' + esc(riskText(result)) + '</span>' : '') +
         (result.relaxedBelow ? '<span class="risk risk-mid">低于目标分</span>' : '') +
+        ((result.chars || []).some(function (char) { return char.supplement; }) ? '<span class="supplement-tag">含补充字</span>' : '') +
         (result.confidence ? '<span class="confidence conf-' + esc(result.confidence.level) + '">数据置信 ' + esc(result.confidence.label) + '</span>' : '') +
       '</div>' +
+      idiomCardHtml(result) +
       '<div class="dims">' + dimBars(result) + '</div>' +
       '<p class="review-line">' + esc(result.review ? result.review.summary : '') + '</p>' +
       '<div class="flags">' + flagsHtml(result) + '</div>' +
@@ -802,6 +1224,7 @@
   function findResult(context, index) {
     if (context === 'results') return state.results[index];
     if (context === 'test') return state.testResult;
+    if (context === 'idiom') return state.idiom.result && state.idiom.result.candidates ? state.idiom.result.candidates[index] : null;
     return null;
   }
 
@@ -821,6 +1244,7 @@
       renderResults();
       renderTestResult();
       renderFavorites();
+      renderIdiomResults();
       toast(state.favorites.some(function (item) { return item.full === result.full; }) ? '已收藏' : '已取消收藏');
     } else if (action === 'copy') {
       copyText(buildShareText(result));
@@ -829,7 +1253,11 @@
     } else if (action === 'test') {
       state.testReadingChoices = {};
       if (els.testName) els.testName.value = result.full;
-      state.testResult = E.scoreName(E.parseFullName(result.full).surname, E.parseFullName(result.full).given, Object.assign({ style: els.testStyle ? els.testStyle.value : 'any' }, customOptions()));
+      if (context === 'idiom') {
+        state.testResult = result;
+      } else {
+        state.testResult = E.scoreName(E.parseFullName(result.full).surname, E.parseFullName(result.full).given, Object.assign({ style: els.testStyle ? els.testStyle.value : 'any' }, customOptions()));
+      }
       if (state.testResult) state.history = addHistory(state.history, state.testResult);
       persist();
       renderTestResult();
@@ -904,7 +1332,7 @@
     if (char.trad && char.trad !== char.c) source.push('繁体 ' + char.trad);
     if (char.lv) source.push(char.lv + ' 级字');
     var html = '<h2 id="modalTitle" class="modal-title">' + esc(char.c) + ' <small>' + esc(char.p) + '</small></h2>' +
-      '<div class="modal-char-meta">' + char.s + ' 画 · ' + esc(char.st) + ' · ' + esc(GENDER_LABELS[char.g] || '中性') + (source.length ? ' · ' + esc(source.join(' · ')) : '') + '</div>' +
+      '<div class="modal-char-meta">' + char.s + ' 画 · ' + esc(char.st) + ' · ' + esc(genderLabelOf(char)) + (source.length ? ' · ' + esc(source.join(' · ')) : '') + '</div>' +
       '<div class="modal-tags">' + (char.tags || []).map(function (tag) { return '<span>' + esc(tag) + '</span>'; }).join('') + '</div>' +
       '<h3>释义</h3><p>' + esc(char.m) + '</p>' +
       '<h3>入名参考</h3><p>' + esc(char.u) + '</p>' +
@@ -925,9 +1353,15 @@
     var collision = result.collision || E.collisionCheck(result.full, result.given, result.surnameInfo, result.chars);
     var similar = result.similar || E.similarNames(result.full, result.given, result.surnameInfo, 5);
     var chars = result.chars.map(function (char) {
-      return '<div class="test-char"><b>' + esc(char.c) + '</b><span>' + esc(char.p) + '</span><em>' + char.s + ' 画 · ' + esc(char.st) + '</em><p>' + esc(char.m) + '</p><small>' + esc(char.u) + '</small></div>';
+      return '<div class="test-char"><b>' + esc(char.c) + '</b><span>' + esc(char.p) + '</span><em>' + char.s + ' 画 · ' + esc(char.st) + (char.supplement ? ' · 补充字' : '') + '</em><p>' + esc(char.m) + '</p><small>' + esc(char.u) + '</small></div>';
     }).join('');
     var review = result.review || { strengths: [], suggestions: [], summary: '' };
+    var idiomList = (result.idioms && result.idioms.length) ? result.idioms : (result.idiom ? [result.idiom] : []);
+    var idiomHtml = idiomList.length ? '<div class="idiom-source test-idiom"><h3>可化用成语</h3>' + idiomList.map(function (item) {
+      return '<div class="idiom-source-head"><b>' + esc(item.word) + '</b><span class="idiom-pattern">' + esc(item.patternLabel || '') + '取字</span></div>' +
+        (item.pinyin ? '<p class="idiom-pinyin">' + esc(item.pinyin) + '</p>' : '') +
+        '<p class="idiom-explanation">' + esc(item.explanation || '原数据未提供释义。') + '</p>';
+    }).join('') + '<p class="micro">出处与释义来自 chinese-xinhua（MIT）；可化用只提示语源，评分仅作弱参考，请结合原意判断是否适合取名。</p></div>' : '';
     var readingHtml = result.chars.filter(function (char) {
       return char.readings && char.readings.length > 1;
     }).map(function (char) {
@@ -949,6 +1383,7 @@
       '<p class="review-line">' + esc(review.summary) + '</p>' +
       '<div class="review-columns"><div><h3>可取之处</h3><ul>' + review.strengths.map(function (item) { return '<li>' + esc(item) + '</li>'; }).join('') + '</ul></div><div><h3>可以再想</h3><ul>' + review.suggestions.map(function (item) { return '<li>' + esc(item) + '</li>'; }).join('') + '</ul></div></div>' +
       '<div class="flags">' + flagsHtml(result) + '</div>' +
+      idiomHtml +
       '<div class="collision-box"><div class="collision-head"><h3>撞名与常见度参考</h3><span class="risk ' + riskClass(collision) + '">' + esc(collisionLabel(collision)) + '</span></div><p>' + esc(collision.reasons.join('；')) + '</p>' + factorHtml + '<p class="micro">' + esc(collision.note) + '</p>' +
       (similar.length ? '<div class="similar-row">' + similar.map(function (item) {
         return '<span class="similar-item"><b>' + esc(item.name) + '</b><small>' + esc(item.source) + ' · ' + esc(item.reason) + '</small></span>';
@@ -1002,7 +1437,7 @@
     var totalChars = stats.chars + activeCustom;
     if (els.libraryCount) els.libraryCount.textContent = totalChars + ' 字';
     if (els.libraryNote) {
-      els.libraryNote.innerHTML = '<p>内置字库共 <b>' + stats.chars + '</b> 字，其中一级字 ' + stats.level1 + ' 个、二级字 ' + stats.level2 + ' 个；' + (customTotal ? '另有 <b>' + customTotal + '</b> 个自定义字（' + (state.custom.enabled === false ? '已停用' : '启用 ' + activeCustom + ' 个') + '）；' : '') + '当前启用 <b>' + totalChars + '</b> 字，可组成 <b>' + formatNumber(totalChars * Math.max(0, totalChars - 1)) + '</b> 种有序两字组合。另有 ' + formatNumber(stats.lookup) + ' 个一二级字用于测名时补全读音与笔画；' + (stats.multiReadings || 0) + ' 个多音字保留可选读音。</p>' +
+      els.libraryNote.innerHTML = '<p>内置字库共 <b>' + stats.chars + '</b> 字，其中一级字 ' + stats.level1 + ' 个、二级字 ' + stats.level2 + ' 个；' + (customTotal ? '另有 <b>' + customTotal + '</b> 个自定义字（' + (state.custom.enabled === false ? '已停用' : '启用 ' + activeCustom + ' 个') + '）；' : '') + '当前启用 <b>' + totalChars + '</b> 字，可组成 <b>' + formatNumber(totalChars * Math.max(0, totalChars - 1)) + '</b> 种有序两字组合。另有 ' + formatNumber(stats.lookup) + ' 个一二级字用于测名时补全读音与笔画，也可在成语起名中按需取字；' + (stats.multiReadings || 0) + ' 个多音字保留可选读音。成语词条来自 <b>chinese-xinhua</b>（MIT），主包内置 500 字内的 ' + formatNumber(stats.idiomPairs || 0) + ' 个成语搭配，完整成语库按需加载。</p>' +
         '<p class="micro">拼音、部首、笔画、五行、繁体来自 <b>通用规范汉字表</b>（ben-hua/general_standard_chinese，Apache-2.0）；结构、气质、标签、释义与评分规则由本项目人工整理。自定义字由用户在本机补充，不属于内置人工校对字库。五行仅作趣味参考。</p>';
     }
     var query = state.libraryFilters.query;
@@ -1075,10 +1510,10 @@
       els.favoriteList.innerHTML = state.favorites.length ? state.favorites.map(function (item) {
         var selected = state.compare.indexOf(item.full) >= 0;
         var badges = (item.badges || []).map(function (badge) {
-          return '<span class="flag ' + (badge === '正面联想' ? 'good' : 'warn') + '">' + esc(badge) + '</span>';
+          return '<span class="flag ' + (badge === '正面联想' || badge === '成语化用' ? 'good' : 'warn') + '">' + esc(badge) + '</span>';
         }).join('');
         return '<div class="favorite-item"><div class="favorite-top"><div><b>' + esc(item.full) + '</b><span>' + esc(item.pinyin) + '</span></div><div class="score-badge small ' + gradeClass(item.grade) + '"><b>' + item.score + '</b><span>' + esc(item.grade) + '</span></div></div>' +
-          '<div class="favorite-meta">' + esc((item.tags || []).join(' / ')) + ' · ' + formatDate(item.savedAt) + '</div>' +
+          '<div class="favorite-meta">' + esc((item.tags || []).join(' / ')) + ' · ' + formatDate(item.savedAt) + (item.idiom ? ' · 可化用：' + esc(item.idiom) : '') + '</div>' +
           (badges ? '<div class="flags">' + badges + '</div>' : '') +
           '<input class="fav-note" data-note-name="' + esc(item.full) + '" maxlength="80" placeholder="备注（可选）：为什么喜欢它" value="' + esc(item.note || '') + '" aria-label="' + esc(item.full) + ' 备注">' +
           '<div class="card-actions"><button class="tiny" data-fav-action="test" data-name="' + esc(item.full) + '" type="button">测名</button><button class="tiny' + (selected ? ' on' : '') + '" data-fav-action="compare" data-name="' + esc(item.full) + '" type="button">' + (selected ? '已选对比' : '对比') + '</button><button class="tiny" data-fav-action="copy" data-name="' + esc(item.full) + '" type="button">复制</button><button class="tiny" data-fav-action="remove" data-name="' + esc(item.full) + '" type="button">移除</button></div></div>';
@@ -1165,9 +1600,10 @@
     openModal('<h2 id="modalTitle" class="modal-title">方法与数据</h2>' +
       '<p>字斟名酌不是“算命”，也不承诺“好名”。它做的事情很朴素：先把候选字限制在常用、好写、适合入名的范围内，再按音韵、字形、寓意与撞名风险逐项打分，帮父母更快地缩小范围。</p>' +
       '<h3>五项评分</h3><ul><li><b>音韵 28%</b>：声调起伏、相邻声母/韵母是否重复、声母发音部位与方法、末字收尾；复姓会完整纳入。</li><li><b>寓意 24%</b>：人工整理的意象标签、字义强度与气质软匹配。</li><li><b>字形 17%</b>：笔画总量、字与字笔画差、结构变化与书写负担。</li><li><b>独特 15%</b>：名人撞名、内置常见名参考、高频起名字、叠字、避雷与谐音；与“重名风险”共用同一模型。</li><li><b>搭配 16%</b>：按二字顺序判断经典佳名搭配、意象呼应、反向语感与不宜搭配提醒。两字及以上按以上权重；单字名沿用音韵 32%、寓意 30%、字形 20%、独特 18% 的旧权重。</li></ul>' +
-      '<h3>数据与边界</h3><p>单字读音、部首、笔画、五行、繁体来自《通用规范汉字表》公开数据（Apache-2.0）；500 字的释义、用法、气质与标签由本项目人工整理，另有 6492 个一二级字用于测名补全。多音字保留多个读音，名字场景的默认读音是人工约定，可在测名结果中切换。</p><p>名人库、常见名参考、谐音词与避雷示例都是项目人工整理的参考表，不是户籍统计或真实频率数据。重名风险只表示“在内置表里是否常见”，不能推断现实中的同龄重名率。数据置信度只表示字库字段完整度，不代表名字好坏。五行只作趣味参考，不作为命理依据。</p>' +
+      '<h3>数据与边界</h3><p>单字读音、部首、笔画、五行、繁体来自《通用规范汉字表》公开数据（Apache-2.0）；500 字的释义、用法、气质与标签由本项目人工整理，另有 6492 个一二级字用于测名补全与成语取字。多音字保留多个读音，名字场景的默认读音是人工约定，可在测名结果中切换；补充字没有人工气质字段，气质按“未知”处理，不会算作中性。</p><p>成语词条来自 chinese-xinhua（pwxcoo/chinese-xinhua，MIT），保留原成语、拼音与释义；取字位置、明显负面词过滤与释义截断由本项目处理。成语拼音只用于多音字语境取音，异常条目回退到补充字默认读音。含补充字时评分保守扣分并标注低置信度。</p><p>名人库、常见名参考、谐音词与避雷示例都是项目人工整理的参考表，不是户籍统计或真实频率数据。重名风险只表示“在内置表里是否常见”，不能推断现实中的同龄重名率。数据置信度只表示字库字段完整度，不代表名字好坏。五行只作趣味参考，不作为命理依据。</p>' +
+      '<h3>成语起名</h3><p>成语起名是从四字成语中取两字作为名字，并展示原成语、取字位置与释义。默认启用首两字、末两字、首三字、二四字、首尾字五种取法，“中两字”默认关闭；默认允许从一、二级字补充表取字。成语语义丰富，但字面与名字语境可能发生偏差，评分只作弱参考，请务必读原成语与释义后再判断。</p>' +
       '<h3>自定义字库</h3><p>自定义字库是可插拔的本机扩展：只能从内置一、二级字补充表中选择未进入 500 字库的字，补充气质、结构、标签与释义后参与生成、扫库与测名；不会修改或覆盖内置 500 字。可随时停用、删除或导入导出，关闭后所有规则与原始内置字库一致。</p>' +
-      '<p class="micro">向 YaoZeyuan/name-generator 的音韵规则与多音字取音思路、SiwuXue/chinese-naming-mcp-toolset 的重名检查框架致意；本项目未直接复制其数据或代码，重名判断以本地可解释规则实现。</p>');
+      '<p class="micro">向 YaoZeyuan/name-generator 的音韵规则与多音字取音思路、SiwuXue/chinese-naming-mcp-toolset 的重名检查框架致意；成语词条来自 pwxcoo/chinese-xinhua（MIT）。本项目未直接复制其代码，重名判断与成语取字以本地可解释规则实现。</p>');
   }
 
   var CUSTOM_LOOKUP_DEFAULT = '输入后自动从一、二级字表补全读音与笔画；仅支持未进入 500 字库的字。';
@@ -1304,7 +1740,7 @@
     }
     els.customList.innerHTML = chars.map(function (char) {
       return '<div class="custom-item' + (enabled ? '' : ' off') + '" data-custom-row="' + esc(char.c) + '">' +
-        '<div class="custom-top"><b>' + esc(char.c) + '</b><span>' + esc(char.p) + '</span><em>' + char.s + ' 画 · ' + esc(char.st) + ' · ' + esc(GENDER_LABELS[char.g] || '中性') + (char.lv ? ' · ' + char.lv + ' 级字' : '') + '</em>' +
+        '<div class="custom-top"><b>' + esc(char.c) + '</b><span>' + esc(char.p) + '</span><em>' + char.s + ' 画 · ' + esc(char.st) + ' · ' + esc(genderLabelOf(char)) + (char.lv ? ' · ' + char.lv + ' 级字' : '') + '</em>' +
           (enabled ? '' : '<span class="flag warn">已停用</span>') + '</div>' +
         '<div class="name-tags">' + (char.tags || []).map(function (tag) { return '<span>' + esc(tag) + '</span>'; }).join('') + '<span class="flag good">自定义</span></div>' +
         '<p>' + esc(char.m) + '</p><small>' + esc(char.u) + '</small>' +
@@ -1380,6 +1816,69 @@
         if (target) target.focus();
       });
     }
+    if (els.idiomPatterns) {
+      els.idiomPatterns.addEventListener('click', function (event) {
+        var button = event.target.closest('[data-idiom-pattern]');
+        if (!button) return;
+        var index = parseInt(button.getAttribute('data-idiom-pattern'), 10);
+        if (!(index >= 0)) return;
+        var pos = state.idiom.patterns.indexOf(index);
+        if (pos >= 0) {
+          if (state.idiom.patterns.length <= 1) {
+            toast('至少保留一种取字方式');
+            return;
+          }
+          state.idiom.patterns.splice(pos, 1);
+        } else {
+          state.idiom.patterns.push(index);
+          state.idiom.patterns.sort(function (a, b) { return a - b; });
+        }
+        renderIdiomPatterns();
+        runIdiomSearch();
+      });
+    }
+    if (els.idiomStrokeMin) {
+      els.idiomStrokeMin.addEventListener('input', function () { updateIdiomStroke('min'); });
+      els.idiomStrokeMin.addEventListener('change', function () {
+        updateIdiomStroke('min');
+        runIdiomSearch(false);
+      });
+    }
+    if (els.idiomStrokeMax) {
+      els.idiomStrokeMax.addEventListener('input', function () { updateIdiomStroke('max'); });
+      els.idiomStrokeMax.addEventListener('change', function () {
+        updateIdiomStroke('max');
+        runIdiomSearch(false);
+      });
+    }
+    if (els.idiomBtn) els.idiomBtn.addEventListener('click', runIdiomSearch);
+    if (els.idiomAllowSupplement) els.idiomAllowSupplement.addEventListener('change', function () {
+      state.idiom.allowSupplement = els.idiomAllowSupplement.checked;
+      runIdiomSearch(false);
+    });
+    if (els.idiomSort) els.idiomSort.addEventListener('change', function () {
+      state.idiom.sort = els.idiomSort.value;
+      runIdiomSearch(false);
+    });
+    if (els.idiomSearch) {
+      els.idiomSearch.addEventListener('keydown', function (event) {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          runIdiomSearch();
+        }
+      });
+      els.idiomSearch.addEventListener('change', function () {
+        if (state.idiom.result) runIdiomSearch();
+      });
+    }
+    if (els.idiomSurname) {
+      els.idiomSurname.addEventListener('keydown', function (event) {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          runIdiomSearch();
+        }
+      });
+    }
     if (els.genderSeg) {
       els.genderSeg.addEventListener('click', function (event) {
         var button = event.target.closest('[data-gender]');
@@ -1401,6 +1900,40 @@
         persist();
       });
     }
+    if (els.structurePicker) {
+      els.structurePicker.addEventListener('click', function (event) {
+        var button = event.target.closest('[data-structure]');
+        if (!button) return;
+        var active = toggleStructureList(state.prefs.structures, button.getAttribute('data-structure'));
+        button.classList.toggle('active', active);
+        button.setAttribute('aria-pressed', active ? 'true' : 'false');
+        persist();
+      });
+    }
+    if (els.idiomStructures) {
+      els.idiomStructures.addEventListener('click', function (event) {
+        var button = event.target.closest('[data-structure]');
+        if (!button) return;
+        var active = toggleStructureList(state.idiom.structures, button.getAttribute('data-structure'));
+        button.classList.toggle('active', active);
+        button.setAttribute('aria-pressed', active ? 'true' : 'false');
+        runIdiomSearch(false);
+      });
+    }
+    ['posStructureFirst', 'posStructureSecond', 'posStructureThird'].forEach(function (id) {
+      if (!els[id]) return;
+      els[id].addEventListener('change', function () {
+        state.prefs = collectPrefs();
+        persist();
+      });
+    });
+    ['idiomStructureFirst', 'idiomStructureSecond'].forEach(function (id, index) {
+      if (!els[id]) return;
+      els[id].addEventListener('change', function () {
+        state.idiom.positionStructures[index] = els[id].value;
+        runIdiomSearch(false);
+      });
+    });
     function updateStrokePrefs(changed) {
       if (!els.strokeMinRange && !els.strokeRange) return;
       var min = clamp(parseInt(els.strokeMinRange ? els.strokeMinRange.value : state.prefs.minStrokes, 10) || 1, 1, 18);
@@ -1435,7 +1968,10 @@
       el.addEventListener(pair[1], function () {
         if (pair[2]) pair[2]();
         state.prefs = collectPrefs();
-        if (pair[0] === 'nameLength') syncMustPositionOptions();
+        if (pair[0] === 'nameLength') {
+          syncMustPositionOptions();
+          syncPositionStructureControls();
+        }
         persist();
       });
     });
@@ -1455,6 +1991,12 @@
       runGenerate(true);
     });
     if (els.resultList) els.resultList.addEventListener('click', handleNameAction);
+    if (els.idiomResults) els.idiomResults.addEventListener('click', handleNameAction);
+    if (els.idiomResults) els.idiomResults.addEventListener('click', function (event) {
+      if (!event.target.closest('#idiomMoreBtn')) return;
+      event.preventDefault();
+      runIdiomSearch(true);
+    });
     if (els.resultList) els.resultList.addEventListener('click', function (event) {
       if (!event.target.closest('#moreResults')) return;
       state.resultShown = Math.min(state.results.length, state.resultShown + resultPageSize());
@@ -1507,6 +2049,15 @@
     });
     if (els.charTag) els.charTag.addEventListener('change', function () {
       state.charFilters.tag = els.charTag.value;
+      state.charLimit = 36;
+      renderCharGrid();
+    });
+    if (els.charStructures) els.charStructures.addEventListener('click', function (event) {
+      var button = event.target.closest('[data-structure]');
+      if (!button) return;
+      var active = toggleStructureList(state.charFilters.structures, button.getAttribute('data-structure'));
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', active ? 'true' : 'false');
       state.charLimit = 36;
       renderCharGrid();
     });
@@ -1700,12 +2251,16 @@
 
   function cacheElements() {
     [
-      'statRow', 'tabs', 'surnameInput', 'surnameNote', 'surnameList', 'genderSeg', 'genderStrict', 'tagPicker',
+      'statRow', 'tabs', 'surnameInput', 'surnameNote', 'surnameList', 'genderSeg', 'genderStrict', 'tagPicker', 'structurePicker',
+      'posStructureFirst', 'posStructureSecond', 'posStructureThird',
       'styleSelect', 'toneSelect', 'nameLength', 'countSelect', 'strokeMinRange', 'strokeMaxVal', 'strokeRange', 'strokeVal',
       'strokeMinVal', 'minScoreRange', 'minScoreVal', 'avoidInput', 'mustInput',
       'mustPosition', 'avoidFamous', 'avoidCommon', 'avoidHomophone', 'allowRepeat', 'generateBtn', 'scanBtn',
       'generateMeta', 'resultsTitle', 'resultsCount', 'resultList', 'randomCharBtn', 'dailyCard',
-      'charSearch', 'charGender', 'charTag', 'charStrokeMin', 'charStrokeMaxVal', 'charStroke', 'charStrokeVal', 'charStrokeMinVal', 'charGrid', 'charMoreBtn',
+      'idiomSurname', 'idiomSearch', 'idiomPatterns', 'idiomStructures', 'idiomStructureFirst', 'idiomStructureSecond',
+      'idiomStrokeMin', 'idiomStrokeMax', 'idiomStrokeVal', 'idiomStrokeMinVal', 'idiomStrokeMaxVal',
+      'idiomAllowSupplement', 'idiomSort', 'idiomBtn', 'idiomMeta', 'idiomCount', 'idiomResults',
+      'charSearch', 'charGender', 'charTag', 'charStructures', 'charStrokeMin', 'charStrokeMaxVal', 'charStroke', 'charStrokeVal', 'charStrokeMinVal', 'charGrid', 'charMoreBtn',
       'testName', 'testStyle', 'testBtn', 'testResult', 'libraryCount', 'libraryNote',
       'librarySearch', 'libraryTag', 'charTable', 'customCount', 'customLookupCount',
       'customEnabled', 'customFormTitle', 'customEditMark', 'customChar', 'customPinyin',
@@ -1754,6 +2309,9 @@
     renderFavorites();
     renderLibrary();
     renderCharGrid();
+    renderIdiomPatterns();
+    renderIdiomMeta();
+    renderIdiomResults();
     if (CustomLib) {
       resetCustomForm();
       renderCustom();
