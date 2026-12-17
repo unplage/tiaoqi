@@ -20,6 +20,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, 'games', 'naming', 'source')
 OUT = os.path.join(ROOT, 'games', 'naming', 'data.js')
 IDIOM_OUT = os.path.join(ROOT, 'games', 'naming', 'idiom-data.js')
+POETRY_OUT = os.path.join(ROOT, 'games', 'naming', 'poetry-data.js')
 IDIOM_SOURCE = {
     'name': 'chinese-xinhua 成语',
     'repo': 'pwxcoo/chinese-xinhua',
@@ -28,6 +29,19 @@ IDIOM_SOURCE = {
     'license': 'MIT',
     'note': '成语词条来自 chinese-xinhua；取字位置、负面词过滤与释义截断由本项目处理，仅作起名参考。',
 }
+POETRY_SOURCE = {
+    'name': 'chinese-poetry',
+    'repo': 'chinese-poetry/chinese-poetry',
+    'url': 'https://github.com/chinese-poetry/chinese-poetry',
+    'commit': 'b8594f81a89752241442f2ce267d6f66f96704ee',
+    'license': 'MIT',
+    'note': '诗文原文来自 chinese-poetry；繁体篇目使用 OpenCC TSPhrases/TSCharacters（Apache-2.0）转为简体；仅保留原文、篇名与作者，不含今译与赏析。',
+}
+# 明显负面、暴力、情色、死亡或疾病相关的字不用于诗文起名搭配。
+BAD_POETRY_CHARS = set('死丧哭泣泪血杀屠戮尸坟墓狱刑囚奴盗贼奸淫娼妓赌毒恶邪魔鬼妖灾祸凶悲愁怨恨痛苦疾病伤痛残废孤寡鳏殇战兵戈乱罪骂詈诛斩砍刺殴诈骗贪污贿赂渎')
+# 虚词、句末语气词和常见连接词会制造大量无意义搭配。
+POETRY_PARTICLES = set('之乎者也矣焉哉兮而其于与及乃则且夫盖故所以被把将未莫勿弗毋不曰')
+POETRY_MAX_OCCURRENCES = 3
 # 与 engine.js / app.js 的 IDIOM_PATTERNS 顺序保持一致。
 IDIOM_PATTERNS = [
     {'key': 'first2', 'label': '首两字', 'indices': [0, 1], 'example': '春暖'},
@@ -209,6 +223,82 @@ def build_idiom_dataset(items, allowed_chars, bad_pairs, multi_chars):
         'patterns': IDIOM_PATTERNS,
         'idioms': idioms,
         'pairs': '|'.join(pairs),
+    }
+
+
+def load_poetry():
+    path = os.path.join(SRC, 'poetry.json.gz')
+    with gzip.open(path, 'rt', encoding='utf-8') as fh:
+        return json.load(fh)
+
+
+def _poetry_clauses(text):
+    for clause in re.split(r'[^\u4e00-\u9fff]+', text or ''):
+        if len(clause) >= 2:
+            yield clause
+
+
+def build_poetry_dataset(source, allowed_chars, bad_pairs):
+    books = [{'id': book['id'], 'name': book['name']} for book in source['books']]
+    raw_works = []
+    raw_lines = []
+    pair_occ = {}
+    total_works = 0
+    for bi, book in enumerate(source['books']):
+        for work in book.get('works') or []:
+            total_works += 1
+            work_idx = len(raw_works)
+            raw_works.append((bi, work.get('title') or '', work.get('author') or ''))
+            for para in work.get('paragraphs') or []:
+                for clause in _poetry_clauses(para):
+                    cand = []
+                    for k in range(len(clause) - 1):
+                        a, b = clause[k], clause[k + 1]
+                        if a == b or a not in allowed_chars or b not in allowed_chars:
+                            continue
+                        if a in BAD_POETRY_CHARS or b in BAD_POETRY_CHARS:
+                            continue
+                        if a in POETRY_PARTICLES or b in POETRY_PARTICLES:
+                            continue
+                        pair = a + b
+                        if pair in bad_pairs:
+                            continue
+                        cand.append((pair, k))
+                    if not cand:
+                        continue
+                    line_idx = len(raw_lines)
+                    raw_lines.append((work_idx, clause))
+                    for pair, k in cand:
+                        occs = pair_occ.setdefault(pair, [])
+                        if len(occs) >= POETRY_MAX_OCCURRENCES:
+                            continue
+                        if occs and occs[-1][0] == line_idx:
+                            continue
+                        occs.append((line_idx, k))
+
+    used_works = sorted({work_idx for work_idx, _ in raw_lines})
+    work_map = {old: new for new, old in enumerate(used_works)}
+    works = [[raw_works[old][0], raw_works[old][1], raw_works[old][2]] for old in used_works]
+    lines = [[work_map[work_idx], clause] for work_idx, clause in raw_lines]
+    pairs = []
+    for pair, occs in pair_occ.items():
+        for line_idx, pos in occs:
+            pairs.append(f'{pair}:{line_idx}:{pos}')
+    return {
+        'version': '1.0.0',
+        'source': POETRY_SOURCE,
+        'books': books,
+        'works': works,
+        'lines': lines,
+        'pairs': '|'.join(pairs),
+        'stats': {
+            'sourceWorks': total_works,
+            'sourceLines': sum(len(work.get('paragraphs') or []) for book in source['books'] for work in (book.get('works') or [])),
+            'books': len(books),
+            'works': len(works),
+            'lines': len(lines),
+            'pairs': len(pair_occ),
+        },
     }
 
 
@@ -580,6 +670,13 @@ def main():
     idiom_in500_pairs = [x for x in idiom_in500['pairs'].split('|') if x]
     idiom_full_pairs = [x for x in idiom_full['pairs'].split('|') if x]
 
+    # 诗文搭配：主包只放 500 字库内组合，完整版写入按需加载的 poetry-data.js。
+    poetry_source = load_poetry()
+    poetry_in500 = build_poetry_dataset(poetry_source, char_set, bad_pair_set)
+    poetry_full = build_poetry_dataset(poetry_source, set(lookup.keys()), bad_pair_set)
+    poetry_in500_pairs = [x for x in poetry_in500['pairs'].split('|') if x]
+    poetry_full_pairs = [x for x in poetry_full['pairs'].split('|') if x]
+
     stats = {
         'chars': len(chars),
         'level1': sum(1 for c in chars if c['lv'] == 1),
@@ -596,6 +693,10 @@ def main():
         'surnameProfiles': len(surname_profiles),
         'idiomPairs': len(idiom_in500_pairs),
         'idiomIdioms': len(idiom_in500['idioms']),
+        'poetryPairs': len(poetry_in500_pairs),
+        'poetryWorks': poetry_in500['stats']['works'],
+        'poetryLines': poetry_in500['stats']['lines'],
+        'poetrySourceWorks': sum(len(book.get('works') or []) for book in poetry_source['books']),
     }
     data = {
         'version': '1.3.0',
@@ -623,6 +724,7 @@ def main():
         'positiveHomophones': positive_homophones,
         'avoid': avoid,
         'idiomGiven': idiom_in500,
+        'poetryGiven': poetry_in500,
     }
 
     body = json.dumps(data, ensure_ascii=False, separators=(',', ':'))
@@ -653,6 +755,20 @@ def main():
 
     print('已生成', os.path.relpath(OUT, ROOT))
     print('已生成', os.path.relpath(IDIOM_OUT, ROOT), f"（{len(idiom_full['idioms'])} 条成语，{len(idiom_full_pairs)} 个搭配）")
+    poetry_body = json.dumps(poetry_full, ensure_ascii=False, separators=(',', ':'))
+    poetry_banner = (
+        '/* 自动生成，请勿直接修改。\n'
+        ' * 生成命令：python3 tools/build_naming_data.py\n'
+        ' * 数据来源：chinese-poetry/chinese-poetry（MIT）；繁体篇目经 OpenCC 转为简体\n'
+        ' */\n'
+    )
+    with open(POETRY_OUT, 'w', encoding='utf-8') as fh:
+        fh.write(poetry_banner)
+        fh.write("(typeof self !== 'undefined' ? self : window).NAMING_POETRY_DATA = ")
+        fh.write(poetry_body)
+        fh.write(';\n')
+
+    print('已生成', os.path.relpath(POETRY_OUT, ROOT), f"（{poetry_full['stats']['works']} 篇作品，{len(poetry_full_pairs)} 个搭配）")
     print(json.dumps(stats, ensure_ascii=False))
     return 0
 

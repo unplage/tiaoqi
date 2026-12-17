@@ -280,6 +280,13 @@ select { appearance: none; background-image: linear-gradient(45deg, transparent 
 .idiom-explanation { margin: 6px 0 0; color: var(--ink-soft); font-size: 0.78rem; line-height: 1.6; }
 .idiom-source .micro { margin: 6px 0 0; }
 .idiom-line { margin: 7px 0 0; color: var(--jade); font-size: 0.76rem; font-weight: 650; }
+.poem-source { border-color: rgba(128, 90, 54, 0.22); background: rgba(128, 90, 54, 0.06); }
+.poem-cite { margin-top: 8px; }
+.poem-cite:first-of-type { margin-top: 4px; }
+.poem-cite-meta { margin: 0; color: var(--muted); font-size: 0.72rem; line-height: 1.45; }
+.poem-cite-line { margin: 3px 0 0; color: var(--ink); font-family: var(--serif); font-size: 0.95rem; line-height: 1.7; letter-spacing: 0.04em; }
+.poem-cite-line mark { padding: 0 2px; border-radius: 3px; background: rgba(176, 121, 58, 0.18); color: var(--ink); font-weight: 700; }
+.test-poem h3 { margin: 0 0 6px; font-family: var(--serif); font-size: 1rem; }
 .test-idiom { margin: 12px 0; }
 .test-idiom h3 { margin: 0 0 6px; font-size: 0.92rem; }
 

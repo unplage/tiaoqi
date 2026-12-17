@@ -8,13 +8,16 @@
   var E = root.NamingEngine;
   var CustomLib = root.NamingCustomLib || null;
   var STORAGE_KEY = 'tiaoqi.naming.v1';
-  var TABS = ['generate', 'idiom', 'char', 'test', 'library', 'custom', 'famous', 'favorites'];
+  var TABS = ['generate', 'idiom', 'poetry', 'char', 'test', 'library', 'custom', 'famous', 'favorites'];
   var DIM_LABELS = { sound: '音韵', shape: '字形', meaning: '寓意', unique: '独特', pair: '搭配' };
   var GENDER_LABELS = { n: '中性', m: '偏男宝', f: '偏女宝' };
   var STYLE_LABELS = { any: '不限', loud: '响亮', soft: '柔和' };
   var IDIOM_PAGE = 36;
   var IDIOM_MAX = 300;
   var IDIOM_SORT_LABELS = { score: '综合排序', sound: '音律优先', meaning: '寓意优先', pattern: '取字自然优先', random: '随机排序' };
+  var POETRY_PAGE = 36;
+  var POETRY_MAX = 300;
+  var POETRY_SORT_LABELS = { score: '综合排序', sound: '音律优先', meaning: '寓意优先', random: '随机排序' };
   var RISK_CLASS = { very_low: 'risk-low', low: 'risk-low', medium: 'risk-mid', high: 'risk-high', very_high: 'risk-high' };
   var TASTE_TAGS = ['安宁', '品德', '智慧', '文采', '草木', '山水', '星辰', '光明', '美玉', '福泽', '志向', '美好', '温柔', '纯真', '包容', '声音', '时光', '坚韧', '快乐', '自然', '希望', '健康', '自由'];
   var state = {
@@ -54,6 +57,25 @@
       dataPromise: null,
       patternsRendered: false,
       worker: undefined,
+      seq: 0
+    },
+    poetry: {
+      allowSupplement: true,
+      sort: 'score',
+      seed: '',
+      limit: POETRY_PAGE,
+      structures: [],
+      positionStructures: ['', ''],
+      minStrokes: 1,
+      maxStrokes: 30,
+      book: '',
+      query: '',
+      loading: false,
+      result: null,
+      error: '',
+      dataPromise: null,
+      worker: undefined,
+      booksRendered: false,
       seq: 0
     }
   };
@@ -261,6 +283,7 @@
     if (result.avoidHit) badges.push('避讳命中');
     if (collision.positiveHomophone) badges.push('正面联想');
     if (result.idiom || (result.idioms && result.idioms.length)) badges.push('成语化用');
+    if (result.poem || (result.poems && result.poems.length)) badges.push('诗文出处');
     return badges.slice(0, 3);
   }
 
@@ -305,11 +328,13 @@
     var confidence = result.confidence ? ' · 数据置信度' + result.confidence.label : '';
     var idiom = result.idiom || (result.idioms && result.idioms[0]) || null;
     var idiomLine = idiom && idiom.word ? '可化用成语：' + idiom.word + (idiom.explanation ? '（' + truncate(idiom.explanation, 28) + '）' : '') + '\n' : '';
+    var poem = result.poem || (result.poems && result.poems[0]) || null;
+    var poemLine = poem && poem.pair ? '可化用诗文：' + poem.book + '《' + poem.title + '》' + (poem.author ? ' · ' + poem.author : '') + '“' + poem.line + '”\n' : '';
     return result.full + '  ' + result.pinyin + '\n' +
       '综合 ' + result.score + ' 分 · ' + result.grade + ' 级' + risk + confidence + '\n' +
       '音韵 ' + result.dims.sound + ' · 字形 ' + result.dims.shape + ' · 寓意 ' + result.dims.meaning + ' · 独特 ' + result.dims.unique +
       (result.pair && typeof result.pair.score === 'number' ? ' · 搭配 ' + result.pair.score : '') + '\n' +
-      idiomLine +
+      idiomLine + poemLine +
       (result.review ? result.review.summary : '') + '\n' +
       '评分来自字斟名酌的本地规则；常见名为人工参考，不是户籍统计。';
   }
@@ -516,6 +541,7 @@
       panel.classList.toggle('active', panel.getAttribute('data-panel') === tab);
     });
     if (tab === 'idiom') ensureIdiomTab();
+    if (tab === 'poetry') ensurePoetryTab();
     if (tab === 'char') renderCharGrid();
     if (tab === 'library') renderLibrary();
     if (tab === 'custom') renderCustom();
@@ -551,6 +577,7 @@
     }
     renderStructurePicker(els.structurePicker, state.prefs.structures);
     renderStructurePicker(els.idiomStructures, state.idiom.structures);
+    renderStructurePicker(els.poetryStructures, state.poetry.structures);
     renderStructurePicker(els.charStructures, state.charFilters.structures);
     renderPositionStructureSelect(els.posStructureFirst, state.prefs.positionStructures[0]);
     renderPositionStructureSelect(els.posStructureSecond, state.prefs.positionStructures[1]);
@@ -576,6 +603,7 @@
     var p = state.prefs;
     if (els.surnameInput) els.surnameInput.value = p.surname;
     if (els.idiomSurname && !els.idiomSurname.value.trim()) els.idiomSurname.value = p.surname;
+    if (els.poetrySurname && !els.poetrySurname.value.trim()) els.poetrySurname.value = p.surname;
     if (els.styleSelect) els.styleSelect.value = p.style;
     if (els.toneSelect) els.toneSelect.value = p.tonePref;
     if (els.nameLength) els.nameLength.value = String(p.length);
@@ -1122,6 +1150,334 @@
     ensureIdiomScript().catch(function () {});
   }
 
+  function ensurePoetryScript() {
+    if (root.NAMING_POETRY_DATA) {
+      try { E.setPoetryData(root.NAMING_POETRY_DATA); } catch (err) { /* ignore */ }
+      return Promise.resolve(root.NAMING_POETRY_DATA);
+    }
+    if (state.poetry.dataPromise) return state.poetry.dataPromise;
+    state.poetry.dataPromise = new Promise(function (resolve, reject) {
+      var script = document.createElement('script');
+      script.src = './poetry-data.js';
+      script.async = true;
+      script.setAttribute('data-naming-poetry', '1');
+      script.onload = function () {
+        if (!root.NAMING_POETRY_DATA) {
+          state.poetry.dataPromise = null;
+          reject(new Error('诗文数据未就绪'));
+          return;
+        }
+        try {
+          E.setPoetryData(root.NAMING_POETRY_DATA);
+        } catch (err) { /* ignore */ }
+        resolve(root.NAMING_POETRY_DATA);
+      };
+      script.onerror = function () {
+        state.poetry.dataPromise = null;
+        reject(new Error('诗文数据加载失败，请检查网络后重试'));
+      };
+      document.head.appendChild(script);
+    });
+    return state.poetry.dataPromise;
+  }
+
+  function getPoetryWorker() {
+    if (state.poetry.worker !== undefined) return state.poetry.worker;
+    if (!root.Worker) {
+      state.poetry.worker = null;
+      return null;
+    }
+    try {
+      state.poetry.worker = new root.Worker('./naming-worker.js');
+    } catch (err) {
+      state.poetry.worker = null;
+    }
+    return state.poetry.worker;
+  }
+
+  function poetrySearchWorker(options) {
+    return new Promise(function (resolve, reject) {
+      var worker = getPoetryWorker();
+      if (!worker) {
+        reject(new Error('worker unavailable'));
+        return;
+      }
+      var id = 'poetry-' + Date.now() + '-' + Math.random();
+      var settled = false;
+      function cleanup() {
+        worker.onmessage = null;
+        worker.onerror = null;
+      }
+      worker.onmessage = function (event) {
+        var data = event.data || {};
+        if (data.id !== id || settled) return;
+        settled = true;
+        cleanup();
+        if (data.error) reject(new Error(data.error));
+        else resolve(data.result);
+      };
+      worker.onerror = function () {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        state.poetry.worker = null;
+        try { if (worker.terminate) worker.terminate(); } catch (err) { /* ignore */ }
+        reject(new Error('worker error'));
+      };
+      try {
+        worker.postMessage({ id: id, type: 'poetry', options: options });
+      } catch (err) {
+        settled = true;
+        cleanup();
+        reject(err);
+      }
+    });
+  }
+
+  function renderPoetryBooks() {
+    if (!els.poetryBook || state.poetry.booksRendered) return;
+    var books = E.getPoetryBooks ? E.getPoetryBooks() : [];
+    var current = state.poetry.book || els.poetryBook.value || '';
+    els.poetryBook.innerHTML = '<option value="">全部典籍</option>' + books.map(function (book) {
+      return '<option value="' + esc(book.id) + '">' + esc(book.name) + '</option>';
+    }).join('');
+    els.poetryBook.value = books.some(function (book) { return book.id === current; }) ? current : '';
+    state.poetry.booksRendered = true;
+  }
+
+  function collectPoetryOptions() {
+    var surname = els.poetrySurname ? els.poetrySurname.value.trim() : '';
+    if (!surname) surname = state.prefs.surname || '李';
+    var query = els.poetrySearch ? els.poetrySearch.value.trim() : state.poetry.query;
+    var allowSupplement = els.poetryAllowSupplement ? els.poetryAllowSupplement.checked : state.poetry.allowSupplement;
+    var sort = els.poetrySort ? els.poetrySort.value : state.poetry.sort;
+    var book = els.poetryBook ? els.poetryBook.value : state.poetry.book;
+    var minStrokes = clamp(parseInt(els.poetryStrokeMin ? els.poetryStrokeMin.value : state.poetry.minStrokes, 10) || 1, 1, 30);
+    var maxStrokes = clamp(parseInt(els.poetryStrokeMax ? els.poetryStrokeMax.value : state.poetry.maxStrokes, 10) || 30, 1, 30);
+    if (minStrokes > maxStrokes) {
+      if (els.poetryStrokeMin && parseInt(els.poetryStrokeMin.value, 10) === minStrokes) maxStrokes = minStrokes;
+      else minStrokes = maxStrokes;
+    }
+    state.poetry.minStrokes = minStrokes;
+    state.poetry.maxStrokes = maxStrokes;
+    state.poetry.book = book || '';
+    var options = Object.assign({
+      surname: surname,
+      allowSupplement: allowSupplement,
+      structures: state.poetry.structures.slice(),
+      positionStructures: state.poetry.positionStructures.slice(),
+      query: query,
+      sort: sort,
+      seed: state.poetry.seed,
+      count: state.poetry.limit
+    }, customOptions());
+    if (book) options.book = book;
+    if (minStrokes > 1 || maxStrokes < 30) {
+      options.minStrokes = minStrokes;
+      options.maxStrokes = maxStrokes;
+    }
+    return options;
+  }
+
+  function syncPoetryStrokeControls() {
+    var box = state.poetry;
+    if (els.poetryStrokeMin) els.poetryStrokeMin.value = String(box.minStrokes);
+    if (els.poetryStrokeMax) els.poetryStrokeMax.value = String(box.maxStrokes);
+    if (els.poetryStrokeMinVal) els.poetryStrokeMinVal.textContent = String(box.minStrokes);
+    if (els.poetryStrokeMaxVal) els.poetryStrokeMaxVal.textContent = String(box.maxStrokes);
+    if (els.poetryStrokeVal) els.poetryStrokeVal.textContent = box.minStrokes + '–' + box.maxStrokes;
+  }
+
+  function updatePoetryStroke(changed) {
+    if (!els.poetryStrokeMin && !els.poetryStrokeMax) return;
+    var min = clamp(parseInt(els.poetryStrokeMin ? els.poetryStrokeMin.value : state.poetry.minStrokes, 10) || 1, 1, 30);
+    var max = clamp(parseInt(els.poetryStrokeMax ? els.poetryStrokeMax.value : state.poetry.maxStrokes, 10) || 30, 1, 30);
+    if (min > max) {
+      if (changed === 'min') max = min;
+      else min = max;
+    }
+    state.poetry.minStrokes = min;
+    state.poetry.maxStrokes = max;
+    if (els.poetryStrokeMin) els.poetryStrokeMin.value = String(min);
+    if (els.poetryStrokeMax) els.poetryStrokeMax.value = String(max);
+    if (els.poetryStrokeMinVal) els.poetryStrokeMinVal.textContent = String(min);
+    if (els.poetryStrokeMaxVal) els.poetryStrokeMaxVal.textContent = String(max);
+    if (els.poetryStrokeVal) els.poetryStrokeVal.textContent = min + '–' + max;
+  }
+
+  function poetryHasMore(result) {
+    return !!(result && result.hasMore && state.poetry.limit < POETRY_MAX);
+  }
+
+  function renderPoetryMeta() {
+    var result = state.poetry.result;
+    if (els.poetryCount) {
+      els.poetryCount.textContent = result && result.loaded ? formatNumber(result.total) + ' 个匹配' : '…';
+    }
+    if (!els.poetryMeta) return;
+    if (state.poetry.loading) {
+      els.poetryMeta.textContent = state.poetry.result && state.poetry.result.loaded
+        ? '正在展开更多诗文搭配…'
+        : '正在翻检诗文，首次打开会加载完整诗文数据…';
+    } else if (state.poetry.error) {
+      els.poetryMeta.textContent = '匹配失败：' + state.poetry.error;
+    } else if (result && result.loaded) {
+      var sortLabel = POETRY_SORT_LABELS[result.sort || state.poetry.sort] || POETRY_SORT_LABELS.score;
+      var moreText = poetryHasMore(result) ? '，可继续展开' : '';
+      var selected = Array.isArray(result.selectedBooks) ? result.selectedBooks : [];
+      var bookLabel = selected.length === 1 ? selected[0] : (selected.length > 1 ? selected.join('、') : '全部典籍');
+      els.poetryMeta.textContent = '共匹配 ' + formatNumber(result.total) + ' 个搭配，已展示 ' + formatNumber(result.candidates.length) + ' 个（' + sortLabel + '，' + bookLabel + '）' + moreText + '。数据来源：chinese-poetry（MIT）。';
+    } else {
+      els.poetryMeta.textContent = '从诗文相邻两字中寻找可化用的搭配，支持典籍筛选、关键词搜索、结构、笔画与排序。';
+    }
+  }
+
+  function poemCitationHtml(poem) {
+    if (!poem) return '';
+    var meta = [poem.book, poem.title ? '《' + poem.title + '》' : '', poem.author].filter(Boolean).join(' · ');
+    var line = poem.before !== undefined && poem.after !== undefined
+      ? esc(poem.before) + '<mark>' + esc(poem.pair || '') + '</mark>' + esc(poem.after)
+      : esc(poem.line || '');
+    return '<div class="poem-cite"><p class="poem-cite-meta">' + esc(meta) + '</p><p class="poem-cite-line">' + line + '</p></div>';
+  }
+
+  function poetryCardHtml(result) {
+    if (!result) return '';
+    var list = [];
+    if (result.poem) list = result.poems && result.poems.length ? result.poems : [result.poem];
+    else if (result.poems && result.poems.length) list = result.poems;
+    if (!list.length) return '';
+    var seen = new Set();
+    var unique = [];
+    list.forEach(function (item) {
+      if (!item) return;
+      var key = [item.book, item.title, item.author, item.line].join('|');
+      if (seen.has(key)) return;
+      seen.add(key);
+      unique.push(item);
+    });
+    if (!unique.length) return '';
+    return '<div class="idiom-source poem-source">' +
+      '<div class="idiom-source-head"><b>' + esc(unique[0].pair || '') + '</b><span class="idiom-pattern">诗文出处</span></div>' +
+      unique.slice(0, 3).map(poemCitationHtml).join('') +
+      '<p class="micro">诗文原文来自 chinese-poetry（MIT），仅作语源参考。</p>' +
+    '</div>';
+  }
+
+  function renderPoetryResults() {
+    if (!els.poetryResults) return;
+    var box = state.poetry;
+    if (box.loading && !box.result) {
+      els.poetryResults.innerHTML = '<div class="empty"><span class="empty-seal">诗</span><h3>正在翻检诗文</h3><p>首次打开会加载完整诗文数据，稍等一下。</p></div>';
+      return;
+    }
+    if (box.error) {
+      els.poetryResults.innerHTML = '<div class="empty"><span class="empty-seal">诗</span><h3>诗文库暂时没打开</h3><p>' + esc(box.error) + '</p></div>';
+      return;
+    }
+    if (!box.result) {
+      els.poetryResults.innerHTML = '<div class="empty"><span class="empty-seal">诗</span><h3>从诗文里借一点意境</h3><p>选好典籍和姓氏，点“找诗文搭配”，就能看到带原文出处的两字名。</p></div>';
+      return;
+    }
+    if (!box.result.candidates.length) {
+      els.poetryResults.innerHTML = '<div class="empty"><span class="empty-seal">空</span><h3>这组条件没有匹配</h3><p>可以换一个关键词、典籍，启用补充字，或放宽结构/笔画筛选。</p></div>';
+      return;
+    }
+    var html = box.result.candidates.map(function (result, index) {
+      return nameCard(result, index, 'poetry');
+    }).join('');
+    if (box.loading) {
+      html += '<button class="ghost more-results" id="poetryMoreBtn" type="button" disabled>正在展开更多…</button>';
+    } else if (poetryHasMore(box.result)) {
+      html += '<button class="ghost more-results" id="poetryMoreBtn" type="button">展开更多（已显示 ' + formatNumber(box.result.candidates.length) + ' / 共匹配 ' + formatNumber(box.result.total) + ' 个）</button>';
+    } else if (state.poetry.limit >= POETRY_MAX && box.result.total > box.result.candidates.length) {
+      html += '<p class="micro">已展示前 ' + POETRY_MAX + ' 个结果，可用关键词、典籍或补充字开关缩小范围。</p>';
+    }
+    els.poetryResults.innerHTML = html;
+  }
+
+  function runPoetrySearch(more) {
+    if (!E || !els.poetryResults) return;
+    var expanding = more === true;
+    if (state.poetry.loading) {
+      state.poetry.queued = expanding ? 'more' : 'new';
+      return;
+    }
+    var sort = els.poetrySort ? els.poetrySort.value : state.poetry.sort;
+    if (!POETRY_SORT_LABELS[sort]) sort = 'score';
+    state.poetry.sort = sort;
+    if (expanding) {
+      if (!state.poetry.result || !state.poetry.result.hasMore || state.poetry.limit >= POETRY_MAX) return;
+      state.poetry.limit = Math.min(POETRY_MAX, state.poetry.limit + POETRY_PAGE);
+    } else {
+      state.poetry.limit = POETRY_PAGE;
+    }
+    if (sort === 'random' && (!expanding || !state.poetry.seed)) {
+      state.poetry.seed = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+    } else if (sort !== 'random') {
+      state.poetry.seed = '';
+    }
+    var options = collectPoetryOptions();
+    state.poetry.query = options.query;
+    state.poetry.allowSupplement = options.allowSupplement;
+    if (!expanding) state.poetry.result = null;
+    var token = (state.poetry.seq || 0) + 1;
+    state.poetry.seq = token;
+    state.poetry.loading = true;
+    state.poetry.error = '';
+    renderPoetryMeta();
+    renderPoetryResults();
+    ensurePoetryScript().catch(function () {});
+    poetrySearchWorker(options).catch(function () {
+      return ensurePoetryScript().then(function () {
+        return E.poetryCandidates(options);
+      });
+    }).then(function (result) {
+      if (token !== state.poetry.seq) return;
+      if (!result || !result.loaded) throw new Error('诗文数据未加载');
+      state.poetry.result = result;
+      state.poetry.loading = false;
+      state.poetry.error = '';
+      renderPoetryMeta();
+      renderPoetryResults();
+    }).catch(function (err) {
+      if (token !== state.poetry.seq) return;
+      state.poetry.loading = false;
+      state.poetry.error = err && err.message ? err.message : '匹配失败';
+      renderPoetryMeta();
+      renderPoetryResults();
+    }).then(function () {
+      if (state.poetry.queued) {
+        var queued = state.poetry.queued;
+        state.poetry.queued = false;
+        runPoetrySearch(queued === 'more');
+      }
+    });
+  }
+
+  function ensurePoetryTab() {
+    var box = state.poetry;
+    renderPoetryBooks();
+    renderStructurePicker(els.poetryStructures, box.structures);
+    renderPositionStructureSelect(els.poetryStructureFirst, box.positionStructures[0] || '');
+    renderPositionStructureSelect(els.poetryStructureSecond, box.positionStructures[1] || '');
+    if (els.poetrySurname && !els.poetrySurname.value.trim()) els.poetrySurname.value = state.prefs.surname || '李';
+    if (els.poetrySearch && !els.poetrySearch.value && box.query) els.poetrySearch.value = box.query;
+    if (els.poetryAllowSupplement) els.poetryAllowSupplement.checked = box.allowSupplement !== false;
+    if (els.poetrySort) els.poetrySort.value = box.sort || 'score';
+    if (els.poetryBook) els.poetryBook.value = box.book || '';
+    if (els.poetryStructureFirst) els.poetryStructureFirst.value = box.positionStructures[0] || '';
+    if (els.poetryStructureSecond) els.poetryStructureSecond.value = box.positionStructures[1] || '';
+    syncPoetryStrokeControls();
+    if (!box.result && !box.loading) {
+      runPoetrySearch();
+    } else {
+      renderPoetryMeta();
+      renderPoetryResults();
+    }
+    ensurePoetryScript().catch(function () {});
+  }
+
   function runGenerate(scan) {
     state.prefs = collectPrefs();
     if (!scan) state.prefs.seed = Date.now();
@@ -1193,7 +1549,7 @@
         ((result.chars || []).some(function (char) { return char.supplement; }) ? '<span class="supplement-tag">含补充字</span>' : '') +
         (result.confidence ? '<span class="confidence conf-' + esc(result.confidence.level) + '">数据置信 ' + esc(result.confidence.label) + '</span>' : '') +
       '</div>' +
-      idiomCardHtml(result) +
+      idiomCardHtml(result) + poetryCardHtml(result) +
       '<div class="dims">' + dimBars(result) + '</div>' +
       '<p class="review-line">' + esc(result.review ? result.review.summary : '') + '</p>' +
       '<div class="flags">' + flagsHtml(result) + '</div>' +
@@ -1225,6 +1581,7 @@
     if (context === 'results') return state.results[index];
     if (context === 'test') return state.testResult;
     if (context === 'idiom') return state.idiom.result && state.idiom.result.candidates ? state.idiom.result.candidates[index] : null;
+    if (context === 'poetry') return state.poetry.result && state.poetry.result.candidates ? state.poetry.result.candidates[index] : null;
     return null;
   }
 
@@ -1245,6 +1602,7 @@
       renderTestResult();
       renderFavorites();
       renderIdiomResults();
+      renderPoetryResults();
       toast(state.favorites.some(function (item) { return item.full === result.full; }) ? '已收藏' : '已取消收藏');
     } else if (action === 'copy') {
       copyText(buildShareText(result));
@@ -1253,7 +1611,7 @@
     } else if (action === 'test') {
       state.testReadingChoices = {};
       if (els.testName) els.testName.value = result.full;
-      if (context === 'idiom') {
+      if (context === 'idiom' || context === 'poetry') {
         state.testResult = result;
       } else {
         state.testResult = E.scoreName(E.parseFullName(result.full).surname, E.parseFullName(result.full).given, Object.assign({ style: els.testStyle ? els.testStyle.value : 'any' }, customOptions()));
@@ -1362,6 +1720,8 @@
         (item.pinyin ? '<p class="idiom-pinyin">' + esc(item.pinyin) + '</p>' : '') +
         '<p class="idiom-explanation">' + esc(item.explanation || '原数据未提供释义。') + '</p>';
     }).join('') + '<p class="micro">出处与释义来自 chinese-xinhua（MIT）；可化用只提示语源，评分仅作弱参考，请结合原意判断是否适合取名。</p></div>' : '';
+    var poemList = (result.poems && result.poems.length) ? result.poems : (result.poem ? [result.poem] : []);
+    var poemHtml = poemList.length ? '<div class="idiom-source test-poem"><h3>可化用诗文</h3>' + poemList.slice(0, 3).map(poemCitationHtml).join('') + '<p class="micro">诗文原文来自 chinese-poetry（MIT）；仅作语源参考，请结合原文判断是否适合取名。</p></div>' : '';
     var readingHtml = result.chars.filter(function (char) {
       return char.readings && char.readings.length > 1;
     }).map(function (char) {
@@ -1383,7 +1743,7 @@
       '<p class="review-line">' + esc(review.summary) + '</p>' +
       '<div class="review-columns"><div><h3>可取之处</h3><ul>' + review.strengths.map(function (item) { return '<li>' + esc(item) + '</li>'; }).join('') + '</ul></div><div><h3>可以再想</h3><ul>' + review.suggestions.map(function (item) { return '<li>' + esc(item) + '</li>'; }).join('') + '</ul></div></div>' +
       '<div class="flags">' + flagsHtml(result) + '</div>' +
-      idiomHtml +
+      idiomHtml + poemHtml +
       '<div class="collision-box"><div class="collision-head"><h3>撞名与常见度参考</h3><span class="risk ' + riskClass(collision) + '">' + esc(collisionLabel(collision)) + '</span></div><p>' + esc(collision.reasons.join('；')) + '</p>' + factorHtml + '<p class="micro">' + esc(collision.note) + '</p>' +
       (similar.length ? '<div class="similar-row">' + similar.map(function (item) {
         return '<span class="similar-item"><b>' + esc(item.name) + '</b><small>' + esc(item.source) + ' · ' + esc(item.reason) + '</small></span>';
@@ -1510,7 +1870,7 @@
       els.favoriteList.innerHTML = state.favorites.length ? state.favorites.map(function (item) {
         var selected = state.compare.indexOf(item.full) >= 0;
         var badges = (item.badges || []).map(function (badge) {
-          return '<span class="flag ' + (badge === '正面联想' || badge === '成语化用' ? 'good' : 'warn') + '">' + esc(badge) + '</span>';
+          return '<span class="flag ' + (badge === '正面联想' || badge === '成语化用' || badge === '诗文出处' ? 'good' : 'warn') + '">' + esc(badge) + '</span>';
         }).join('');
         return '<div class="favorite-item"><div class="favorite-top"><div><b>' + esc(item.full) + '</b><span>' + esc(item.pinyin) + '</span></div><div class="score-badge small ' + gradeClass(item.grade) + '"><b>' + item.score + '</b><span>' + esc(item.grade) + '</span></div></div>' +
           '<div class="favorite-meta">' + esc((item.tags || []).join(' / ')) + ' · ' + formatDate(item.savedAt) + (item.idiom ? ' · 可化用：' + esc(item.idiom) : '') + '</div>' +
@@ -1600,7 +1960,7 @@
     openModal('<h2 id="modalTitle" class="modal-title">方法与数据</h2>' +
       '<p>字斟名酌不是“算命”，也不承诺“好名”。它做的事情很朴素：先把候选字限制在常用、好写、适合入名的范围内，再按音韵、字形、寓意与撞名风险逐项打分，帮父母更快地缩小范围。</p>' +
       '<h3>五项评分</h3><ul><li><b>音韵 28%</b>：声调起伏、相邻声母/韵母是否重复、声母发音部位与方法、末字收尾；复姓会完整纳入。</li><li><b>寓意 24%</b>：人工整理的意象标签、字义强度与气质软匹配。</li><li><b>字形 17%</b>：笔画总量、字与字笔画差、结构变化与书写负担。</li><li><b>独特 15%</b>：名人撞名、内置常见名参考、高频起名字、叠字、避雷与谐音；与“重名风险”共用同一模型。</li><li><b>搭配 16%</b>：按二字顺序判断经典佳名搭配、意象呼应、反向语感与不宜搭配提醒。两字及以上按以上权重；单字名沿用音韵 32%、寓意 30%、字形 20%、独特 18% 的旧权重。</li></ul>' +
-      '<h3>数据与边界</h3><p>单字读音、部首、笔画、五行、繁体来自《通用规范汉字表》公开数据（Apache-2.0）；500 字的释义、用法、气质与标签由本项目人工整理，另有 6492 个一二级字用于测名补全与成语取字。多音字保留多个读音，名字场景的默认读音是人工约定，可在测名结果中切换；补充字没有人工气质字段，气质按“未知”处理，不会算作中性。</p><p>成语词条来自 chinese-xinhua（pwxcoo/chinese-xinhua，MIT），保留原成语、拼音与释义；取字位置、明显负面词过滤与释义截断由本项目处理。成语拼音只用于多音字语境取音，异常条目回退到补充字默认读音。含补充字时评分保守扣分并标注低置信度。</p><p>名人库、常见名参考、谐音词与避雷示例都是项目人工整理的参考表，不是户籍统计或真实频率数据。重名风险只表示“在内置表里是否常见”，不能推断现实中的同龄重名率。数据置信度只表示字库字段完整度，不代表名字好坏。五行只作趣味参考，不作为命理依据。</p>' +
+      '<h3>数据与边界</h3><p>单字读音、部首、笔画、五行、繁体来自《通用规范汉字表》公开数据（Apache-2.0）；500 字的释义、用法、气质与标签由本项目人工整理，另有 6492 个一二级字用于测名补全与成语取字。多音字保留多个读音，名字场景的默认读音是人工约定，可在测名结果中切换；补充字没有人工气质字段，气质按“未知”处理，不会算作中性。</p><p>成语词条来自 chinese-xinhua（pwxcoo/chinese-xinhua，MIT），保留原成语、拼音与释义；取字位置、明显负面词过滤与释义截断由本项目处理。成语拼音只用于多音字语境取音，异常条目回退到补充字默认读音。含补充字时评分保守扣分并标注低置信度。</p><p>诗文原文来自 chinese-poetry（MIT），首批收录诗经、楚辞、论语、唐诗三百首、宋词三百首与千家诗；繁体篇目使用 OpenCC（Apache-2.0）转为简体，只保留原文、篇名与作者，不引入今译与赏析。取相邻二字搭配并过滤明显负面字、虚词和人工搭配风险词；诗文出处只作语源提示，不代表名字有典故或好坏。</p><p>名人库、常见名参考、谐音词与避雷示例都是项目人工整理的参考表，不是户籍统计或真实频率数据。重名风险只表示“在内置表里是否常见”，不能推断现实中的同龄重名率。数据置信度只表示字库字段完整度，不代表名字好坏。五行只作趣味参考，不作为命理依据。</p>' +
       '<h3>成语起名</h3><p>成语起名是从四字成语中取两字作为名字，并展示原成语、取字位置与释义。默认启用首两字、末两字、首三字、二四字、首尾字五种取法，“中两字”默认关闭；默认允许从一、二级字补充表取字。成语语义丰富，但字面与名字语境可能发生偏差，评分只作弱参考，请务必读原成语与释义后再判断。</p>' +
       '<h3>自定义字库</h3><p>自定义字库是可插拔的本机扩展：只能从内置一、二级字补充表中选择未进入 500 字库的字，补充气质、结构、标签与释义后参与生成、扫库与测名；不会修改或覆盖内置 500 字。可随时停用、删除或导入导出，关闭后所有规则与原始内置字库一致。</p>' +
       '<p class="micro">向 YaoZeyuan/name-generator 的音韵规则与多音字取音思路、SiwuXue/chinese-naming-mcp-toolset 的重名检查框架致意；成语词条来自 pwxcoo/chinese-xinhua（MIT）。本项目未直接复制其代码，重名判断与成语取字以本地可解释规则实现。</p>');
@@ -1879,6 +2239,69 @@
         }
       });
     }
+    if (els.poetryStructures) {
+      els.poetryStructures.addEventListener('click', function (event) {
+        var button = event.target.closest('[data-structure]');
+        if (!button) return;
+        var active = toggleStructureList(state.poetry.structures, button.getAttribute('data-structure'));
+        button.classList.toggle('active', active);
+        button.setAttribute('aria-pressed', active ? 'true' : 'false');
+        runPoetrySearch(false);
+      });
+    }
+    ['poetryStructureFirst', 'poetryStructureSecond'].forEach(function (id, index) {
+      if (!els[id]) return;
+      els[id].addEventListener('change', function () {
+        state.poetry.positionStructures[index] = els[id].value;
+        runPoetrySearch(false);
+      });
+    });
+    if (els.poetryStrokeMin) {
+      els.poetryStrokeMin.addEventListener('input', function () { updatePoetryStroke('min'); });
+      els.poetryStrokeMin.addEventListener('change', function () {
+        updatePoetryStroke('min');
+        runPoetrySearch(false);
+      });
+    }
+    if (els.poetryStrokeMax) {
+      els.poetryStrokeMax.addEventListener('input', function () { updatePoetryStroke('max'); });
+      els.poetryStrokeMax.addEventListener('change', function () {
+        updatePoetryStroke('max');
+        runPoetrySearch(false);
+      });
+    }
+    if (els.poetryBtn) els.poetryBtn.addEventListener('click', function () { runPoetrySearch(false); });
+    if (els.poetryAllowSupplement) els.poetryAllowSupplement.addEventListener('change', function () {
+      state.poetry.allowSupplement = els.poetryAllowSupplement.checked;
+      runPoetrySearch(false);
+    });
+    if (els.poetrySort) els.poetrySort.addEventListener('change', function () {
+      state.poetry.sort = els.poetrySort.value;
+      runPoetrySearch(false);
+    });
+    if (els.poetryBook) els.poetryBook.addEventListener('change', function () {
+      state.poetry.book = els.poetryBook.value;
+      runPoetrySearch(false);
+    });
+    if (els.poetrySearch) {
+      els.poetrySearch.addEventListener('keydown', function (event) {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          runPoetrySearch(false);
+        }
+      });
+      els.poetrySearch.addEventListener('change', function () {
+        if (state.poetry.result) runPoetrySearch(false);
+      });
+    }
+    if (els.poetrySurname) {
+      els.poetrySurname.addEventListener('keydown', function (event) {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          runPoetrySearch(false);
+        }
+      });
+    }
     if (els.genderSeg) {
       els.genderSeg.addEventListener('click', function (event) {
         var button = event.target.closest('[data-gender]');
@@ -1992,6 +2415,12 @@
     });
     if (els.resultList) els.resultList.addEventListener('click', handleNameAction);
     if (els.idiomResults) els.idiomResults.addEventListener('click', handleNameAction);
+    if (els.poetryResults) els.poetryResults.addEventListener('click', handleNameAction);
+    if (els.poetryResults) els.poetryResults.addEventListener('click', function (event) {
+      if (!event.target.closest('#poetryMoreBtn')) return;
+      event.preventDefault();
+      runPoetrySearch(true);
+    });
     if (els.idiomResults) els.idiomResults.addEventListener('click', function (event) {
       if (!event.target.closest('#idiomMoreBtn')) return;
       event.preventDefault();
@@ -2260,6 +2689,9 @@
       'idiomSurname', 'idiomSearch', 'idiomPatterns', 'idiomStructures', 'idiomStructureFirst', 'idiomStructureSecond',
       'idiomStrokeMin', 'idiomStrokeMax', 'idiomStrokeVal', 'idiomStrokeMinVal', 'idiomStrokeMaxVal',
       'idiomAllowSupplement', 'idiomSort', 'idiomBtn', 'idiomMeta', 'idiomCount', 'idiomResults',
+      'poetrySurname', 'poetrySearch', 'poetryStructures', 'poetryStructureFirst', 'poetryStructureSecond',
+      'poetryStrokeMin', 'poetryStrokeMax', 'poetryStrokeVal', 'poetryStrokeMinVal', 'poetryStrokeMaxVal',
+      'poetryAllowSupplement', 'poetrySort', 'poetryBook', 'poetryBtn', 'poetryMeta', 'poetryCount', 'poetryResults',
       'charSearch', 'charGender', 'charTag', 'charStructures', 'charStrokeMin', 'charStrokeMaxVal', 'charStroke', 'charStrokeVal', 'charStrokeMinVal', 'charGrid', 'charMoreBtn',
       'testName', 'testStyle', 'testBtn', 'testResult', 'libraryCount', 'libraryNote',
       'librarySearch', 'libraryTag', 'charTable', 'customCount', 'customLookupCount',
@@ -2312,6 +2744,8 @@
     renderIdiomPatterns();
     renderIdiomMeta();
     renderIdiomResults();
+    renderPoetryMeta();
+    renderPoetryResults();
     if (CustomLib) {
       resetCustomForm();
       renderCustom();

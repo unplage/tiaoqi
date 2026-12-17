@@ -5,6 +5,7 @@
 importScripts('./data.js', './engine.js');
 
 var idiomLoaded = false;
+var poetryLoaded = false;
 
 function ensureIdiomLoaded() {
   if (idiomLoaded) return;
@@ -13,14 +14,27 @@ function ensureIdiomLoaded() {
   idiomLoaded = true;
 }
 
+function ensurePoetryLoaded() {
+  if (poetryLoaded) return;
+  importScripts('./poetry-data.js');
+  self.NamingEngine.setPoetryData(self.NAMING_POETRY_DATA);
+  poetryLoaded = true;
+}
+
 self.onmessage = function (event) {
   var data = event.data || {};
-  if (data.type !== 'scan' && data.type !== 'idiom') return;
+  if (data.type !== 'scan' && data.type !== 'idiom' && data.type !== 'poetry') return;
   try {
     if (data.type === 'idiom') {
       ensureIdiomLoaded();
       var idiomResult = self.NamingEngine.idiomCandidates(data.options || {});
       self.postMessage({ id: data.id, result: idiomResult });
+      return;
+    }
+    if (data.type === 'poetry') {
+      ensurePoetryLoaded();
+      var poetryResult = self.NamingEngine.poetryCandidates(data.options || {});
+      self.postMessage({ id: data.id, result: poetryResult });
       return;
     }
     var result = self.NamingEngine.scanTop(data.options || {}, function (progress) {

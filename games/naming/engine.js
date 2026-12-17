@@ -85,6 +85,14 @@
   var IDIOM_PAIRS = [];
   var IDIOM_PAIR_MAP = new Map();
   var IDIOM_PATTERNS = DEFAULT_IDIOM_PATTERNS.slice();
+  var POETRY_DATA = null;
+  var POETRY_READY = false;
+  var POETRY_META = null;
+  var POETRY_BOOKS = [];
+  var POETRY_WORKS = [];
+  var POETRY_LINES = [];
+  var POETRY_PAIRS = [];
+  var POETRY_PAIR_MAP = new Map();
 
   function clamp(value, min, max) {
     return Math.min(max, Math.max(min, value));
@@ -826,6 +834,474 @@
       }
     });
     return list;
+  }
+
+  function poetryBookIdForLine(lineIdx) {
+    var line = POETRY_LINES[lineIdx];
+    if (!line) return '';
+    var work = POETRY_WORKS[line[0]];
+    if (!work) return '';
+    var book = POETRY_BOOKS[work[0]];
+    return book ? String(book.id || '') : '';
+  }
+
+  function poetryOccurrenceInfo(occ) {
+    if (!occ) return null;
+    var line = POETRY_LINES[occ.lineIdx];
+    if (!line) return null;
+    var work = POETRY_WORKS[line[0]];
+    if (!work) return null;
+    var book = POETRY_BOOKS[work[0]] || { id: '', name: '' };
+    var text = String(line[1] || '');
+    var pos = Math.max(0, Math.min(text.length - 2, parseInt(occ.pos, 10) || 0));
+    return {
+      pair: occ.pair,
+      bookId: String(book.id || ''),
+      book: String(book.name || ''),
+      title: String(work[1] || ''),
+      author: String(work[2] || ''),
+      line: text,
+      pos: pos,
+      before: text.slice(0, pos),
+      after: text.slice(pos + 2)
+    };
+  }
+
+  function setPoetryData(raw) {
+    if (!raw || typeof raw !== 'object') throw new Error('诗文数据格式错误');
+    var books = [];
+    (Array.isArray(raw.books) ? raw.books : []).forEach(function (book) {
+      if (!book) return;
+      if (typeof book === 'string') books.push({ id: book, name: book });
+      else books.push({ id: String(book.id || ''), name: String(book.name || book.id || '') });
+    });
+    var works = [];
+    (Array.isArray(raw.works) ? raw.works : []).forEach(function (work) {
+      if (!Array.isArray(work)) return;
+      works.push([parseInt(work[0], 10) || 0, String(work[1] || ''), String(work[2] || '')]);
+    });
+    var lines = [];
+    (Array.isArray(raw.lines) ? raw.lines : []).forEach(function (line) {
+      if (!Array.isArray(line)) return;
+      lines.push([parseInt(line[0], 10) || 0, String(line[1] || '')]);
+    });
+    var pairMap = new Map();
+    var pairs = [];
+    String(raw.pairs || '').split('|').forEach(function (part) {
+      if (!part) return;
+      var fields = part.split(':');
+      if (fields.length < 3) return;
+      var pchars = Array.from(fields[0]);
+      if (pchars.length !== 2) return;
+      var lineIdx = parseInt(fields[1], 10);
+      var pos = parseInt(fields[2], 10);
+      if (!(lineIdx >= 0 && lineIdx < lines.length) || !(pos >= 0)) return;
+      var text = lines[lineIdx][1];
+      if (pos + 2 > text.length || text.slice(pos, pos + 2) !== fields[0]) return;
+      var pair = fields[0];
+      var entry = pairMap.get(pair);
+      if (!entry) {
+        entry = { pair: pair, a: pchars[0], b: pchars[1], occurrences: [] };
+        pairMap.set(pair, entry);
+        pairs.push(entry);
+      }
+      entry.occurrences.push({ pair: pair, lineIdx: lineIdx, pos: pos });
+    });
+    POETRY_BOOKS = books;
+    POETRY_WORKS = works;
+    POETRY_LINES = lines;
+    POETRY_PAIRS = pairs;
+    POETRY_PAIR_MAP = pairMap;
+    POETRY_DATA = raw;
+    POETRY_READY = true;
+    POETRY_META = {
+      loaded: true,
+      version: String(raw.version || ''),
+      source: raw.source || null,
+      stats: raw.stats || null,
+      bookCount: books.length,
+      workCount: works.length,
+      lineCount: lines.length,
+      pairCount: pairs.length,
+      books: books.map(function (book) { return { id: book.id, name: book.name }; })
+    };
+    return getPoetryStats();
+  }
+
+  function getPoetryStats() {
+    if (!POETRY_READY) {
+      var raw = root.NAMING_POETRY_DATA || (root.NAMING_DATA && root.NAMING_DATA.poetryGiven) ||
+        (root.window && (root.window.NAMING_POETRY_DATA || (root.window.NAMING_DATA && root.window.NAMING_DATA.poetryGiven)));
+      return {
+        loaded: false,
+        available: !!raw,
+        version: '',
+        source: null,
+        stats: null,
+        bookCount: 0,
+        workCount: 0,
+        lineCount: 0,
+        pairCount: 0,
+        books: []
+      };
+    }
+    return {
+      loaded: true,
+      available: true,
+      version: POETRY_META.version,
+      source: POETRY_META.source,
+      stats: POETRY_META.stats,
+      bookCount: POETRY_META.bookCount,
+      workCount: POETRY_META.workCount,
+      lineCount: POETRY_META.lineCount,
+      pairCount: POETRY_META.pairCount,
+      books: POETRY_META.books.map(function (book) { return { id: book.id, name: book.name }; })
+    };
+  }
+
+  function getPoetryBooks() {
+    if (!POETRY_READY) {
+      try { ensurePoetry(); } catch (err) { /* ignore */ }
+    }
+    return POETRY_BOOKS.map(function (book) { return { id: book.id, name: book.name }; });
+  }
+
+  function ensurePoetry() {
+    if (POETRY_READY) return true;
+    var raw = root.NAMING_POETRY_DATA || (root.window && root.window.NAMING_POETRY_DATA);
+    if (!raw) {
+      var data = root.NAMING_DATA || (root.window && root.window.NAMING_DATA);
+      if (data && data.poetryGiven) raw = data.poetryGiven;
+    }
+    if (!raw) return false;
+    setPoetryData(raw);
+    return true;
+  }
+
+  function poetryEntryForPairKey(key) {
+    if (!POETRY_READY) {
+      var hasData = root.NAMING_POETRY_DATA || root.NAMING_DATA ||
+        (root.window && (root.window.NAMING_POETRY_DATA || root.window.NAMING_DATA));
+      if (!hasData) return null;
+      try {
+        if (!ensurePoetry()) return null;
+      } catch (err) {
+        return null;
+      }
+    }
+    return POETRY_PAIR_MAP.get(key) || null;
+  }
+
+  function poetryPublic(entry, allowedBooks) {
+    if (!entry) return null;
+    var occs = entry.occurrences || [];
+    if (allowedBooks && allowedBooks.size) {
+      occs = occs.filter(function (occ) {
+        return allowedBooks.has(poetryBookIdForLine(occ.lineIdx));
+      });
+    }
+    if (!occs.length) return null;
+    var first = poetryOccurrenceInfo(occs[0]);
+    if (!first) return null;
+    first.pair = entry.pair;
+    first.poems = occs.map(function (occ) {
+      var info = poetryOccurrenceInfo(occ);
+      if (info) info.pair = entry.pair;
+      return info;
+    }).filter(Boolean);
+    return first;
+  }
+
+  function pairCharsOf(pairOrChars) {
+    if (Array.isArray(pairOrChars)) {
+      return pairOrChars.map(function (item) { return typeof item === 'string' ? item : (item && item.c) || ''; });
+    }
+    return Array.from(String(pairOrChars || ''));
+  }
+
+  function poemsOfPair(pairOrChars) {
+    var chars = pairCharsOf(pairOrChars);
+    if (chars.length !== 2 || !chars[0] || !chars[1]) return [];
+    var entry = poetryEntryForPairKey(chars[0] + chars[1]);
+    if (!entry) return [];
+    return poetryPublic(entry).poems;
+  }
+
+  function findPoetryForPair(pairOrChars) {
+    var chars = pairCharsOf(pairOrChars);
+    if (chars.length !== 2 || !chars[0] || !chars[1]) return null;
+    var entry = poetryEntryForPairKey(chars[0] + chars[1]);
+    if (!entry) return null;
+    return poetryPublic(entry);
+  }
+
+  function poetryQuickScore(entry, chars, query) {
+    var a = chars[0];
+    var b = chars[1];
+    var score = 60;
+    if (query && entry.pair === query) score += 500;
+    chars.forEach(function (char) {
+      if (char.unknown) score -= 15;
+      else if (char.supplement) score -= 9;
+      else score += ((typeof char.sc === 'number' ? char.sc : 3) - 3) * 5;
+      if (char.custom) score -= 2;
+    });
+    if (a.t && b.t) {
+      if (a.t === b.t) score -= 4;
+      else score += 2;
+      if (a.t === 3 && b.t === 3) score -= 4;
+      if (b.t === 3) score -= 5;
+      else if (b.t === 2 || b.t === 4) score += 3;
+      else if (b.t === 1) score += 1;
+      var aLevel = a.t <= 2;
+      var bLevel = b.t <= 2;
+      if (aLevel !== bLevel) score += 4;
+      else score -= 3;
+    }
+    if (a.s > 0 && b.s > 0) {
+      var diff = Math.abs(a.s - b.s);
+      if (diff >= 10) score -= Math.min(8, (diff - 9) * 2);
+      else if (diff >= 3 && diff <= 7) score += 2;
+      if (a.st !== '未知' && b.st !== '未知' && a.st !== b.st) score += 2;
+    }
+    var shared = 0;
+    var ta = a.tags || [];
+    var tb = b.tags || [];
+    for (var i = 0; i < ta.length; i += 1) {
+      if (tb.indexOf(ta[i]) >= 0) shared += 1;
+    }
+    if (shared >= 2) score += 8;
+    else if (shared === 1) score += 4;
+    if (HOT.has(a.c)) score -= 3;
+    if (HOT.has(b.c)) score -= 3;
+    return score;
+  }
+
+  function poetryRandomKey(entry, seed) {
+    var text = String(seed || '') + '|' + entry.pair;
+    var hash = 2166136261;
+    for (var i = 0; i < text.length; i += 1) {
+      hash ^= text.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return hash >>> 0;
+  }
+
+  function poetryMatchesQuery(entry, query, allowedBooks) {
+    if (!query) return true;
+    if (entry.pair.toLowerCase().indexOf(query) >= 0) return true;
+    var occs = entry.occurrences || [];
+    for (var i = 0; i < occs.length; i += 1) {
+      var occ = occs[i];
+      if (allowedBooks && allowedBooks.size && !allowedBooks.has(poetryBookIdForLine(occ.lineIdx))) continue;
+      var info = poetryOccurrenceInfo(occ);
+      if (!info) continue;
+      var hay = [info.book, info.title, info.author, info.line].join(' ').toLowerCase();
+      if (hay.indexOf(query) >= 0) return true;
+    }
+    return false;
+  }
+
+  function poetryCandidates(options) {
+    ensure();
+    var booksMeta = getPoetryBooks();
+    if (!ensurePoetry()) {
+      return {
+        loaded: false,
+        available: false,
+        source: null,
+        books: booksMeta,
+        candidates: [],
+        total: 0,
+        scanned: 0,
+        matched: 0,
+        sort: 'score',
+        limit: 60,
+        hasMore: false
+      };
+    }
+    var rawOpts = Object.assign({}, options || {});
+    var sortBy = String(rawOpts.sort || 'score').toLowerCase();
+    if (['score', 'sound', 'meaning', 'random'].indexOf(sortBy) < 0) sortBy = 'score';
+    var randomSeed = rawOpts.seed !== undefined && rawOpts.seed !== null ? String(rawOpts.seed) : 'naming';
+    var allowSupplement = rawOpts.allowSupplement !== false;
+    var query = String(rawOpts.query || rawOpts.search || '').replace(/\s+/g, '').toLowerCase();
+    var limit = clamp(parseInt(rawOpts.count || rawOpts.limit, 10) || 60, 1, 300);
+    var bookSet = new Set();
+    if (Array.isArray(rawOpts.books)) {
+      rawOpts.books.forEach(function (id) { if (id) bookSet.add(String(id)); });
+    } else if (rawOpts.books) {
+      bookSet.add(String(rawOpts.books));
+    }
+    if (rawOpts.book) bookSet.add(String(rawOpts.book));
+    if (rawOpts.bookId) bookSet.add(String(rawOpts.bookId));
+    var nopts = normalizeOptions(Object.assign({}, rawOpts, { count: limit }));
+    var surname = rawOpts.surname && typeof rawOpts.surname === 'object'
+      ? (rawOpts.surname.n ? rawOpts.surname : findSurname(rawOpts.surname.name))
+      : (rawOpts.surname ? findSurname(rawOpts.surname) : null);
+    var customMap = nopts._customMap;
+    var avoidInfo = nopts.avoidInfo;
+    var banned = nopts.bannedGiven;
+    var gender = nopts.gender;
+    var wantTags = Array.isArray(rawOpts.tags) ? rawOpts.tags : [];
+    var wantStructures = normalizeStructures(rawOpts.structures);
+    var wantPositionStructures = normalizePositionStructures(rawOpts.positionStructures, 2);
+    var hasStrokeFilter = rawOpts.minStrokes !== undefined || rawOpts.maxStrokes !== undefined;
+    var minStrokes = parseInt(rawOpts.minStrokes, 10);
+    var maxStrokes = parseInt(rawOpts.maxStrokes, 10);
+    if (!(minStrokes >= 1)) minStrokes = 1;
+    if (!(maxStrokes >= 1)) maxStrokes = 30;
+    if (minStrokes > maxStrokes) { var tmp = minStrokes; minStrokes = maxStrokes; maxStrokes = tmp; }
+    var charCache = new Map();
+    function baseChar(code) {
+      if (!charCache.has(code)) charCache.set(code, charOf(code, customMap));
+      return charCache.get(code);
+    }
+    function fitsChar(char) {
+      if (!char || char.unknown) return false;
+      if (!allowSupplement && char.supplement) return false;
+      if (banned && banned.has(char.c)) return false;
+      if (avoidInfo && avoidInfo.chars && avoidInfo.chars.has(char.c)) return false;
+      if (gender === 'm' || gender === 'f') {
+        if (char.g && char.g !== 'n' && char.g !== gender) return false;
+      }
+      if (wantStructures.length && wantStructures.indexOf(char.st) < 0) return false;
+      if (wantTags.length) {
+        var tags = char.tags || [];
+        var hit = false;
+        for (var i = 0; i < tags.length; i += 1) {
+          if (wantTags.indexOf(tags[i]) >= 0) { hit = true; break; }
+        }
+        if (!hit) return false;
+      }
+      if (hasStrokeFilter) {
+        if (!(char.s >= minStrokes && char.s <= maxStrokes)) return false;
+      }
+      return true;
+    }
+    var matched = [];
+    var total = 0;
+    for (var i = 0; i < POETRY_PAIRS.length; i += 1) {
+      var entry = POETRY_PAIRS[i];
+      if (bookSet.size) {
+        var hasBook = false;
+        for (var oi = 0; oi < entry.occurrences.length; oi += 1) {
+          if (bookSet.has(poetryBookIdForLine(entry.occurrences[oi].lineIdx))) { hasBook = true; break; }
+        }
+        if (!hasBook) continue;
+      }
+      if (query && !poetryMatchesQuery(entry, query, bookSet)) continue;
+      var a = baseChar(entry.a);
+      var b = baseChar(entry.b);
+      if (!fitsChar(a) || !fitsChar(b)) continue;
+      if (wantPositionStructures[0] && a.st !== wantPositionStructures[0]) continue;
+      if (wantPositionStructures[1] && b.st !== wantPositionStructures[1]) continue;
+      total += 1;
+      var chars = [a, b];
+      var quick = poetryQuickScore(entry, chars, query);
+      matched.push({ entry: entry, chars: chars, quick: quick, rand: sortBy === 'random' ? poetryRandomKey(entry, randomSeed) : 0 });
+    }
+    matched.sort(function (x, y) {
+      if (sortBy === 'random') {
+        if (x.rand !== y.rand) return x.rand - y.rand;
+        if (x.entry.pair !== y.entry.pair) return x.entry.pair.localeCompare(y.entry.pair, 'zh');
+        return 0;
+      }
+      if (y.quick !== x.quick) return y.quick - x.quick;
+      if (x.entry.pair !== y.entry.pair) return x.entry.pair.localeCompare(y.entry.pair, 'zh');
+      return 0;
+    });
+    var preLimit = sortBy === 'random'
+      ? Math.min(matched.length, 2000)
+      : Math.min(matched.length, Math.min(8000, Math.max(limit * 30, 1600)));
+    var pre = matched.slice(0, preLimit);
+    var liteOpts = Object.assign({}, nopts, { _hasReadings: false, _fastLite: true, lite: true, _skipPoems: true });
+    var liteList = [];
+    for (var j = 0; j < pre.length; j += 1) {
+      var item = pre[j];
+      var lite = scoreNameCore(surname, item.chars, liteOpts, false);
+      if (!lite) continue;
+      if (lite.given !== item.entry.pair) continue;
+      if (lite.avoidHit || lite.bannedGiven) continue;
+      if (lite.homophone) continue;
+      if (lite.flags && lite.flags.some(function (flag) { return flag.level === 'bad'; })) continue;
+      liteList.push({ entry: item.entry, chars: item.chars, quick: item.quick, rand: item.rand, lite: lite });
+    }
+    liteList.sort(function (x, y) {
+      if (sortBy === 'random') {
+        if (x.rand !== y.rand) return x.rand - y.rand;
+        if (y.lite.score !== x.lite.score) return y.lite.score - x.lite.score;
+        if (x.entry.pair !== y.entry.pair) return x.entry.pair.localeCompare(y.entry.pair, 'zh');
+        return 0;
+      }
+      if (sortBy === 'sound') {
+        var sx = x.lite.dims ? x.lite.dims.sound : 0;
+        var sy = y.lite.dims ? y.lite.dims.sound : 0;
+        if (sy !== sx) return sy - sx;
+      } else if (sortBy === 'meaning') {
+        var mx = x.lite.dims ? x.lite.dims.meaning : 0;
+        var my = y.lite.dims ? y.lite.dims.meaning : 0;
+        if (my !== mx) return my - mx;
+      }
+      if (y.lite.score !== x.lite.score) return y.lite.score - x.lite.score;
+      if (y.quick !== x.quick) return y.quick - x.quick;
+      if (x.entry.pair !== y.entry.pair) return x.entry.pair.localeCompare(y.entry.pair, 'zh');
+      return 0;
+    });
+    var fullPool = Math.min(liteList.length, Math.max(limit * 2, limit + 20));
+    var fullOpts = Object.assign({}, nopts, { _hasReadings: false, lite: false, _skipPoems: true });
+    var results = [];
+    for (var k = 0; k < fullPool; k += 1) {
+      var picked = liteList[k];
+      var full = scoreNameCore(surname, picked.chars, fullOpts, false);
+      if (!full) continue;
+      var poem = poetryPublic(picked.entry, bookSet);
+      if (!poem) continue;
+      full.poem = poem;
+      full.poems = poem.poems;
+      full.givenPinyin = picked.chars.map(function (char) { return char.p || '—'; }).join(' ');
+      full.searchPair = picked.entry.pair;
+      full._rand = picked.rand;
+      results.push(full);
+    }
+    results.sort(function (x, y) {
+      if (sortBy === 'random') {
+        if (x._rand !== y._rand) return x._rand - y._rand;
+        if (y.score !== x.score) return y.score - x.score;
+        if (x.given !== y.given) return x.given.localeCompare(y.given, 'zh');
+        return 0;
+      }
+      if (sortBy === 'sound') {
+        var sx = x.dims ? x.dims.sound : 0;
+        var sy = y.dims ? y.dims.sound : 0;
+        if (sy !== sx) return sy - sx;
+      } else if (sortBy === 'meaning') {
+        var mx = x.dims ? x.dims.meaning : 0;
+        var my = y.dims ? y.dims.meaning : 0;
+        if (my !== mx) return my - mx;
+      }
+      if (y.score !== x.score) return y.score - x.score;
+      if (y.pair.score !== x.pair.score) return y.pair.score - x.pair.score;
+      if (x.given !== y.given) return x.given.localeCompare(y.given, 'zh');
+      return 0;
+    });
+    results.forEach(function (item) { delete item._rand; });
+    var hasMore = results.length > limit;
+    return {
+      loaded: true,
+      available: true,
+      source: POETRY_META ? POETRY_META.source : null,
+      books: booksMeta,
+      selectedBooks: Array.from(bookSet),
+      sort: sortBy,
+      limit: limit,
+      hasMore: hasMore,
+      candidates: results.slice(0, limit),
+      total: total,
+      matched: matched.length,
+      scanned: POETRY_PAIRS.length,
+      limited: matched.length > preLimit
+    };
   }
 
   var PAIR_TIER_LABEL = {
@@ -2580,6 +3056,7 @@
       collision: unique.collision,
       confidence: confidence,
       idioms: idiomsOfPair(pair),
+      poems: opts._skipPoems ? [] : poemsOfPair(given),
       review: null,
       similar: []
     };
@@ -3426,10 +3903,16 @@
   }
 
   root.NamingEngine = {
-    version: '1.3.0',
+    version: '1.4.0',
     ensure: ensure,
     setIdiomData: setIdiomData,
     getIdiomStats: getIdiomStats,
+    setPoetryData: setPoetryData,
+    getPoetryStats: getPoetryStats,
+    getPoetryBooks: getPoetryBooks,
+    findPoetryForPair: findPoetryForPair,
+    poemsOfPair: poemsOfPair,
+    poetryCandidates: poetryCandidates,
     getIdiomPatterns: getIdiomPatterns,
     findIdiomForPair: findIdiomForPair,
     getStructures: getStructures,

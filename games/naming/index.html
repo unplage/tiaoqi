@@ -31,6 +31,7 @@
   <nav class="tabs" id="tabs" role="tablist" aria-label="功能导航">
     <button class="tab active" id="tab-generate" data-tab="generate" type="button" role="tab" aria-controls="panel-generate" aria-selected="true" tabindex="0"><span>起</span>起名</button>
     <button class="tab" id="tab-idiom" data-tab="idiom" type="button" role="tab" aria-controls="panel-idiom" aria-selected="false" tabindex="-1"><span>语</span>成语</button>
+    <button class="tab" id="tab-poetry" data-tab="poetry" type="button" role="tab" aria-controls="panel-poetry" aria-selected="false" tabindex="-1"><span>诗</span>诗文</button>
     <button class="tab" id="tab-char" data-tab="char" type="button" role="tab" aria-controls="panel-char" aria-selected="false" tabindex="-1"><span>字</span>单字</button>
     <button class="tab" id="tab-test" data-tab="test" type="button" role="tab" aria-controls="panel-test" aria-selected="false" tabindex="-1"><span>测</span>测名</button>
     <button class="tab" id="tab-library" data-tab="library" type="button" role="tab" aria-controls="panel-library" aria-selected="false" tabindex="-1"><span>典</span>字库</button>
@@ -283,6 +284,84 @@
         <p class="micro">成语释义与拼音来自 chinese-xinhua（MIT）；取字与负面词过滤由本项目处理。评分仅作弱参考，请读原成语与释义后再判断是否适合取名。</p>
       </div>
       <div class="result-list" id="idiomResults" aria-live="polite"></div>
+    </section>
+
+    <section class="panel" id="panel-poetry" data-panel="poetry" role="tabpanel" aria-labelledby="tab-poetry" tabindex="0">
+      <div class="section-head">
+        <div>
+          <p class="kicker">诗文撷英</p>
+          <h2>诗文起名</h2>
+        </div>
+        <span class="count" id="poetryCount">…</span>
+      </div>
+      <div class="form-card idiom-controls poetry-controls">
+        <div class="grid2">
+          <div>
+            <label class="field-label" for="poetrySurname">姓氏</label>
+            <input id="poetrySurname" type="text" maxlength="2" placeholder="例如：李" list="surnameList" autocomplete="off">
+          </div>
+          <div>
+            <label class="field-label" for="poetrySearch">搜搭配 / 诗句 / 篇名 / 作者</label>
+            <input id="poetrySearch" type="search" placeholder="例如：明月、春风、清扬" autocomplete="off">
+          </div>
+        </div>
+        <div class="grid2">
+          <div>
+            <label class="field-label" for="poetryBook">典籍来源</label>
+            <select id="poetryBook"><option value="">全部典籍</option></select>
+          </div>
+          <div>
+            <label class="field-label" for="poetrySort">排序方式</label>
+            <select id="poetrySort">
+              <option value="score">综合排序（默认）</option>
+              <option value="sound">音律优先（按音韵分）</option>
+              <option value="meaning">寓意优先（按寓意分）</option>
+              <option value="random">随机排序（每次搜索换一批）</option>
+            </select>
+          </div>
+        </div>
+        <div class="structure-filter">
+          <div class="field-head">
+            <label class="field-label">字形结构</label>
+            <span class="micro">可多选；补充字未标注结构，开启结构筛选时不参与</span>
+          </div>
+          <div class="tag-picker" id="poetryStructures" role="group" aria-label="诗文用字结构多选"></div>
+        </div>
+        <div class="structure-filter">
+          <div class="field-head">
+            <label class="field-label">按字结构约束</label>
+            <span class="micro">可分别指定第一个字、第二个字的结构；留空不限，与上方整体结构同时生效</span>
+          </div>
+          <div class="grid2">
+            <div>
+              <label class="field-label" for="poetryStructureFirst">第一个字</label>
+              <select id="poetryStructureFirst"><option value="">不限</option></select>
+            </div>
+            <div>
+              <label class="field-label" for="poetryStructureSecond">第二个字</label>
+              <select id="poetryStructureSecond"><option value="">不限</option></select>
+            </div>
+          </div>
+        </div>
+        <div class="structure-filter">
+          <div class="field-head">
+            <label class="field-label">用字笔画</label>
+            <span class="micro">按诗文取出的两个字分别校验笔画；1–30 为不限</span>
+          </div>
+          <div class="range-pair">
+            <span class="range-title">笔画 <b id="poetryStrokeVal">1–30</b></span>
+            <label class="range-inline">最少 <b id="poetryStrokeMinVal">1</b><input id="poetryStrokeMin" type="range" min="1" max="30" step="1" value="1" aria-label="诗文用字笔画下限"></label>
+            <label class="range-inline">最多 <b id="poetryStrokeMaxVal">30</b><input id="poetryStrokeMax" type="range" min="1" max="30" step="1" value="30" aria-label="诗文用字笔画上限"></label>
+          </div>
+        </div>
+        <label class="toggle"><input id="poetryAllowSupplement" type="checkbox" checked> 允许从一、二级字补充表取字（补充字会保守扣分并降低置信度）</label>
+        <div class="form-actions">
+          <button class="primary" id="poetryBtn" type="button">找诗文搭配</button>
+        </div>
+        <p class="micro" id="poetryMeta">…</p>
+        <p class="micro">诗文原文来自 chinese-poetry（MIT），繁体篇目经 OpenCC 转为简体；仅保留原文、篇名与作者，取词与过滤由本项目处理。评分仅作弱参考，请读原文后再判断是否适合取名。</p>
+      </div>
+      <div class="result-list" id="poetryResults" aria-live="polite"></div>
     </section>
 
     <section class="panel" id="panel-char" data-panel="char" role="tabpanel" aria-labelledby="tab-char" tabindex="0">
