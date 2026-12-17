@@ -785,7 +785,7 @@ check(Array.isArray(manifest.icons) && manifest.icons.length >= 4, 'manifest 图
 check(manifest.background_color === '#f4efe2', 'manifest 背景色应为宣纸色');
 check(rootHtml.includes("openGame('naming')"), '根页面缺少命名应用入口');
 check(rootHtml.includes('宝宝起名'), '根页面缺少命名应用文案');
-check(rootSw.includes('v121'), '根 Service Worker 版本应升级到 v121');
+check(rootSw.includes('v122'), '根 Service Worker 版本应升级到 v122');
 check(localSw.includes("const CACHE = 'naming-v20'"), '缺少独立命名应用缓存版本');
 check(html.includes('id="tab-idiom"') && html.includes('id="panel-idiom"') && html.includes('id="idiomPatterns"'), 'index.html 缺少成语起名界面');
 check(html.includes('id="idiomAllowSupplement"') && html.includes('id="idiomResults"'), '成语界面缺少补充字开关或结果容器');
