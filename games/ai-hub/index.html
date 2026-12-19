@@ -530,43 +530,84 @@ function showToast(msg){
   setTimeout(()=>t.classList.remove('show'),2000);
 }
 
-let touchStartY=0,touchStartX=0,touchCard=null,touchClone=null,touchOffsetY=0,touchOffsetX=0;
+let touchStartY=0,touchStartX=0,touchCard=null,touchTimer=null,touchOffsetY=0,touchOffsetX=0,touchDragging=false;
+
+function isInteractiveTarget(el){
+  const tag=el.tagName.toLowerCase();
+  if(['button','input','select','textarea','a'].includes(tag)) return true;
+  if(el.closest('button, a, [onclick], [role="button"]')) return true;
+  return false;
+}
 
 function onTouchStart(e){
-  const card=e.target.closest('.card');if(!card)return;
-  touchCard=card;touchStartY=e.touches[0].clientY;touchStartX=e.touches[0].clientX;
-  const rect=card.getBoundingClientRect();touchOffsetY=touchStartY-rect.top;touchOffsetX=touchStartX-rect.left;
-  card.style.transition='none';card.style.zIndex='10';card.style.opacity='0.9';
+  const card=e.target.closest('.card');
+  if(!card || isInteractiveTarget(e.target)) return;
+  touchCard=card;
+  touchStartY=e.touches[0].clientY;
+  touchStartX=e.touches[0].clientX;
+  const rect=card.getBoundingClientRect();
+  touchOffsetY=touchStartY-rect.top;
+  touchOffsetX=touchStartX-rect.left;
+  touchDragging=false;
+  touchTimer=setTimeout(()=>{
+    if(touchCard && !touchDragging){
+      touchDragging=true;
+      touchCard.style.transition='none';
+      touchCard.style.zIndex='10';
+      touchCard.style.opacity='0.9';
+      touchCard.style.transform='rotate(2deg) scale(1.02)';
+    }
+  },300);
 }
 
 function onTouchMove(e){
-  if(!touchCard)return;
+  if(!touchCard) return;
   const deltaY=e.touches[0].clientY-touchStartY;
   const deltaX=e.touches[0].clientX-touchStartX;
-  if(Math.abs(deltaX) > Math.abs(deltaY) && Math.abs(deltaX) > 10){
+  const absX=Math.abs(deltaX), absY=Math.abs(deltaY);
+  if(!touchDragging && absX > 10 && absX > absY){
+    clearTimeout(touchTimer);
+    touchDragging=true;
+    touchCard.style.transition='none';
+    touchCard.style.zIndex='10';
+    touchCard.style.opacity='0.9';
+    touchCard.style.transform='rotate(2deg) scale(1.02)';
+  }
+  if(touchDragging){
     e.preventDefault();
     const y=e.touches[0].clientY-touchOffsetY;
     const x=e.touches[0].clientX-touchOffsetX;
     touchCard.style.transform=`translate(${x}px,${y}px) rotate(2deg) scale(1.02)`;
+  }else if(absY > 10 && absY > absX){
+    clearTimeout(touchTimer);
+    touchCard=null;
   }
 }
 
 function onTouchEnd(e){
-  if(!touchCard)return;
-  touchCard.style.transition='transform .2s,box-shadow .2s,border-color .2s';
-  touchCard.style.transform='';touchCard.style.zIndex='';touchCard.style.opacity='';
-  const grid=document.getElementById('grid');
-  const cards=[...grid.querySelectorAll('.card')];
-  const rect=touchCard.getBoundingClientRect();
-  const centerY=rect.top+rect.height/2;
-  let targetIdx=cards.findIndex(c=>c!==touchCard && centerY < c.getBoundingClientRect().top+c.getBoundingClientRect().height/2);
-  if(targetIdx===-1)targetIdx=cards.length-1;
-  const fromIdx=parseInt(touchCard.dataset.index);
-  if(fromIdx!==targetIdx){
-    const [moved]=sites.splice(fromIdx,1);sites.splice(targetIdx,0,moved);
-    saveSites();render();
+  if(!touchCard) return;
+  clearTimeout(touchTimer);
+  if(touchDragging){
+    touchCard.style.transition='transform .2s,box-shadow .2s,border-color .2s';
+    touchCard.style.transform='';
+    touchCard.style.zIndex='';
+    touchCard.style.opacity='';
+    const grid=document.getElementById('grid');
+    const cards=[...grid.querySelectorAll('.card')];
+    const rect=touchCard.getBoundingClientRect();
+    const centerY=rect.top+rect.height/2;
+    let targetIdx=cards.findIndex(c=>c!==touchCard && centerY < c.getBoundingClientRect().top+c.getBoundingClientRect().height/2);
+    if(targetIdx===-1) targetIdx=cards.length-1;
+    const fromIdx=parseInt(touchCard.dataset.index);
+    if(fromIdx!==targetIdx){
+      const [moved]=sites.splice(fromIdx,1);
+      sites.splice(targetIdx,0,moved);
+      saveSites();
+      render();
+    }
   }
   touchCard=null;
+  touchDragging=false;
 }
 
 function onDragStart(e){
