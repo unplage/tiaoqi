@@ -970,8 +970,7 @@ try{
   const action = params.get('action');
   if(action === 'add') openModal('add');
   else if(action === 'settings'){
-    // 设置模式：清除 URL 参数，阻止自动跳转，显示设置界面
-    history.replaceState(null, '', location.pathname);
+    // 设置模式：保持 URL 参数不变，不跳转
     showToast('设置模式：点击 📌 设为默认站点');
   }
   else if(!action && defaultId){
@@ -979,8 +978,8 @@ try{
     if(def && def.url){
       // 先推入历史记录，用户点击返回时回到设置界面
       history.pushState({settings:true}, '', '?action=settings');
-      // 立即跳转
-      location.replace(def.url);
+      // 使用 location.href 而非 replace，保留历史记录
+      location.href = def.url;
     }
   }
 }catch(e){}
