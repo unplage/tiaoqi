@@ -467,7 +467,7 @@ function openModal(mode,id=null){
 
 function closeModal(){document.getElementById('modal').classList.remove('open');}
 
-function saveModal(){
+async function saveModal(){
   const mode=document.getElementById('modal').dataset.mode;
   const editId=document.getElementById('modal').dataset.editId;
   const name=document.getElementById('mName').value.trim();
