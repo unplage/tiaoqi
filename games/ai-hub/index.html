@@ -976,9 +976,9 @@ try{
   else if(!action && defaultId){
     const def = sites.find(s=>s.id===defaultId);
     if(def && def.url){
-      // 先推入历史记录，用户点击返回时回到设置界面
-      history.pushState({settings:true}, '', '?action=settings');
-      // 使用 location.href 而非 replace，保留历史记录
+      // 替换当前历史记录为设置界面
+      history.replaceState({settings:true}, '', '?action=settings');
+      // 跳转到默认站点
       location.href = def.url;
     }
   }
