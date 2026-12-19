@@ -569,7 +569,8 @@ def main():
         entries_ok = True
         parsed_groups = {}
         seen_words = set()
-        for group in ('badWords', 'cautionWords'):
+        seen_near = set()
+        for group in ('badWords', 'cautionWords', 'nearWords'):
             raw_words = profile.get(group) or []
             if not isinstance(raw_words, list):
                 errors.append(f'姓氏画像 {surname} 的 {group} 必须是数组')
@@ -604,21 +605,71 @@ def main():
                     entries_ok = False
                     continue
                 key = py + '|' + ''.join(str(t) for t in tones)
-                if key in seen_words:
-                    errors.append(f'姓氏画像 {surname} 存在重复同音词：{text}')
-                    entries_ok = False
-                    continue
-                seen_words.add(key)
+                if group == 'nearWords':
+                    if key in seen_near:
+                        errors.append(f'姓氏画像 {surname} 存在重复近音词：{text}')
+                        entries_ok = False
+                        continue
+                    seen_near.add(key)
+                else:
+                    if key in seen_words:
+                        errors.append(f'姓氏画像 {surname} 存在重复同音词：{text}')
+                        entries_ok = False
+                        continue
+                    seen_words.add(key)
                 words.append({'py': py, 'tones': tones, 'text': text, 'note': word_note})
             parsed_groups[group] = words
         if entries_ok and not parsed_groups.get('badWords') and not parsed_groups.get('cautionWords'):
             errors.append(f'姓氏画像 {surname} 至少需要一条同音词提示')
             continue
+        tips = []
+        raw_tips = profile.get('tips') or []
+        if not isinstance(raw_tips, list):
+            errors.append(f'姓氏画像 {surname} 的 tips 必须是数组')
+            entries_ok = False
+        else:
+            for item in raw_tips:
+                text_item = str(item).strip() if isinstance(item, str) else ''
+                if not text_item:
+                    errors.append(f'姓氏画像 {surname} 的 tips 存在空条目')
+                    entries_ok = False
+                    continue
+                tips.append(text_item)
+            if len(tips) > 8:
+                errors.append(f'姓氏画像 {surname} 的 tips 建议不超过 8 条')
+                entries_ok = False
+        examples = []
+        raw_examples = profile.get('examples') or []
+        if not isinstance(raw_examples, list):
+            errors.append(f'姓氏画像 {surname} 的 examples 必须是数组')
+            entries_ok = False
+        else:
+            for item in raw_examples:
+                text_item = str(item).strip() if isinstance(item, str) else ''
+                if not text_item:
+                    errors.append(f'姓氏画像 {surname} 的 examples 存在空条目')
+                    entries_ok = False
+                    continue
+                if not text_item.startswith(surname) or len(text_item) < len(surname) + 1 or len(text_item) > len(surname) + 3:
+                    errors.append(f'姓氏画像 {surname} 的示例“{text_item}”需以姓氏开头且为 1–3 字名')
+                    entries_ok = False
+                    continue
+                if text_item in examples:
+                    errors.append(f'姓氏画像 {surname} 的示例重复：{text_item}')
+                    entries_ok = False
+                    continue
+                examples.append(text_item)
+            if len(examples) > 12:
+                errors.append(f'姓氏画像 {surname} 的 examples 建议不超过 12 条')
+                entries_ok = False
         if entries_ok:
             surname_profiles[surname] = {
                 'note': note,
                 'badWords': parsed_groups.get('badWords') or [],
                 'cautionWords': parsed_groups.get('cautionWords') or [],
+                'nearWords': parsed_groups.get('nearWords') or [],
+                'tips': tips,
+                'examples': examples,
             }
 
     if errors:

@@ -236,6 +236,18 @@ select { appearance: none; background-image: linear-gradient(45deg, transparent 
 .input-with-note input { flex: 1 1 140px; min-width: 0; }
 .input-with-note .micro { margin: 0; flex: 1 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 
+.surname-profile { margin: 10px 0 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper-2); font-size: 0.73rem; line-height: 1.6; color: var(--ink-soft); }
+.surname-profile[hidden] { display: none; }
+.surname-profile .profile-row { margin: 6px 0; }
+.surname-profile .profile-row b { color: var(--ink); }
+.profile-chip { display: inline-block; padding: 2px 7px; margin: 1px 4px 1px 0; border-radius: 999px; font-size: 0.68rem; border: 1px solid var(--line); background: rgba(255,253,247,0.6); }
+.profile-chip.warn { border-color: rgba(168,58,47,0.3); background: var(--cinnabar-soft); color: var(--cinnabar); }
+.profile-chip.near { border-color: rgba(128,90,54,0.3); background: var(--gold-soft); color: var(--gold); }
+.profile-chip.example { border-color: rgba(47,106,90,0.3); background: var(--jade-soft); color: var(--jade); }
+.profile-tips { margin: 4px 0 0 18px; padding: 0; }
+.profile-tips li { margin: 2px 0; }
+
+
 .seg { display: flex; gap: 6px; padding: 4px; border: 1px solid var(--line); border-radius: 12px; background: rgba(63, 54, 38, 0.035); }
 .seg button {
   flex: 1 1 0;

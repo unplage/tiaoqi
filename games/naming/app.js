@@ -142,6 +142,7 @@
       allowRepeat: false,
       count: 12,
       minScore: 76,
+      maxScore: 100,
       seed: 0
     };
   }
@@ -178,7 +179,15 @@
     p.avoidHomophone = p.avoidHomophone !== false;
     p.allowRepeat = !!p.allowRepeat;
     p.count = clamp(parseInt(p.count, 10) || 12, 1, 60);
-    p.minScore = clamp(parseInt(p.minScore, 10) || 76, 40, 95);
+    var rawMinScore = parseInt(p.minScore, 10);
+    var rawMaxScore = parseInt(p.maxScore, 10);
+    p.minScore = isNaN(rawMinScore) ? 76 : clamp(rawMinScore, 0, 100);
+    p.maxScore = isNaN(rawMaxScore) ? 100 : clamp(rawMaxScore, 0, 100);
+    if (p.minScore > p.maxScore) {
+      var swapScore = p.minScore;
+      p.minScore = p.maxScore;
+      p.maxScore = swapScore;
+    }
     p.seed = Number.isFinite(Number(p.seed)) && Number(p.seed) > 0 ? Number(p.seed) : Date.now();
     return p;
   }
@@ -280,6 +289,7 @@
     if (collision.famous) badges.push('撞名提示');
     else if (collision.common && (collision.common.full || collision.common.given)) badges.push('常见名参考');
     if (collision.homophone) badges.push('谐音风险');
+    if (collision.profileNearWord) badges.push('姓氏近音');
     if (result.avoidHit) badges.push('避讳命中');
     if (collision.positiveHomophone) badges.push('正面联想');
     if (result.idiom || (result.idioms && result.idioms.length)) badges.push('成语化用');
@@ -554,7 +564,7 @@
     var tags = E.getTags();
     if (els.statRow) {
       var activeCustom = activeCustomChars().length;
-      var totalChars = stats.chars + activeCustom;
+      var totalChars = stats.chars + (stats.extraChars || 0) + activeCustom;
       els.statRow.innerHTML = [
         ['字库', formatNumber(totalChars) + ' 字'],
         ['组合', formatNumber(totalChars * Math.max(0, totalChars - 1))],
@@ -617,7 +627,10 @@
     if (els.strokeMinVal) els.strokeMinVal.textContent = String(p.minStrokes);
     if (els.strokeMaxVal) els.strokeMaxVal.textContent = String(p.maxStrokes);
     if (els.minScoreRange) els.minScoreRange.value = String(p.minScore);
+    if (els.maxScoreRange) els.maxScoreRange.value = String(p.maxScore);
     if (els.minScoreVal) els.minScoreVal.textContent = String(p.minScore);
+    if (els.maxScoreVal) els.maxScoreVal.textContent = String(p.maxScore);
+    if (els.scoreRangeVal) els.scoreRangeVal.textContent = p.minScore + '–' + p.maxScore;
     if (els.avoidInput) els.avoidInput.value = p.avoid;
     if (els.mustInput) els.mustInput.value = p.must;
     if (els.mustPosition) els.mustPosition.value = p.mustPosition;
@@ -650,6 +663,7 @@
     if (els.strokeMinRange) p.minStrokes = els.strokeMinRange.value;
     if (els.strokeRange) p.maxStrokes = els.strokeRange.value;
     if (els.minScoreRange) p.minScore = els.minScoreRange.value;
+    if (els.maxScoreRange) p.maxScore = els.maxScoreRange.value;
     if (els.avoidInput) p.avoid = els.avoidInput.value;
     if (els.mustInput) p.must = els.mustInput.value;
     if (els.mustPosition) p.mustPosition = els.mustPosition.value;
@@ -698,22 +712,53 @@
     });
   }
 
-  function updateSurnameNote() {
+  function renderSurnameProfile(profile) {
+    var box = els.surnameProfilePanel;
+    if (!box) return;
+    if (!profile || (!profile.tips?.length && !profile.badWords?.length && !profile.cautionWords?.length && !profile.nearWords?.length && !profile.examples?.length)) {
+      box.hidden = true;
+      box.innerHTML = '';
+      return;
+    }
+    var parts = [];
+    var esc = function (t) { return String(t).replace(/[&<>"]/g, function (m) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m]); }); };
+    if (profile.badWords && profile.badWords.length) {
+      parts.push('<div class="profile-row"><b>避雷同音：</b>' + profile.badWords.map(function (w) { return '<span class="profile-chip warn">' + esc(w.text) + '</span>'; }).join(' ') + '</div>');
+    }
+    if (profile.cautionWords && profile.cautionWords.length) {
+      parts.push('<div class="profile-row"><b>同音留意：</b>' + profile.cautionWords.map(function (w) { return '<span class="profile-chip">' + esc(w.text) + '</span>'; }).join(' ') + '</div>');
+    }
+    if (profile.nearWords && profile.nearWords.length) {
+      parts.push('<div class="profile-row"><b>近音留意：</b>' + profile.nearWords.map(function (w) { return '<span class="profile-chip near">' + esc(w.text) + '</span>'; }).join(' ') + '</div>');
+    }
+    if (profile.tips && profile.tips.length) {
+      parts.push('<div class="profile-row"><b>取名建议：</b><ul class="profile-tips">' + profile.tips.map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ul></div>');
+    }
+    if (profile.examples && profile.examples.length) {
+      parts.push('<div class="profile-row"><b>示例：</b>' + profile.examples.map(function (ex) { return '<span class="profile-chip example">' + esc(ex) + '</span>'; }).join(' ') + '</div>');
+    }
+    box.innerHTML = parts.join('');
+    box.hidden = false;
+  }
+    function updateSurnameNote() {
     if (!els.surnameInput || !els.surnameNote) return;
     var value = els.surnameInput.value.trim();
     var surname = E.findSurname(value);
     if (!value) {
       els.surnameNote.textContent = '支持单姓、复姓与父母双姓';
       els.surnameNote.className = 'micro';
+      renderSurnameProfile(null);
       return;
     }
     if (surname && !surname.unknown) {
       var profile = E.getSurnameProfile(surname.n);
       els.surnameNote.textContent = (surname.p || '') + ' · ' + (surname.s || '?') + ' 画' + (profile && profile.note ? ' · ' + profile.note : '');
       els.surnameNote.className = 'micro ok';
+      renderSurnameProfile(profile);
     } else {
       els.surnameNote.textContent = '未收录该姓氏，可继续使用';
       els.surnameNote.className = 'micro warn';
+      renderSurnameProfile(null);
     }
   }
 
@@ -748,10 +793,12 @@
         var tail = result.names.length > state.resultShown
           ? '；保留前 ' + result.names.length + ' 个，先展示 ' + state.resultShown + ' 个，可继续展开。'
           : '；展示前 ' + result.names.length + ' 个。';
-        els.generateMeta.textContent = '已扫描 ' + formatNumber(result.scanned) + ' 种组合' + note + '，用时 ' + (result.elapsed / 1000).toFixed(1) + ' 秒' + tail;
+        var scanRange = (result.minScore !== undefined ? result.minScore : state.prefs.minScore) + '–' + (result.maxScore !== undefined ? result.maxScore : state.prefs.maxScore);
+        els.generateMeta.textContent = '已扫描 ' + formatNumber(result.scanned) + ' 种组合' + note + '，展示分区间 ' + scanRange + '，用时 ' + (result.elapsed / 1000).toFixed(1) + ' 秒' + tail;
       } else {
         var below = (result.names || []).filter(function (item) { return item.relaxedBelow; }).length;
-        els.generateMeta.textContent = '候选字筛后 ' + result.poolSize + ' 个，共 ' + formatNumber(result.combos) + ' 种有效组合' + (result.relaxed ? '；达到最低分的不足，已放宽展示' + (below ? '，其中 ' + below + ' 个低于目标分已标注' : '') : '') + '。';
+        var scoreRange = (result.minScore !== undefined ? result.minScore : state.prefs.minScore) + '–' + (result.maxScore !== undefined ? result.maxScore : state.prefs.maxScore);
+        els.generateMeta.textContent = '候选字筛后 ' + result.poolSize + ' 个，共 ' + formatNumber(result.combos) + ' 种有效组合；展示分区间 ' + scoreRange + (result.relaxed ? '，区间内数量不足，已放宽下限展示' + (below ? '，其中 ' + below + ' 个低于区间下限已标注' : '') : '') + '。';
       }
     }
     updateResultsCount();
@@ -1685,6 +1732,7 @@
     var related = E.relatedChars(char, 8);
     var source = [];
     if (char.custom) source.push('自定义字库');
+    else if (char.extra) source.push('诗意扩展字');
     if (char.wx) source.push('五行 ' + char.wx);
     if (char.rad) source.push('部首 ' + char.rad);
     if (char.trad && char.trad !== char.c) source.push('繁体 ' + char.trad);
@@ -1794,11 +1842,13 @@
     var stats = E.getStats();
     var customTotal = customCharsAll().length;
     var activeCustom = activeCustomChars().length;
-    var totalChars = stats.chars + activeCustom;
+    var extraChars = stats.extraChars || 0;
+    var baseChars = stats.chars + extraChars;
+    var totalChars = baseChars + activeCustom;
     if (els.libraryCount) els.libraryCount.textContent = totalChars + ' 字';
     if (els.libraryNote) {
-      els.libraryNote.innerHTML = '<p>内置字库共 <b>' + stats.chars + '</b> 字，其中一级字 ' + stats.level1 + ' 个、二级字 ' + stats.level2 + ' 个；' + (customTotal ? '另有 <b>' + customTotal + '</b> 个自定义字（' + (state.custom.enabled === false ? '已停用' : '启用 ' + activeCustom + ' 个') + '）；' : '') + '当前启用 <b>' + totalChars + '</b> 字，可组成 <b>' + formatNumber(totalChars * Math.max(0, totalChars - 1)) + '</b> 种有序两字组合。另有 ' + formatNumber(stats.lookup) + ' 个一二级字用于测名时补全读音与笔画，也可在成语起名中按需取字；' + (stats.multiReadings || 0) + ' 个多音字保留可选读音。成语词条来自 <b>chinese-xinhua</b>（MIT），主包内置 500 字内的 ' + formatNumber(stats.idiomPairs || 0) + ' 个成语搭配，完整成语库按需加载。</p>' +
-        '<p class="micro">拼音、部首、笔画、五行、繁体来自 <b>通用规范汉字表</b>（ben-hua/general_standard_chinese，Apache-2.0）；结构、气质、标签、释义与评分规则由本项目人工整理。自定义字由用户在本机补充，不属于内置人工校对字库。五行仅作趣味参考。</p>';
+      els.libraryNote.innerHTML = '<p>内置字库共 <b>' + baseChars + '</b> 字，其中常用字 ' + stats.chars + ' 个（一级字 ' + stats.level1 + ' 个、二级字 ' + stats.level2 + ' 个），诗意扩展字 <b>' + extraChars + '</b> 个；' + (customTotal ? '另有 <b>' + customTotal + '</b> 个自定义字（' + (state.custom.enabled === false ? '已停用' : '启用 ' + activeCustom + ' 个') + '）；' : '') + '当前启用 <b>' + totalChars + '</b> 字，可组成 <b>' + formatNumber(totalChars * Math.max(0, totalChars - 1)) + '</b> 种有序两字组合。另有 ' + formatNumber(stats.lookup) + ' 个一二级字用于测名时补全读音与笔画，也可在成语起名中按需取字；' + (stats.multiReadings || 0) + ' 个多音字保留可选读音。成语词条来自 <b>chinese-xinhua</b>（MIT），主包内置 500 字内的 ' + formatNumber(stats.idiomPairs || 0) + ' 个成语搭配，完整成语库按需加载。</p>' +
+        '<p class="micro">拼音、部首、笔画、五行、繁体来自 <b>通用规范汉字表</b>（ben-hua/general_standard_chinese，Apache-2.0）；常用字、扩展字的结构、气质、标签、释义与评分规则由本项目人工整理。自定义字由用户在本机补充，不属于内置人工校对字库。五行仅作趣味参考。</p>';
     }
     var query = state.libraryFilters.query;
     var tag = state.libraryFilters.tag;
@@ -1959,14 +2009,14 @@
   function showAbout() {
     openModal('<h2 id="modalTitle" class="modal-title">方法与数据</h2>' +
       '<p>字斟名酌不是“算命”，也不承诺“好名”。它做的事情很朴素：先把候选字限制在常用、好写、适合入名的范围内，再按音韵、字形、寓意与撞名风险逐项打分，帮父母更快地缩小范围。</p>' +
-      '<h3>五项评分</h3><ul><li><b>音韵 28%</b>：声调起伏、相邻声母/韵母是否重复、声母发音部位与方法、末字收尾；复姓会完整纳入。</li><li><b>寓意 24%</b>：人工整理的意象标签、字义强度与气质软匹配。</li><li><b>字形 17%</b>：笔画总量、字与字笔画差、结构变化与书写负担。</li><li><b>独特 15%</b>：名人撞名、内置常见名参考、高频起名字、叠字、避雷与谐音；与“重名风险”共用同一模型。</li><li><b>搭配 16%</b>：按二字顺序判断经典佳名搭配、意象呼应、反向语感与不宜搭配提醒。两字及以上按以上权重；单字名沿用音韵 32%、寓意 30%、字形 20%、独特 18% 的旧权重。</li></ul>' +
-      '<h3>数据与边界</h3><p>单字读音、部首、笔画、五行、繁体来自《通用规范汉字表》公开数据（Apache-2.0）；500 字的释义、用法、气质与标签由本项目人工整理，另有 6492 个一二级字用于测名补全与成语取字。多音字保留多个读音，名字场景的默认读音是人工约定，可在测名结果中切换；补充字没有人工气质字段，气质按“未知”处理，不会算作中性。</p><p>成语词条来自 chinese-xinhua（pwxcoo/chinese-xinhua，MIT），保留原成语、拼音与释义；取字位置、明显负面词过滤与释义截断由本项目处理。成语拼音只用于多音字语境取音，异常条目回退到补充字默认读音。含补充字时评分保守扣分并标注低置信度。</p><p>诗文原文来自 chinese-poetry（MIT），首批收录诗经、楚辞、论语、唐诗三百首、宋词三百首与千家诗；繁体篇目使用 OpenCC（Apache-2.0）转为简体，只保留原文、篇名与作者，不引入今译与赏析。取相邻二字搭配并过滤明显负面字、虚词和人工搭配风险词；诗文出处只作语源提示，不代表名字有典故或好坏。</p><p>名人库、常见名参考、谐音词与避雷示例都是项目人工整理的参考表，不是户籍统计或真实频率数据。重名风险只表示“在内置表里是否常见”，不能推断现实中的同龄重名率。数据置信度只表示字库字段完整度，不代表名字好坏。五行只作趣味参考，不作为命理依据。</p>' +
+      '<h3>五项评分</h3><ul><li><b>音韵 25%</b>：声调起伏、相邻声母/韵母是否重复、声母发音部位与方法、末字收尾；复姓会完整纳入。</li><li><b>寓意 27%</b>：人工整理的意象标签、字义强度、诗文意象与泛化字区分，气质只作轻度软匹配。</li><li><b>字形 15%</b>：笔画总量、字与字笔画差、结构变化与书写负担。</li><li><b>独特 17%</b>：名人撞名、内置常见名参考、高频起名字、叠字、避雷与谐音；与“重名风险”共用同一模型。</li><li><b>搭配 16%</b>：按二字顺序判断经典佳名搭配、成语/诗文语源、意象呼应、反向语感与不宜搭配提醒。两字及以上按以上权重；单字名为音韵 30%、寓意 32%、字形 20%、独特 18%。</li></ul>' +
+      '<h3>数据与边界</h3><p>单字读音、部首、笔画、五行、繁体来自《通用规范汉字表》公开数据（Apache-2.0）；500 个常用字与 105 个诗意扩展字的释义、气质与标签由本项目人工整理，另有 6492 个一二级字用于测名补全与成语取字。多音字保留多个读音，名字场景的默认读音是人工约定，可在测名结果中切换；补充字没有人工气质字段，气质按“未知”处理，不会算作中性。</p><p>成语词条来自 chinese-xinhua（pwxcoo/chinese-xinhua，MIT），保留原成语、拼音与释义；取字位置、明显负面词过滤与释义截断由本项目处理。成语拼音只用于多音字语境取音，异常条目回退到补充字默认读音。含补充字时评分保守扣分并标注低置信度。</p><p>诗文原文来自 chinese-poetry（MIT），首批收录诗经、楚辞、论语、唐诗三百首、宋词三百首与千家诗；繁体篇目使用 OpenCC（Apache-2.0）转为简体，只保留原文、篇名与作者，不引入今译与赏析。取相邻二字搭配并过滤明显负面字、虚词和人工搭配风险词；诗文出处只作语源提示，不代表名字有典故或好坏。</p><p>名人库、常见名参考、谐音词与避雷示例都是项目人工整理的参考表，不是户籍统计或真实频率数据。重名风险只表示“在内置表里是否常见”，不能推断现实中的同龄重名率。数据置信度只表示字库字段完整度，不代表名字好坏。五行只作趣味参考，不作为命理依据。</p>' +
       '<h3>成语起名</h3><p>成语起名是从四字成语中取两字作为名字，并展示原成语、取字位置与释义。默认启用首两字、末两字、首三字、二四字、首尾字五种取法，“中两字”默认关闭；默认允许从一、二级字补充表取字。成语语义丰富，但字面与名字语境可能发生偏差，评分只作弱参考，请务必读原成语与释义后再判断。</p>' +
-      '<h3>自定义字库</h3><p>自定义字库是可插拔的本机扩展：只能从内置一、二级字补充表中选择未进入 500 字库的字，补充气质、结构、标签与释义后参与生成、扫库与测名；不会修改或覆盖内置 500 字。可随时停用、删除或导入导出，关闭后所有规则与原始内置字库一致。</p>' +
+      '<h3>自定义字库</h3><p>自定义字库是可插拔的本机扩展：只能从内置一、二级字补充表中选择未进入内置字库的字，补充气质、结构、标签与释义后参与生成、扫库与测名；不会修改或覆盖内置 605 字。可随时停用、删除或导入导出，关闭后所有规则与原始内置字库一致。</p>' +
       '<p class="micro">向 YaoZeyuan/name-generator 的音韵规则与多音字取音思路、SiwuXue/chinese-naming-mcp-toolset 的重名检查框架致意；成语词条来自 pwxcoo/chinese-xinhua（MIT）。本项目未直接复制其代码，重名判断与成语取字以本地可解释规则实现。</p>');
   }
 
-  var CUSTOM_LOOKUP_DEFAULT = '输入后自动从一、二级字表补全读音与笔画；仅支持未进入 500 字库的字。';
+  var CUSTOM_LOOKUP_DEFAULT = '输入后自动从一、二级字表补全读音与笔画；仅支持未进入内置字库的字。';
 
   function renderCustomTagPicker() {
     if (!els.customTagPicker) return;
@@ -1991,7 +2041,7 @@
       return;
     }
     if (!info.supplement) {
-      if (els.customLookupNote) { els.customLookupNote.textContent = '「' + c + '」已在内置 500 字库中，无需重复添加。'; els.customLookupNote.className = 'micro warn'; }
+      if (els.customLookupNote) { els.customLookupNote.textContent = '「' + c + '」已在内置字库中，无需重复添加。'; els.customLookupNote.className = 'micro warn'; }
       return;
     }
     if (els.customPinyin) els.customPinyin.value = info.p || '';
@@ -2379,11 +2429,29 @@
     if (els.strokeRange) {
       els.strokeRange.addEventListener('input', function () { updateStrokePrefs('max'); });
     }
+    function updateScorePrefs(changed) {
+      if (!els.minScoreRange && !els.maxScoreRange) return;
+      var rawMin = parseInt(els.minScoreRange ? els.minScoreRange.value : state.prefs.minScore, 10);
+      var rawMax = parseInt(els.maxScoreRange ? els.maxScoreRange.value : state.prefs.maxScore, 10);
+      var min = clamp(isNaN(rawMin) ? state.prefs.minScore : rawMin, 0, 100);
+      var max = clamp(isNaN(rawMax) ? state.prefs.maxScore : rawMax, 0, 100);
+      if (min > max) {
+        if (changed === 'min') max = min;
+        else min = max;
+      }
+      state.prefs.minScore = min;
+      state.prefs.maxScore = max;
+      if (els.minScoreRange) els.minScoreRange.value = String(min);
+      if (els.maxScoreRange) els.maxScoreRange.value = String(max);
+      if (els.minScoreVal) els.minScoreVal.textContent = String(min);
+      if (els.maxScoreVal) els.maxScoreVal.textContent = String(max);
+      if (els.scoreRangeVal) els.scoreRangeVal.textContent = min + '–' + max;
+    }
     if (els.minScoreRange) {
-      els.minScoreRange.addEventListener('input', function () {
-        state.prefs.minScore = clamp(parseInt(els.minScoreRange.value, 10) || 76, 68, 90);
-        if (els.minScoreVal) els.minScoreVal.textContent = String(state.prefs.minScore);
-      });
+      els.minScoreRange.addEventListener('input', function () { updateScorePrefs('min'); });
+    }
+    if (els.maxScoreRange) {
+      els.maxScoreRange.addEventListener('input', function () { updateScorePrefs('max'); });
     }
     [['surnameInput', 'input', updateSurnameNote], ['styleSelect', 'change', null], ['toneSelect', 'change', null], ['nameLength', 'change', null], ['countSelect', 'change', null], ['avoidInput', 'input', null], ['mustInput', 'input', null], ['mustPosition', 'change', null]].forEach(function (pair) {
       var el = els[pair[0]];
@@ -2680,10 +2748,10 @@
 
   function cacheElements() {
     [
-      'statRow', 'tabs', 'surnameInput', 'surnameNote', 'surnameList', 'genderSeg', 'genderStrict', 'tagPicker', 'structurePicker',
+      'statRow', 'tabs', 'surnameInput', 'surnameNote', 'surnameList', 'surnameProfilePanel', 'genderSeg', 'genderStrict', 'tagPicker', 'structurePicker',
       'posStructureFirst', 'posStructureSecond', 'posStructureThird',
       'styleSelect', 'toneSelect', 'nameLength', 'countSelect', 'strokeMinRange', 'strokeMaxVal', 'strokeRange', 'strokeVal',
-      'strokeMinVal', 'minScoreRange', 'minScoreVal', 'avoidInput', 'mustInput',
+      'strokeMinVal', 'minScoreRange', 'minScoreVal', 'maxScoreRange', 'maxScoreVal', 'scoreRangeVal', 'avoidInput', 'mustInput',
       'mustPosition', 'avoidFamous', 'avoidCommon', 'avoidHomophone', 'allowRepeat', 'generateBtn', 'scanBtn',
       'generateMeta', 'resultsTitle', 'resultsCount', 'resultList', 'randomCharBtn', 'dailyCard',
       'idiomSurname', 'idiomSearch', 'idiomPatterns', 'idiomStructures', 'idiomStructureFirst', 'idiomStructureSecond',

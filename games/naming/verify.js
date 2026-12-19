@@ -179,7 +179,7 @@ eq(E.gradeOf(88), 'A', '88 分应为 A 级');
 eq(E.gradeOf(84), 'B', '84 分应为 B 级');
 eq(E.gradeOf(80), 'C', '80 分应为 C 级');
 eq(E.gradeOf(79), 'D', '79 分应为 D 级');
-check(E.getChars().length === D.chars.length, 'getChars 数量不一致');
+check(E.getChars().length === D.chars.length + E.getExtraChars().length, 'getChars 数量应为常用字与扩展字之和');
 check(E.getChar('安').tags.includes('安宁'), 'getChar 未返回人工元数据');
 check(E.getChar('三') && E.getChar('三').supplement, '常见字库外字应有测名补充数据');
 const multiChar = E.getChar('行');
@@ -387,11 +387,51 @@ eq(clampedGen.options.totalLimit, 8, 'totalLimit 小于 count 时应回退到 co
 const hugeGen = E.generateNames({ surname: '李', count: 4, totalLimit: 999, seed: 23, minScore: 0 });
 eq(hugeGen.options.totalLimit, 500, 'totalLimit 上限应钳制到 500');
 
+/* 4.1 扩展字池、评分与搜索多样性 */
+const extraChars = E.getExtraChars();
+check(extraChars.length >= 90, '扩展字池应不少于 90 字，实际 ' + extraChars.length);
+check(extraChars.every((char) => char.extra && !char.supplement && !char.unknown), '扩展字应标记为人工整理的 extra 字而非补充字');
+check(extraChars.every((char) => char.tags.length >= 2 && char.tags.every((tag) => D.tags.indexOf(tag) >= 0)), '扩展字标签应合法且不少于两个');
+check(extraChars.every((char) => char.c && typeof char.m === 'string' && char.m.length >= 4 && typeof char.u === 'string' && char.u.length >= 4), '扩展字释义与用法应完整');
+check(extraChars.every((char) => !D.chars.some((base) => base.c === char.c)), '扩展字不应改写 D.chars 原 500 字');
+['疏', '荷', '梧', '景', '雯', '霁', '和', '白', '采', '辞'].forEach((c) => {
+  check(E.getChar(c) && E.getChar(c).extra, '缺少诗意扩展字：' + c);
+});
+check(!E.validateCustomChar({ c: '疏', p: 'shu', t: 3 }).ok, '扩展字已属内置字库，自定义字库不应重复添加');
+const qingHe = E.scoreName('李', ['清', '和']);
+const deHui = E.scoreName('李', ['德', '辉']);
+const zhiXuan = E.scoreName('李', ['子', '轩']);
+const wangWei = E.scoreName('李', ['王', '伟']);
+check(qingHe.dims.meaning > deHui.dims.meaning, '诗文意象字寓意分应高于普通泛化字');
+check(qingHe.dims.meaning > wangWei.dims.meaning, '人工释义完整且带意象的字寓意分应明显更高');
+check(zhiXuan.dims.unique < qingHe.dims.unique && zhiXuan.dims.unique > 0, '高频字应降低独特分但保留基本可评估性');
+check(wangWei.dims.unique > 70 && wangWei.dims.meaning < qingHe.dims.meaning, '常见度惩罚不应把独特性压到 70 以下，同时寓意分应区分普通字');
+const heFactor = qingHe.collision.factors.find((factor) => factor.key === 'builtin-avoid-和');
+check(heFactor && heFactor.delta === 0, '多音避雷字应保留提示但不直接扣分');
+const wangShu = E.scoreName('李', ['望', '舒']);
+check(wangShu.pair && wangShu.pair.tier === 'poetry' && wangShu.pair.score >= 76, '主包诗文搭配应参与评分并标注语源层级');
+const genSeedA = E.generateNames({ surname: '李', count: 12, seed: 1, minScore: 70 });
+const genSeedB = E.generateNames({ surname: '李', count: 12, seed: 2, minScore: 70 });
+check(genSeedA.names.length === 12 && genSeedB.names.length === 12, '默认两字起名应返回完整 12 个候选');
+check(genSeedA.names.some((item) => !D.goodGiven.includes(item.given) && item.score >= 88), '默认起名应能选中未列入 goodGiven 的高分诗意搭配');
+check(genSeedA.names.some((item) => item.chars.some((char) => char.extra)), '默认起名应使用诗意扩展字');
+check(genSeedA.names.some((item) => item.chars.every((char) => !char.extra)), '默认起名应保留常用字与扩展字的混合');
+const reversedA = new Set(genSeedA.names.map((item) => Array.from(item.given).sort().join('')));
+check(reversedA.size === genSeedA.names.length, '同一批结果不应出现字序颠倒的重复组合');
+const overlapAB = genSeedA.names.filter((item) => genSeedB.names.some((other) => other.full === item.full)).length;
+check(overlapAB <= 8, '不同种子生成结果重复过多，实际重叠 ' + overlapAB);
+const unionAB = new Set(genSeedA.names.map((item) => item.full).concat(genSeedB.names.map((item) => item.full)));
+check(unionAB.size >= 16, '不同种子应带来足够多新名字，实际并集 ' + unionAB.size);
+const genThree = E.generateNames({ surname: '李', length: 3, count: 8, seed: 2, minScore: 70 });
+check(genThree.names.length === 8 && genThree.names.some((item) => item.chars.some((char) => char.extra)), '三字起名应返回完整候选并混合扩展字');
+const threeShapes = new Set(genThree.names.map((item) => Array.from(item.given).sort().join('')));
+check(threeShapes.size === genThree.names.length, '三字结果不应包含同字异序的重复组合');
+
 /* 5. 全库扫描 */
 const scannedMust = E.scanTop({ surname: '李', must: '思', mustPosition: 'first', limit: 5, minScore: 70 });
 check(scannedMust.names.length > 0 && scannedMust.names.every((item) => item.given.charAt(0) === '思'), '扫库未执行辈分字首位约束');
 eq(scannedMust.scanned, scannedMust.total, '锁定首位时扫描数量应等于有效组合');
-eq(scannedMust.total, 499, '锁定首位后组合数计算错误');
+eq(scannedMust.total, E.getStats().poolChars - 1, '锁定首位后组合数计算错误');
 const scannedWide = E.scanTop({ surname: '李', must: '思', mustPosition: 'first', limit: 500, minScore: 40 });
 check(scannedWide.names.length > 100, '扫库 limit 应突破 100 上限，实际 ' + scannedWide.names.length);
 check(scannedWide.names.length <= 500, '扫库 limit 不应超过 500');
@@ -506,8 +546,8 @@ check(!E.validateCustomChar({ c: '龘' }).ok, '一、二级字表外的字应拒
 check(!E.validateCustomChar({ c: '栩', p: '###' }).ok, '非法拼音应拒绝');
 check(!E.validateCustomChar({ c: '栩', s: 99 }).ok, '非法笔画应回退或拒绝，不能破坏评分');
 const customChar = customValid.char;
-eq(E.getChars().length, 500, '未传自定义字时内置字库必须保持 500 字');
-eq(E.getChars([customChar]).length, 501, '传入自定义字时应并入字池');
+eq(E.getChars().length, E.getStats().poolChars, '未传自定义字时字池应等于内置常用字与扩展字之和');
+eq(E.getChars([customChar]).length, E.getStats().poolChars + 1, '传入自定义字时应并入字池');
 check(!E.filterChars({}).some((char) => char.c === '栩'), '未启用自定义字时过滤池不应包含自定义字');
 check(E.filterChars({ customChars: [customChar] }).some((char) => char.c === '栩' && char.custom), '启用自定义字时应并入过滤池');
 check(E.getChar('栩', [customChar]) && E.getChar('栩', [customChar]).custom, '带自定义字的单字查询应命中');
@@ -521,15 +561,15 @@ const plainScored = E.scoreName('李', ['栩', '栩'], { customChars: [plainCust
 check(plainScored.pair && plainScored.pair.tier === 'neutral' && plainScored.pair.score === 60, '无标签自定义字搭配应按中性处理');
 check(!plainScored.notes.some((note) => note.includes('搭配略显生硬')), '无标签自定义字不应被误判为意象冲突');
 const customGenerated = E.generateNames({ surname: '李', must: '栩', mustPosition: 'first', count: 5, seed: 41, minScore: 0, customChars: [customChar] });
-check(customGenerated.poolSize === 501, '启用自定义字后生成池应为 500+1');
+check(customGenerated.poolSize === E.getStats().poolChars + 1, '启用自定义字后生成池应为内置字池+1');
 check(customGenerated.names.length > 0 && customGenerated.names.every((item) => item.given.charAt(0) === '栩' && item.chars[0].custom), '自定义字应能参与生成');
 const customScanned = E.scanTop({ surname: '李', must: '栩', mustPosition: 'first', limit: 3, minScore: 0, customChars: [customChar] });
-eq(customScanned.total, 500, '自定义字锁定首位后组合数应为 500');
+eq(customScanned.total, E.getStats().poolChars, '自定义字锁定首位后组合数应等于内置字池大小');
 check(customScanned.names.length > 0 && customScanned.names.every((item) => item.full.charAt(1) === '栩'), '自定义字应能参与全库扫描');
 const customFiltered = E.filterChars({ customChars: [customChar], tags: ['草木'] });
 check(customFiltered.some((char) => char.c === '栩'), '自定义字应参与标签筛选');
 const customAgain = E.generateNames({ surname: '李', count: 20, seed: 41, minScore: 0 });
-check(customAgain.poolSize === 500 && !customAgain.names.some((item) => item.chars.some((char) => char.c === '栩')), '不传自定义字时生成逻辑不应被自定义字污染');
+check(customAgain.poolSize === E.getStats().poolChars && !customAgain.names.some((item) => item.chars.some((char) => char.c === '栩')), '不传自定义字时生成逻辑不应被自定义字污染');
 
 const fakeStore = (() => {
   const data = {};
@@ -559,7 +599,7 @@ const disabledCustom = C.setEnabled(importedAgain.state, false, fakeStore);
 check(disabledCustom.enabled === false && C.activeChars(disabledCustom).length === 0, '停用自定义字库后不参与运行');
 const removedCustom = C.removeChar(disabledCustom, '栩', fakeStore);
 check(removedCustom.removed && removedCustom.state.chars.length === 0, '自定义字库应可删除');
-check(E.getChars().length === 500 && D.chars.length === 500, '自定义字库不得改写内置 500 字数据');
+check(E.getChars().length === E.getStats().poolChars && D.chars.length === 500, '自定义字库不得改写内置 500 字数据与扩展字池');
 const structureList = E.getStructures();
 check(Array.isArray(structureList) && structureList.indexOf('上下') >= 0 && structureList.indexOf('左右') >= 0 && structureList.indexOf('独体') >= 0, '引擎应提供字形结构选项');
 const upChar = D.chars.find((char) => char.st === '上下');
@@ -785,8 +825,8 @@ check(Array.isArray(manifest.icons) && manifest.icons.length >= 4, 'manifest 图
 check(manifest.background_color === '#f4efe2', 'manifest 背景色应为宣纸色');
 check(rootHtml.includes("openGame('naming')"), '根页面缺少命名应用入口');
 check(rootHtml.includes('宝宝起名'), '根页面缺少命名应用文案');
-check(rootSw.includes('v122'), '根 Service Worker 版本应升级到 v122');
-check(localSw.includes("const CACHE = 'naming-v20'"), '缺少独立命名应用缓存版本');
+check(rootSw.includes('v124'), '根 Service Worker 版本应升级到 v124');
+check(localSw.includes("const CACHE = 'naming-v22'"), '缺少独立命名应用缓存版本');
 check(html.includes('id="tab-idiom"') && html.includes('id="panel-idiom"') && html.includes('id="idiomPatterns"'), 'index.html 缺少成语起名界面');
 check(html.includes('id="idiomAllowSupplement"') && html.includes('id="idiomResults"'), '成语界面缺少补充字开关或结果容器');
 check(html.includes('id="idiomSort"') && html.includes('value="sound"') && html.includes('value="meaning"') && html.includes('value="pattern"') && html.includes('value="random"'), '成语界面缺少排序选项');

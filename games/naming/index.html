@@ -24,7 +24,7 @@
       </div>
       <button class="ghost small" id="aboutBtn" type="button">方法与数据</button>
     </div>
-    <p class="lede">以《通用规范汉字表》为底，收 500 个适合入名的常用字：先看音韵与字形，再读人工整理的寓意与用法，最后查名人撞名与谐音风险。常见名为人工参考而非户籍统计，所有结果只作参考。</p>
+    <p class="lede">以《通用规范汉字表》为底，收 605 个适合入名的字（500 个常用字 + 105 个诗意扩展字）：先看音韵与字形，再读人工整理的寓意与用法，最后查名人撞名与谐音风险。常见名为人工参考而非户籍统计，所有结果只作参考。</p>
     <div class="stat-row" id="statRow" aria-label="字库统计"></div>
   </header>
 
@@ -58,6 +58,7 @@
             <span id="surnameNote" class="micro">支持单姓、复姓与父母双姓</span>
           </div>
           <datalist id="surnameList"></datalist>
+          <div id="surnameProfilePanel" class="surname-profile" hidden></div>
 
           <div class="grid2">
             <div>
@@ -149,8 +150,11 @@
               </div>
             </div>
             <div>
-              <label class="field-label" for="minScoreRange">最低展示分 <b id="minScoreVal">76</b></label>
-              <input id="minScoreRange" type="range" min="68" max="90" step="1" value="76">
+              <label class="field-label">展示分区间 <b id="scoreRangeVal">76–100</b></label>
+              <div class="range-pair">
+                <label class="range-inline">最低 <b id="minScoreVal">76</b><input id="minScoreRange" type="range" min="0" max="100" step="1" value="76" aria-label="最低展示分"></label>
+                <label class="range-inline">最高 <b id="maxScoreVal">100</b><input id="maxScoreRange" type="range" min="0" max="100" step="1" value="100" aria-label="最高展示分"></label>
+              </div>
             </div>
           </div>
 
@@ -427,11 +431,11 @@
           <p class="kicker">工具箱</p>
           <h2>字库与数据</h2>
         </div>
-        <span class="count" id="libraryCount">500 字</span>
+        <span class="count" id="libraryCount">605 字</span>
       </div>
       <div class="library-note" id="libraryNote"></div>
       <div class="filter-bar">
-        <input id="librarySearch" type="search" placeholder="在 500 个字里搜" autocomplete="off">
+        <input id="librarySearch" type="search" placeholder="在 605 个字里搜" autocomplete="off">
         <select id="libraryTag" aria-label="标签筛选">
           <option value="">全部标签</option>
         </select>
@@ -448,8 +452,8 @@
         <span class="count" id="customCount">0 个</span>
       </div>
       <div class="library-note" id="customNote">
-        <p>从内置《通用规范汉字表》一、二级字补充表（<b id="customLookupCount">6492</b> 字）里挑选尚未进入 500 字库的字，补充气质、结构、意境标签与释义后，即可并入生成、扫库与测名。</p>
-        <p class="micro">自定义字独立保存在本机，不修改内置 data.js，也不覆盖内置 500 字；可随时停用、删除或整体导入导出。关闭启用开关后，所有评分与生成逻辑回到原始内置字库。</p>
+        <p>从内置《通用规范汉字表》一、二级字补充表（<b id="customLookupCount">6492</b> 字）里挑选尚未进入内置字库的字，补充气质、结构、意境标签与释义后，即可并入生成、扫库与测名。</p>
+        <p class="micro">自定义字独立保存在本机，不修改内置 data.js，也不覆盖内置 605 字；可随时停用、删除或整体导入导出。关闭启用开关后，所有评分与生成逻辑回到原始内置字库。</p>
       </div>
       <label class="toggle custom-enabled"><input id="customEnabled" type="checkbox" checked> 启用自定义字库（生成、扫库、测名时并入）</label>
       <div class="workspace custom-workspace">
@@ -472,7 +476,7 @@
               <input id="customPinyin" type="text" maxlength="12" placeholder="如：xǔ" autocomplete="off">
             </div>
           </div>
-          <p class="micro" id="customLookupNote">输入后自动从一、二级字表补全读音与笔画；仅支持未进入 500 字库的字。</p>
+          <p class="micro" id="customLookupNote">输入后自动从一、二级字表补全读音与笔画；仅支持未进入内置字库的字。</p>
           <div class="grid2">
             <div>
               <label class="field-label" for="customTone">声调</label>

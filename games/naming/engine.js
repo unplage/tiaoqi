@@ -7,7 +7,117 @@
 
   var TONE_TEXT = { 1: '阴平', 2: '阳平', 3: '上声', 4: '去声' };
   var TONE_MARK = { 1: 'ˉ', 2: 'ˊ', 3: 'ˇ', 4: 'ˋ' };
-  var HOT = new Set(['梓', '涵', '轩', '萱', '怡', '诺', '一', '子', '浩', '宇', '欣', '雨', '诗', '梦', '琪', '悦', '佳', '嘉', '瑞', '泽', '博', '文', '昊', '睿', '彤', '妍', '依', '宸', '沐', '辰', '语', '桐', '然', '安', '宁', '可', '心', '乐', '童', '瑶', '艺', '思']);
+  var HOT = new Set(['梓', '涵', '轩', '萱', '怡', '诺', '一', '子', '浩', '宇', '欣', '雨', '诗', '梦', '琪', '悦', '佳', '嘉', '瑞', '泽', '博', '文', '昊', '睿', '彤', '妍', '依', '宸', '沐', '辰', '语', '桐', '然', '安', '宁', '可', '心', '乐', '童', '瑶', '艺', '思', '芷', '汐', '奕', '芮', '茗', '珞', '婉', '玥', '珩', '煜', '若', '柔']);
+  var EXTRA_DEFS = [
+    '疏|左右|n|4|山水,自然,文采|疏朗清逸，取疏淡开阔之意。',
+    '微|左右|n|4|温柔,文采,自然|细微见著，取温婉含蓄之意。',
+    '景|上下|n|5|山水,光明,希望|风物清嘉，取景行光明之意。',
+    '南|上下|n|4|山水,自然,希望|南风暖物，取向阳生长之意。',
+    '晚|左右|f|4|时光,温柔,自然|晚晴映照，取从容温婉之意。',
+    '渡|左右|n|4|山水,志向,自由|渡水行远，取从容进取之意。',
+    '梧|左右|n|5|草木,自然,文采|梧桐清雅，取高洁舒展之意。',
+    '荷|上下|f|5|草木,美好,纯真|荷风清露，取清雅纯净之意。',
+    '画|半包围|n|5|文采,美好,山水|画意诗情，取才思灵动之意。',
+    '棋|左右|n|4|文采,智慧|棋局从容，取沉静明理之意。',
+    '水|独体|n|3|山水,自然,温柔|上善若水，取澄澈包容之意。',
+    '石|半包围|n|3|山水,坚韧,自然|磐石清坚，取沉稳坚毅之意。',
+    '谷|上下|n|4|山水,自然,包容|空谷幽兰，取虚怀包容之意。',
+    '雾|上下|n|4|山水,温柔,自然|山雾轻笼，取朦胧含蓄之意。',
+    '霜|上下|f|4|自然,坚韧,纯真|霜华清冽，取坚韧纯净之意。',
+    '夕|独体|f|3|时光,温柔,自然|夕照柔和，取从容温婉之意。',
+    '暮|上下|f|4|时光,山水,自然|暮色悠然，取沉静温润之意。',
+    '夜|上下|n|4|时光,星辰,自然|夜色澄明，取宁静深远之意。',
+    '浦|左右|n|4|山水,自然|浦溆含烟，取清远灵动之意。',
+    '桥|左右|n|5|山水,志向,美好|长桥卧波，取通达开阔之意。',
+    '烟|左右|f|4|山水,自然,温柔|烟雨空蒙，取清柔灵动之意。',
+    '檐|左右|n|4|山水,时光,自然|飞檐映月，取娴雅安定之意。',
+    '窗|上下|n|3|时光,自然,文采|窗含远岫，取明净开阔之意。',
+    '灯|左右|n|4|光明,希望,时光|灯火可亲，取温暖希望之意。',
+    '烛|左右|n|4|光明,希望,时光|烛照幽微，取明澈坚定之意。',
+    '苔|上下|n|3|草木,山水,自然|苔痕上阶，取幽静生机之意。',
+    '影|左右|n|4|山水,温柔,时光|疏影横斜，取含蓄灵动之意。',
+    '归|左右|n|4|安宁,自由,自然|归真返璞，取安宁自在之意。',
+    '深|左右|n|4|山水,智慧,包容|深水静流，取沉静包容之意。',
+    '幽|半包围|n|4|山水,安宁,文采|幽兰空谷，取清静雅致之意。',
+    '闲|半包围|n|4|安宁,自由,时光|闲云野鹤，取从容自在之意。',
+    '淡|左右|n|4|安宁,纯真,山水|淡泊明志，取清和宁静之意。',
+    '泊|左右|n|4|安宁,山水,自由|泊舟烟渚，取安定自在之意。',
+    '空|上下|n|4|包容,智慧,山水|空明澄澈，取虚怀明理之意。',
+    '致|左右|n|4|志向,文采,美好|格物致远，取专注从容之意。',
+    '草|上下|n|4|草木,自然|草色新雨，取自然生机之意。',
+    '木|独体|n|3|草木,自然|嘉木成荫，取质朴生长之意。',
+    '叶|左右|f|4|草木,自然,美好|叶叶清风，取清新柔美之意。',
+    '枝|左右|f|3|草木,自然|琼枝玉树，取灵动清雅之意。',
+    '塘|左右|n|3|山水,自然|荷塘清浅，取宁静明净之意。',
+    '轻|左右|f|4|温柔,自由,美好|云淡风轻，取轻盈自在之意。',
+    '细|左右|f|4|温柔,自然,时光|和风细雨，取细腻温润之意。',
+    '照|上下|n|4|光明,希望,山水|清光照影，取明亮温暖之意。',
+    '沧|左右|n|4|山水,包容,时光|沧海辽阔，取开阔深远之意。',
+    '桑|上下|n|4|草木,时光,自然|桑梓田园，取质朴长久之意。',
+    '田|独体|n|4|自然,安宁,草木|田园清旷，取质朴安然之意。',
+    '乡|独体|n|4|自然,安宁,希望|乡土清宁，取温暖归属之意。',
+    '城|左右|n|4|山水,志向,坚韧|城阙山河，取开阔坚定之意。',
+    '友|半包围|n|4|美好,包容,快乐|友直友谅，取真诚和乐之意。',
+    '朋|左右|n|4|美好,快乐,包容|朋辈相携，取开朗和睦之意。',
+    '高|上下|n|4|志向,光明,坚韧|高远明净，取志向开阔之意。',
+    '锦|左右|f|5|美好,文采,光明|锦绣华年，取明丽丰盈之意。',
+    '华|上下|n|5|美好,文采,光明|华采照人，取丰美明澈之意。',
+    '绮|左右|f|5|美好,文采,温柔|绮霞清映，取明丽柔美之意。',
+    '绯|左右|f|4|美好,温柔,文采|绯烟轻染，取温柔明丽之意。',
+    '霓|上下|f|5|星辰,山水,美好|霓光映月，取瑰丽清朗之意。',
+    '霁|上下|n|5|山水,光明,希望|雪霁天青，取明朗开阔之意。',
+    '霖|上下|n|5|山水,福泽,自然|甘霖润物，取温润泽远之意。',
+    '霏|上下|f|4|山水,温柔,自然|烟霏云敛，取轻柔朦胧之意。',
+    '雯|上下|f|5|星辰,文采,美好|云章成雯，取文采清丽之意。',
+    '峦|上下|n|4|山水,坚韧|层峦叠翠，取开阔沉稳之意。',
+    '岫|左右|n|4|山水,自然,安宁|云岫出山，取清远幽静之意。',
+    '杉|左右|n|4|草木,自然|杉风清朗，取挺拔自然之意。',
+    '柳|左右|f|4|草木,温柔,自然|柳色依依，取温柔灵动之意。',
+    '槐|左右|n|4|草木,自然,坚韧|槐荫清夏，取安然坚韧之意。',
+    '芙|上下|f|5|草木,美好,温柔|清水芙蓉，取天然明净之意。',
+    '蕖|上下|f|4|草木,美好,纯真|荷蕖清影，取清雅纯真之意。',
+    '菱|上下|f|4|草木,山水,纯真|菱歌清越，取灵动纯净之意。',
+    '萍|上下|f|4|草木,山水,自然|萍水清圆，取从容自在之意。',
+    '薇|上下|f|5|草木,美好,坚韧|紫薇映日，取温柔坚韧之意。',
+    '蕾|上下|f|4|草木,希望,美好|含苞待放，取希望生机之意。',
+    '桃|左右|f|4|草木,美好,纯真|桃夭春色，取明媚纯真之意。',
+    '杏|上下|f|3|草木,美好,纯真|杏雨江南，取清甜温润之意。',
+    '梨|上下|f|4|草木,纯真,美好|梨花如雪，取清雅纯净之意。',
+    '橘|左右|n|4|草木,美好,光明|橘绿橙黄，取明朗丰盈之意。',
+    '橙|左右|n|4|草木,光明,美好|橙霞暖照，取明亮温暖之意。',
+    '柚|左右|n|4|草木,自然,美好|柚香清远，取自然清甜之意。',
+    '稻|左右|n|4|草木,自然,福泽|稻浪千重，取丰实安稳之意。',
+    '麦|上下|n|4|草木,自然,希望|麦浪青青，取生长希望之意。',
+    '涟|左右|f|4|山水,温柔,美好|清涟微漾，取温柔灵动之意。',
+    '漪|左右|f|4|山水,温柔,文采|涟漪成纹，取含蓄灵动之意。',
+    '根|左右|n|4|草木,坚韧,自然|根深叶茂，取踏实坚韧之意。',
+    '芬|上下|f|4|草木,美好,温柔|芬芳清远，取温柔美好之意。',
+    '馥|左右|f|4|草木,美好,文采|馥郁清芬，取丰美文雅之意。',
+    '笔|上下|n|3|文采,志向,智慧|笔落清风，取才思敏捷之意。',
+    '卷|上下|n|4|文采,时光,智慧|开卷有益，取好学明理之意。',
+    '笺|上下|f|4|文采,美好,时光|彩笺尺素，取细腻文雅之意。',
+    '赋|左右|n|4|文采,志向,智慧|登高赋诗，取才情开阔之意。',
+    '词|左右|n|4|文采,声音,温柔|清词丽句，取文雅细腻之意。',
+    '曲|独体|n|3|声音,文采,温柔|曲水流觞，取雅致和畅之意。',
+    '适|半包围|n|4|安宁,自由,包容|安适自在，取从容豁达之意。',
+    '识|左右|n|4|智慧,文采|见多识广，取明达通透之意。',
+    '采|上下|n|4|文采,美好,自由|采菊东篱，取自然闲适之意。',
+    '璐|左右|f|5|美玉,美好,品德|美玉流光，取温润明洁之意。',
+    '钰|左右|f|5|美玉,美好,品德|珍钰含辉，取珍贵坚定之意。',
+    '铮|左右|m|4|坚韧,声音,光明|铁骨铮铮，取刚正清亮之意。',
+    '铎|左右|m|4|声音,品德,志向|木铎金声，取明理担当之意。',
+    '铃|左右|f|4|声音,美好,快乐|清铃摇风，取清脆灵动之意。',
+    '愉|左右|n|4|快乐,安宁,温柔|和愉安适，取舒朗喜乐之意。',
+    '辞|左右|n|5|文采,智慧,志向|辞章清雅，取文思与风骨兼备之意。',
+    '听|左右|n|4|声音,山水,安宁|听泉松风，取静心体察之意。',
+    '观|左右|n|4|山水,智慧,包容|观澜知远，取开阔明理之意。',
+    '流|左右|n|4|山水,自由,时光|清流不息，取灵动悠远之意。',
+    '白|独体|n|4|纯真,光明,山水|月白风清，取纯净明朗之意。',
+    '和|左右|n|5|山水,安宁,包容|和风清穆，取温润平和之意。'
+  ];
+  var LIT_CHARS = '清风月明星辰云雪山川江湖海溪泉林森桐楠松竹梅兰莲芷秋春夏冬晨旭阳晴诗书琴韵墨砚楚黎韶蕴瑾瑞玉琼淑雅逸悠然静恬初素真若望希梦远知思哲睿语婉娴妍悦欣灵淇澜岚菡萱泓疏微景南晚渡梧荷画桥烟檐灯烛苔影归深幽闲淡泊空致草叶轻细照沧桑乡锦华绮绯霓霁霖霏雯峦岫柳芙蕖菱萍薇蕾桃梨涟漪芬馥笔卷笺赋词曲采璐钰铃愉辞听观流白和霜雾夕暮夜浦';
+  var PLAIN_CHARS = '德信志康泰永吉庆君良幸贤昌凯勇辉彬斌祥磊坚崇诚善平国建军强伟荣富贵福顺兴隆盛才财运发达旺鑫';
+  var BUILTIN_AVOID_MULTI = '行乐重长朝和柏澄蔚遂';
   var DIM_LABEL = { sound: '音韵', shape: '字形', meaning: '寓意', unique: '独特' };
   var INITIAL_PLACE = {
     b: '唇音', p: '唇音', m: '唇音', f: '唇音',
@@ -54,6 +164,10 @@
 
   var DATA = null;
   var CHAR_MAP = null;
+  var EXTRA_CHARS = [];
+  var POOL_CHARS = [];
+  var LIT_SET = null;
+  var PLAIN_SET = null;
   var LOOKUP_MAP = null;
   var SURNAME_MAP = null;
   var FAMOUS_SET = null;
@@ -227,6 +341,37 @@
   }
 
 
+  function pairMatrixValue(a, b, positive, avoidLevel) {
+    if (avoidLevel) return avoidLevel;
+    var hot = (HOT.has(a.c) ? 1 : 0) + (HOT.has(b.c) ? 1 : 0);
+    var plain = (PLAIN_SET && PLAIN_SET.has(a.c) ? 1 : 0) + (PLAIN_SET && PLAIN_SET.has(b.c) ? 1 : 0);
+    if (positive) return clamp(88 - hot * 7 - plain * 2, 70, 88);
+    if (positive === false) return 54;
+    var ta = a.tags || [];
+    var tb = b.tags || [];
+    if (!ta.length || !tb.length) return 60;
+    var la = ta.length;
+    var lb = tb.length;
+    var shared = 0;
+    for (var i = 0; i < ta.length; i += 1) {
+      if (tb.indexOf(ta[i]) >= 0) shared += 1;
+    }
+    var value;
+    if (shared >= 2) value = 70;
+    else if (shared === 1) value = 66;
+    else {
+      var ca = tagClusters(ta);
+      var cb = tagClusters(tb);
+      var compatible = false;
+      ca.forEach(function (cluster) { if (cb.has(cluster)) compatible = true; });
+      value = compatible ? 63 : 58;
+      if (LIT_SET && LIT_SET.has(a.c) && LIT_SET.has(b.c)) value += 5;
+    }
+    if (shared >= 1 && LIT_SET && LIT_SET.has(a.c) && LIT_SET.has(b.c)) value += 7;
+    if (shared && shared === la && shared === lb) value -= 4;
+    return clamp(Math.round(value), 0, 88);
+  }
+
   function ensurePairData() {
     if (PAIR_READY) return;
     ensure();
@@ -249,9 +394,10 @@
       });
     });
     PAIR_INDEX = new Map();
-    var count = DATA.chars.length;
+    var pool = POOL_CHARS;
+    var count = pool.length;
     for (var i = 0; i < count; i += 1) {
-      PAIR_INDEX.set(DATA.chars[i].c, i);
+      PAIR_INDEX.set(pool[i].c, i);
     }
     PAIR_MATRIX = new Int16Array(count * count);
     PAIR_MATRIX.fill(-1);
@@ -262,8 +408,12 @@
     var tagMask = new Int32Array(count);
     var tagCount = new Uint16Array(count);
     var clusterMask = new Int32Array(count);
+    var litFlags = new Uint8Array(count);
+    var hotFlags = new Uint8Array(count);
+    var plainFlags = new Uint8Array(count);
     for (var ci = 0; ci < count; ci += 1) {
-      var tags = DATA.chars[ci].tags || [];
+      var item = pool[ci];
+      var tags = item.tags || [];
       var mask = 0;
       for (var tj = 0; tj < tags.length; tj += 1) {
         var bit = tagBits.get(tags[tj]);
@@ -280,15 +430,18 @@
       }
       tagMask[ci] = mask;
       tagCount[ci] = tags.length;
+      litFlags[ci] = LIT_SET && LIT_SET.has(item.c) ? 1 : 0;
+      hotFlags[ci] = HOT.has(item.c) ? 1 : 0;
+      plainFlags[ci] = PLAIN_SET && PLAIN_SET.has(item.c) ? 1 : 0;
     }
 
-    var positiveCodes = new Set();
+    var positiveCodes = new Map();
     (DATA.goodGiven || []).forEach(function (name) {
       var chars = Array.from(String(name || ''));
       if (chars.length !== 2) return;
       var ai = PAIR_INDEX.get(chars[0]);
       var bi = PAIR_INDEX.get(chars[1]);
-      if (ai !== undefined && bi !== undefined) positiveCodes.add(ai * count + bi);
+      if (ai !== undefined && bi !== undefined) positiveCodes.set(ai * count + bi, 1);
     });
     var avoidCodes = new Map();
     (DATA.badGiven || []).forEach(function (item) {
@@ -312,10 +465,13 @@
         var avoidValue = avoidCodes.get(code);
         var value;
         if (avoidValue !== undefined) value = avoidValue;
-        else if (positiveCodes.has(code)) value = 90;
-        else if (positiveCodes.has(bi * count + ai)) value = 54;
-        else if (!la || !tagCount[bi]) value = 60;
-        else {
+        else if (positiveCodes.has(code)) {
+          value = clamp(88 - (hotFlags[ai] + hotFlags[bi]) * 7 - (plainFlags[ai] + plainFlags[bi]) * 2, 70, 88);
+        } else if (positiveCodes.has(bi * count + ai)) {
+          value = 54;
+        } else if (!la || !tagCount[bi]) {
+          value = 60;
+        } else {
           var sharedMask = ta & tagMask[bi];
           var shared = 0;
           var tempMask = sharedMask;
@@ -323,11 +479,17 @@
             shared += 1;
             tempMask &= tempMask - 1;
           }
-          if (shared >= 2) value = 68;
-          else if (shared === 1) value = 64;
-          else if (ca & clusterMask[bi]) value = 61;
+          if (shared >= 2) value = 70;
+          else if (shared === 1) value = 66;
+          else if (ca & clusterMask[bi]) value = 63;
           else value = 58;
+          if (litFlags[ai] && litFlags[bi]) {
+            if (shared >= 1) value += 7;
+            else if (value === 63) value += 5;
+            else value += 5;
+          }
           if (shared && shared === la && shared === tagCount[bi]) value -= 4;
+          value = clamp(Math.round(value), 0, 88);
         }
         PAIR_MATRIX[code] = value;
       }
@@ -337,31 +499,13 @@
 
   function pairScoreOnly(a, b) {
     if (!a || !b) return 60;
+    ensurePairData();
     var key = a.c + b.c;
     var avoid = PAIR_AVOID.get(key);
     if (avoid) return avoid.level === 'bad' ? 18 : 54;
-    if (PAIR_POSITIVE.has(key)) return 90;
-    if (idiomEntryForPairKey(key)) return 74;
+    if (PAIR_POSITIVE.has(key)) return pairMatrixValue(a, b, true, 0);
     if (PAIR_POSITIVE.has(b.c + a.c)) return 54;
-    var ta = a.tags || [];
-    var tb = b.tags || [];
-    if (!ta.length || !tb.length) return 60;
-    var shared = 0;
-    for (var i = 0; i < ta.length; i += 1) {
-      if (tb.indexOf(ta[i]) >= 0) shared += 1;
-    }
-    var score = 60;
-    if (shared >= 2) score += 8;
-    else if (shared === 1) score += 4;
-    else {
-      var ca = tagClusters(ta);
-      var cb = tagClusters(tb);
-      var compatible = false;
-      ca.forEach(function (cluster) { if (cb.has(cluster)) compatible = true; });
-      score += compatible ? 1 : -2;
-    }
-    if (shared && shared === ta.length && shared === tb.length) score -= 4;
-    return clamp(Math.round(score), 0, 100);
+    return pairMatrixValue(a, b, null, 0);
   }
 
   function normalizeIdiomPatterns(rawPatterns) {
@@ -1313,7 +1457,8 @@
     avoid: '不宜搭配',
     mixed: '搭配可用',
     single: '单字',
-    idiom: '成语化用'
+    idiom: '成语化用',
+    poetry: '诗文出处'
   };
 
   function pairDetail(a, b) {
@@ -1322,6 +1467,7 @@
     var avoid = PAIR_AVOID.get(key);
     var classic = PAIR_POSITIVE.has(key);
     var idiom = idiomEntryForPairKey(key);
+    var poem = !classic && !idiom ? poetryEntryForPairKey(key) : null;
     var reverseOnly = !classic && PAIR_POSITIVE.has(reverseKey);
     var score = pairScoreFor(a, b);
     var tier = 'neutral';
@@ -1342,6 +1488,10 @@
       tier = 'idiom';
       notes.push('可化用成语“' + idiom.idiom.w + '”：' + idiom.idiom.e + '（取“' + idiom.patternLabel + '”，请结合原意判断是否适合取名。）');
       flags.push({ level: 'good', text: '可化用：' + idiom.idiom.w });
+    } else if (poem) {
+      tier = 'poetry';
+      notes.push('可化用诗文“' + poem.pair + '”，仅作语源与意象参考，请结合全名判断。');
+      flags.push({ level: 'good', text: '可化用诗文：' + poem.pair });
     } else if (reverseOnly) {
       tier = 'reversed';
       notes.push('「' + key + '」与常见搭配方向相反，语感需结合整体确认。');
@@ -1398,13 +1548,16 @@
     if (!a || !b) return 60;
     var score;
     if (PAIR_INDEX && PAIR_INDEX.has(a.c) && PAIR_INDEX.has(b.c)) {
-      var count = DATA.chars.length;
+      var count = POOL_CHARS.length;
       score = PAIR_MATRIX[PAIR_INDEX.get(a.c) * count + PAIR_INDEX.get(b.c)];
     } else {
       score = pairScoreOnly(a, b);
     }
     var key = a.c + b.c;
-    if (!PAIR_AVOID.has(key) && idiomEntryForPairKey(key) && score < 74) score = 74;
+    if (!PAIR_AVOID.has(key)) {
+      if (idiomEntryForPairKey(key) && score < 84) score = 84;
+      if (poetryEntryForPairKey(key) && score < 76) score = 76;
+    }
     return score;
   }
 
@@ -1437,6 +1590,7 @@
     else if (details.some(function (item) { return item.tier === 'caution'; })) tier = 'caution';
     else if (details.some(function (item) { return item.tier === 'reversed'; })) tier = 'reversed';
     else if (details.every(function (item) { return item.tier === 'idiom'; })) tier = 'idiom';
+    else if (details.every(function (item) { return item.tier === 'poetry'; })) tier = 'poetry';
     else if (details.every(function (item) { return item.tier === 'neutral'; })) tier = 'neutral';
     else if (details.every(function (item) { return item.tier === 'cohesive'; })) tier = 'cohesive';
     return {
@@ -1486,10 +1640,10 @@
     }
     var c = chars[0];
     if (CHAR_MAP.has(c)) {
-      return { ok: false, error: '「' + c + '」已在内置 500 字库中，无需重复添加。' };
+      return { ok: false, error: '「' + c + '」已在内置字库中，无需重复添加。' };
     }
     if (!LOOKUP_MAP.has(c)) {
-      return { ok: false, error: '仅支持《通用规范汉字表》一、二级字中未进入 500 字库的字。' };
+      return { ok: false, error: '仅支持《通用规范汉字表》一、二级字中未进入内置字库的字。' };
     }
     var base = LOOKUP_MAP.get(c);
     var rawP = raw.p !== undefined && raw.p !== null && String(raw.p).trim() !== '' ? raw.p : raw.pinyin;
@@ -1589,18 +1743,75 @@
     return null;
   }
 
+  function buildExtraChars() {
+    var baseSet = new Set(DATA.chars.map(function (item) { return item.c; }));
+    var validTags = new Set(TAGS);
+    var list = [];
+    EXTRA_DEFS.forEach(function (line) {
+      var parts = String(line).split('|');
+      var c = parts[0];
+      if (!c || baseSet.has(c)) return;
+      var raw = LOOKUP_MAP.get(c);
+      if (!raw) return;
+      var st = STRUCTURES.indexOf(parts[1]) >= 0 ? parts[1] : '未知';
+      var g = ['n', 'm', 'f'].indexOf(parts[2]) >= 0 ? parts[2] : 'n';
+      var sc = clamp(parseInt(parts[3], 10) || 3, 1, 5);
+      var tags = String(parts[4] || '').split(',').filter(function (tag, index, arr) {
+        return validTags.has(tag) && arr.indexOf(tag) === index;
+      });
+      var meaning = String(parts[5] || '').trim();
+      if (meaning.length < 6) meaning = '意象清雅，取自然和畅之意。';
+      var usage = '取名时可与' + (tags.slice(0, 2).join('、') || '相关意象') + '类字搭配，注意与姓氏的声调错落。';
+      list.push(enrichChar({
+        c: c,
+        p: raw.p,
+        py: raw.py,
+        t: raw.t,
+        s: raw.s,
+        st: st,
+        g: g,
+        tags: tags,
+        sc: sc,
+        m: meaning,
+        u: usage,
+        wx: raw.wx,
+        rad: raw.rad,
+        trad: raw.trad,
+        lv: raw.lv,
+        readings: Array.isArray(raw.readings) && raw.readings.length ? raw.readings.slice() : [{ p: raw.p, py: raw.py, t: raw.t }],
+        multi: !!raw.multi,
+        unknown: false,
+        supplement: false,
+        extra: true,
+        lit: LIT_CHARS.indexOf(c) >= 0
+      }));
+    });
+    return list;
+  }
+
   function ensure() {
     if (DATA) return DATA;
     DATA = root.NAMING_DATA || (root.window && root.window.NAMING_DATA);
     if (!DATA) throw new Error('缺少 NAMING_DATA，请先加载 data.js');
+    TAGS = (DATA.tags && DATA.tags.length) ? DATA.tags.slice() : TAG_FALLBACK.slice();
     CHAR_MAP = new Map();
+    POOL_CHARS = [];
     DATA.chars.forEach(function (char) {
-      CHAR_MAP.set(char.c, enrichChar(char));
+      var item = enrichChar(char);
+      CHAR_MAP.set(char.c, item);
+      POOL_CHARS.push(item);
     });
     LOOKUP_MAP = new Map();
     Object.keys(DATA.lookup || {}).forEach(function (char) {
       LOOKUP_MAP.set(char, enrichChar(DATA.lookup[char]));
     });
+    EXTRA_CHARS = buildExtraChars();
+    EXTRA_CHARS.forEach(function (char) {
+      CHAR_MAP.set(char.c, char);
+      POOL_CHARS.push(char);
+    });
+    LIT_SET = new Set(Array.from(LIT_CHARS));
+    PLAIN_SET = new Set(Array.from(PLAIN_CHARS));
     SURNAME_MAP = new Map();
     DATA.surnames.forEach(function (surname) {
       SURNAME_MAP.set(surname.n, Object.assign({}, surname, {
@@ -1620,7 +1831,6 @@
     POSITIVE_HOMOPHONE_BY_LEN = POSITIVE_HOMOPHONES.slice().sort(function (a, b) { return b.py.length - a.py.length; });
     POSITIVE_HOMOPHONE_MAP = new Map(POSITIVE_HOMOPHONES.map(function (item) { return [item.py, item]; }));
     BUILTIN_AVOID = new Map((DATA.avoid || []).map(function (item) { return [item.c, item]; }));
-    TAGS = (DATA.tags && DATA.tags.length) ? DATA.tags.slice() : TAG_FALLBACK.slice();
     GOOD_GIVEN = new Set(DATA.goodGiven || []);
     GOOD_PAIRS = (DATA.goodGiven || []).filter(function (name) {
       return Array.from(name).length === 2;
@@ -1723,9 +1933,14 @@
     });
   }
 
+  function getExtraChars() {
+    ensure();
+    return EXTRA_CHARS.slice();
+  }
+
   function getChars(customChars) {
     ensure();
-    var list = DATA.chars.map(function (item) { return CHAR_MAP.get(item.c); });
+    var list = POOL_CHARS.slice();
     if (customChars && customChars.length) {
       normalizeCustomChars(customChars).forEach(function (char) { list.push(char); });
     }
@@ -1800,7 +2015,11 @@
 
   function getStats() {
     ensure();
-    return Object.assign({}, DATA.stats, { tags: TAGS.length });
+    return Object.assign({}, DATA.stats, {
+      tags: TAGS.length,
+      extraChars: EXTRA_CHARS.length,
+      poolChars: POOL_CHARS.length
+    });
   }
 
   function joinSurnames(first, second) {
@@ -2001,7 +2220,7 @@
     return SURNAME_PROFILE_MAP.get(surname.n) || null;
   }
 
-  function profileWordHit(surname, chars, words) {
+  function profileWordHit(surname, chars, words, allowToneNear) {
     if (!words || !words.length) return null;
     var seq = surnameSyllables(surname).map(function (item) {
       return { py: item.py, t: item.t };
@@ -2014,12 +2233,16 @@
       if (!word.py || !tones.length || seq.length < tones.length) continue;
       var joined = '';
       var matched = true;
+      var mismatches = 0;
       for (var i = 0; i < tones.length; i += 1) {
         if (!seq[i].py || !seq[i].t) { matched = false; break; }
         joined += seq[i].py;
-        if (seq[i].t !== tones[i]) { matched = false; break; }
+        if (seq[i].t !== tones[i]) {
+          if (!allowToneNear) { matched = false; break; }
+          mismatches += 1;
+        }
       }
-      if (matched && joined === word.py) return word;
+      if (matched && joined === word.py && (!allowToneNear || (mismatches > 0 && mismatches <= 1))) return word;
     }
     return null;
   }
@@ -2187,6 +2410,7 @@
     var profileBad = profile ? profileWordHit(surname, chars, profile.badWords) : null;
     var profileCaution = profile ? profileWordHit(surname, chars, profile.cautionWords) : null;
     var homophone = profileBad || homophoneHitName(surname, chars);
+    var profileNear = (profile && !homophone && !profileCaution) ? profileWordHit(surname, chars, profile.nearWords, true) : null;
     var positive = phraseHitName(surname, chars, POSITIVE_HOMOPHONE_MAP);
     if (positive && homophone) positive = null;
     if (positive && Array.from(positive.text).every(function (ch) { return full.indexOf(ch) >= 0; })) positive = null;
@@ -2205,14 +2429,17 @@
     if (common.fullHit) add(0, 'warn', 'common-full', '命中常见全名人工参考表；仅作常见度提示，不计入分数。');
     else if (common.topSurname && common.givenHit) add(0, 'warn', 'common-surname-given', '常见姓氏与常见名参考叠加；仅作常见度提示，非统计。');
     else if (common.givenHit) add(0, 'warn', 'common-given', '名字本身在常见名参考表中较常见；仅作常见度提示，不计入分数。');
-    if (hotCount >= 2) add(-18, 'warn', 'hot-two', '两字均为高频起名用字');
-    else if (hotCount === 1) add(-6, 'warn', 'hot-one', '含一个高频起名用字');
+    if (common.givenHit) add(-6, 'info', 'common-penalty', '常见名参考命中，按常见度适度扣分（非统计）。');
+    if (hotCount >= 2) add(-24, 'warn', 'hot-two', '两字均为高频起名用字');
+    else if (hotCount === 1) add(-9, 'warn', 'hot-one', '含一个高频起名用字');
     if (chars.length >= 2 && chars[0].c === chars[chars.length - 1].c) add(-12, 'warn', 'repeat', '含叠字，重名概率相对较高');
     if (homophone) add(-26, 'bad', 'homophone', '谐音提醒：' + homophone.text + '（' + homophone.note + '）');
     if (profileCaution && !homophone) add(0, 'warn', 'surname-word-caution', '姓氏同音词提示：' + profileCaution.text + '（' + profileCaution.note + '）');
+    if (profileNear) add(0, 'warn', 'surname-near-word', '姓氏近音提醒：' + profileNear.text + '（' + profileNear.note + '）');
     if (positive) add(0, 'good', 'positive-homophone', '正面谐音：' + positive.text + '（' + positive.note + '）');
     builtin.forEach(function (item) {
-      add(-4, 'warn', 'builtin-avoid-' + item.c, '内置避雷：' + item.c + '（' + item.reason + '，' + item.note + '）');
+      var multiDelta = BUILTIN_AVOID_MULTI.indexOf(item.c) >= 0 ? 0 : -6;
+      add(multiDelta, 'warn', 'builtin-avoid-' + item.c, '内置避雷：' + item.c + '（' + item.reason + '，' + item.note + '）');
     });
     avoidCheck.flags.forEach(function (flag) {
       add(flag.level === 'bad' ? -92 : -10, flag.level, 'user-avoid', flag.text);
@@ -2237,6 +2464,7 @@
       surnameProfile: profile,
       profileBadWord: profileBad,
       profileCautionWord: profileCaution,
+      profileNearWord: profileNear,
       common: common,
       hotCount: hotCount,
       builtinAvoid: builtin,
@@ -2496,23 +2724,30 @@
     var scValues = curated.map(function (char) { return typeof char.sc === 'number' ? char.sc : 3; });
     var avg = scValues.reduce(function (total, value) { return total + value; }, 0) / Math.max(1, scValues.length);
     var minSc = scValues.length ? Math.min.apply(Math, scValues) : 3;
-    var quality = avg * 0.6 + minSc * 0.4;
-    var score = 50 + (quality - 3) * 16 - supplementCount * 9;
-
+    var score = 54 + (avg - 3) * 14 + (minSc - 3) * 2 - supplementCount * 9;
+    var litCount = curated.filter(function (char) { return LIT_SET && LIT_SET.has(char.c); }).length;
+    var plainCount = curated.filter(function (char) { return PLAIN_SET && PLAIN_SET.has(char.c); }).length;
+    if (litCount && !supplementCount) {
+      score += Math.min(4, litCount * 2);
+      notes.push('用字带诗文意象，寓意表达更显含蓄。');
+    }
+    if (plainCount) {
+      score -= Math.min(6, plainCount * 3);
+      notes.push('含较常见的泛化用字，寓意表达略直白。');
+    }
     var gender = options && options.gender;
     if (gender === 'm' || gender === 'f') {
       var opposite = gender === 'm' ? 'f' : 'm';
       var match = curated.filter(function (char) { return char.g === gender; }).length;
       var mismatch = curated.filter(function (char) { return char.g === opposite; }).length;
-      score += match * 7 - mismatch * 7;
+      score += Math.min(5, match * 2) - Math.min(5, mismatch * 2);
       if (match === curated.length && match > 0) {
-        score += 4;
+        score += 2;
         notes.push(gender === 'm' ? '用字气质偏刚朗。' : '用字气质偏温婉。');
       } else if (mismatch > 0) {
         notes.push('含与所选气质偏好不同的字，可结合整体搭配判断。');
       }
     }
-
     if (curated.some(function (char) { return (char.sc || 3) <= 2; })) {
       score -= 6;
       notes.push('含寓意偏弱的字。');
@@ -2853,9 +3088,13 @@
     if (!curatedCount) return 58;
     var sum = 0;
     var minSc = 999;
+    var litCount = 0;
+    var plainCount = 0;
     var match = 0;
     var mismatch = 0;
     var hasLowSc = false;
+    var target = options && options.gender;
+    var opposite = target === 'm' ? 'f' : target === 'f' ? 'm' : '';
     for (var j = 0; j < chars.length; j += 1) {
       var char = chars[j];
       if (char.unknown || char.supplement) continue;
@@ -2863,20 +3102,19 @@
       sum += sc;
       if (sc < minSc) minSc = sc;
       if (sc <= 2) hasLowSc = true;
-      var gender = options && options.gender;
-      if (gender === 'm' || gender === 'f') {
-        if (char.g === gender) match += 1;
-        else if (char.g !== 'n') mismatch += 1;
-      }
+      if (LIT_SET && LIT_SET.has(char.c)) litCount += 1;
+      if (PLAIN_SET && PLAIN_SET.has(char.c)) plainCount += 1;
+      if (opposite && char.g === target) match += 1;
+      else if (opposite && char.g === opposite) mismatch += 1;
     }
     if (minSc === 999) minSc = 3;
     var avg = sum / curatedCount;
-    var quality = avg * 0.6 + minSc * 0.4;
-    var score = 50 + (quality - 3) * 16;
-    var target = options && options.gender;
-    if (target === 'm' || target === 'f') {
-      score += match * 7 - mismatch * 7;
-      if (match === curatedCount && match > 0) score += 4;
+    var score = 54 + (avg - 3) * 14 + (minSc - 3) * 2;
+    if (!supplementCount) score += Math.min(4, litCount * 2);
+    score -= Math.min(6, plainCount * 3);
+    if (opposite) {
+      score += Math.min(5, match * 2) - Math.min(5, mismatch * 2);
+      if (match === curatedCount && match > 0) score += 2;
     }
     if (hasLowSc) score -= 6;
     score -= supplementCount * 9;
@@ -2917,22 +3155,23 @@
     var famous = FAMOUS_MAP.has(full);
     var common = commonHit(name, given);
     var hotCount = 0;
-    var builtinCount = 0;
+    var builtinDelta = 0;
     var unknownCount = 0;
     for (var c = 0; c < chars.length; c += 1) {
       if (HOT.has(chars[c].c)) hotCount += 1;
-      if (BUILTIN_AVOID.has(chars[c].c)) builtinCount += 1;
+      if (BUILTIN_AVOID.has(chars[c].c)) builtinDelta += BUILTIN_AVOID_MULTI.indexOf(chars[c].c) >= 0 ? 0 : -6;
       if (chars[c].unknown) unknownCount += 1;
     }
     var profile = surnameProfileOf(surname);
     var profileBad = profile ? profileWordHit(surname, chars, profile.badWords) : null;
     var homophone = profileBad || homophoneHitName(surname, chars);
     var uniqueScore = 92;
-    if (hotCount >= 2) uniqueScore -= 18;
-    else if (hotCount === 1) uniqueScore -= 6;
+    if (hotCount >= 2) uniqueScore -= 24;
+    else if (hotCount === 1) uniqueScore -= 9;
     if (chars.length >= 2 && chars[0].c === chars[chars.length - 1].c) uniqueScore -= 12;
     if (homophone) uniqueScore -= 26;
-    uniqueScore -= builtinCount * 4;
+    uniqueScore += builtinDelta;
+    if (common.givenHit) uniqueScore -= 6;
     for (var fi = 0; fi < avoidCheck.flags.length; fi += 1) {
       uniqueScore += avoidCheck.flags[fi].level === 'bad' ? -92 : -10;
     }
@@ -2942,9 +3181,9 @@
     var pairScore = pair.score;
     var score;
     if (chars.length >= 2) {
-      score = Math.round(soundScore * 0.28 + meaningScore * 0.24 + shapeScore * 0.17 + uniqueScore * 0.15 + pairScore * 0.16);
+      score = Math.round(soundScore * 0.25 + meaningScore * 0.27 + shapeScore * 0.15 + uniqueScore * 0.17 + pairScore * 0.16);
     } else {
-      score = Math.round(soundScore * 0.32 + meaningScore * 0.30 + shapeScore * 0.20 + uniqueScore * 0.18);
+      score = Math.round(soundScore * 0.30 + meaningScore * 0.32 + shapeScore * 0.20 + uniqueScore * 0.18);
     }
     if (homophone) score = Math.min(score, 60);
     if (avoidCheck.exact) score = Math.min(score, 48);
@@ -3010,11 +3249,11 @@
     var score;
     if (chars.length >= 2) {
       score = Math.round(
-        dims.sound * 0.28 + dims.meaning * 0.24 + dims.shape * 0.17 +
-        dims.unique * 0.15 + pair.score * 0.16
+        dims.sound * 0.25 + dims.meaning * 0.27 + dims.shape * 0.15 +
+        dims.unique * 0.17 + pair.score * 0.16
       );
     } else {
-      score = Math.round(dims.sound * 0.32 + dims.meaning * 0.30 + dims.shape * 0.20 + dims.unique * 0.18);
+      score = Math.round(dims.sound * 0.30 + dims.meaning * 0.32 + dims.shape * 0.20 + dims.unique * 0.18);
     }
     if (unique.homophone) score = Math.min(score, 60);
     if (avoidCheck.exact) score = Math.min(score, 48);
@@ -3123,7 +3362,15 @@
     opts.allowRepeat = !!opts.allowRepeat;
     opts.tonePref = ['any', 'levelEnd', 'obliqueEnd', 'alternating'].indexOf(opts.tonePref) >= 0 ? opts.tonePref : 'any';
     opts.style = ['any', 'loud', 'soft'].indexOf(opts.style) >= 0 ? opts.style : 'any';
-    opts.minScore = clamp(parseInt(opts.minScore, 10) || 76, 40, 95);
+    var parsedMinScore = parseInt(opts.minScore, 10);
+    var parsedMaxScore = parseInt(opts.maxScore, 10);
+    opts.minScore = isNaN(parsedMinScore) ? 76 : clamp(parsedMinScore, 0, 100);
+    opts.maxScore = isNaN(parsedMaxScore) ? 100 : clamp(parsedMaxScore, 0, 100);
+    if (opts.minScore > opts.maxScore) {
+      var swapScore = opts.minScore;
+      opts.minScore = opts.maxScore;
+      opts.maxScore = swapScore;
+    }
     opts.lockFirst = firstCharOf(opts.lockFirst || opts.lock);
     opts.lockSecond = firstCharOf(opts.lockSecond);
     opts.lockThird = firstCharOf(opts.lockThird);
@@ -3148,7 +3395,7 @@
   function filterChars(options) {
     ensure();
     var opts = normalizeOptions(options);
-    var chars = DATA.chars.map(function (item) { return CHAR_MAP.get(item.c); });
+    var chars = POOL_CHARS.slice();
     if (opts._customMap && opts._customMap.size) {
       opts._customMap.forEach(function (char) { chars.push(char); });
     }
@@ -3182,28 +3429,127 @@
     if (list.length > limit) list.pop();
   }
 
-  function diversify(list, count) {
-    var selected = [];
+  function diversify(list, count, opts, locks, rng) {
+    if (!list || !list.length || count <= 0) return [];
+    var random = typeof rng === 'function' ? rng : mulberry32(1);
+    var lockList = locks || [];
+    var perPosCap = 2;
+    var globalCap = 3;
     var counts = [];
-    list.forEach(function (item) {
-      if (selected.length >= count) return;
+    var globalCounts = {};
+    var shapeUsed = new Set();
+    var used = new Set();
+    var selected = [];
+
+    function keyOf(item) {
       var chars = item.chars || [];
-      var okay = true;
+      var key = '';
+      for (var i = 0; i < chars.length; i += 1) key += chars[i].c;
+      return key || item.full || '';
+    }
+
+    function isLockedPos(index) {
+      return !!(lockList[index] && lockList[index].c);
+    }
+
+    function shapeKeyOf(item) {
+      var chars = (item && item.chars) || [];
+      return chars.map(function (char) { return char.c; }).sort().join('');
+    }
+
+    function capsAllow(item, relaxed) {
+      if (!item || !item.chars) return true;
+      if (relaxed) return true;
+      var chars = item.chars;
+      if (shapeUsed.has(shapeKeyOf(item))) return false;
       for (var i = 0; i < chars.length; i += 1) {
-        counts[i] = counts[i] || {};
-        if ((counts[i][chars[i].c] || 0) >= 2) okay = false;
+        if (isLockedPos(i)) continue;
+        var posMap = counts[i] || {};
+        if ((posMap[chars[i].c] || 0) >= perPosCap) return false;
+        if ((globalCounts[chars[i].c] || 0) >= globalCap) return false;
       }
-      if (!okay) return;
+      return true;
+    }
+
+    function add(item) {
       selected.push(item);
-      chars.forEach(function (char, index) {
-        counts[index][char.c] = (counts[index][char.c] || 0) + 1;
-      });
+      var key = keyOf(item);
+      used.add(key);
+      shapeUsed.add(shapeKeyOf(item));
+      var chars = item.chars || [];
+      for (var i = 0; i < chars.length; i += 1) {
+        if (isLockedPos(i)) continue;
+        counts[i] = counts[i] || {};
+        counts[i][chars[i].c] = (counts[i][chars[i].c] || 0) + 1;
+        globalCounts[chars[i].c] = (globalCounts[chars[i].c] || 0) + 1;
+      }
+    }
+
+    var safeList = list.slice().sort(function (a, b) {
+      if (b.score !== a.score) return b.score - a.score;
+      var ta = typeof a._tie === 'number' ? a._tie : 0;
+      var tb = typeof b._tie === 'number' ? b._tie : 0;
+      if (ta !== tb) return ta - tb;
+      return keyOf(a) < keyOf(b) ? -1 : keyOf(a) > keyOf(b) ? 1 : 0;
     });
+
+    while (selected.length < count) {
+      var firstKey = null;
+      var bestScore = null;
+      for (var i = 0; i < safeList.length; i += 1) {
+        var item = safeList[i];
+        var k = keyOf(item);
+        if (used.has(k)) continue;
+        if (!capsAllow(item, false)) continue;
+        if (bestScore === null || item.score > bestScore) {
+          bestScore = item.score;
+          firstKey = i;
+        }
+      }
+      if (bestScore === null) break;
+      var band = [];
+      for (var j = 0; j < safeList.length; j += 1) {
+        var cand = safeList[j];
+        if (used.has(keyOf(cand))) continue;
+        if (!capsAllow(cand, false)) continue;
+        if (cand.score >= bestScore - 1) band.push(cand);
+      }
+      if (!band.length) break;
+      var chosen;
+      if (selected.length === 0) {
+        chosen = safeList[firstKey];
+      } else if (selected.length === 1 && count >= 3 && !selected.some(function (item) {
+        var cs = item.chars || [];
+        return cs.length === 2 && PAIR_POSITIVE.has(cs[0].c + cs[1].c);
+      })) {
+        var classicItem = null;
+        for (var ci = 0; ci < safeList.length; ci += 1) {
+          var maybe = safeList[ci];
+          var mcs = maybe.chars || [];
+          if (mcs.length !== 2 || !PAIR_POSITIVE.has(mcs[0].c + mcs[1].c)) continue;
+          if (used.has(keyOf(maybe)) || !capsAllow(maybe, false)) continue;
+          classicItem = maybe;
+          break;
+        }
+        chosen = classicItem || band[Math.floor(random() * band.length)];
+      } else {
+        chosen = band[Math.floor(random() * band.length)];
+      }
+      add(chosen);
+    }
     if (selected.length < count) {
-      list.forEach(function (item) {
-        if (selected.length >= count) return;
-        if (selected.indexOf(item) < 0) selected.push(item);
-      });
+      for (var r = 0; r < safeList.length && selected.length < count; r += 1) {
+        var rest = safeList[r];
+        if (used.has(keyOf(rest))) continue;
+        add(rest);
+      }
+    }
+    if (selected.length < count) {
+      for (var q = 0; q < list.length && selected.length < count; q += 1) {
+        var extra = list[q];
+        if (used.has(keyOf(extra))) continue;
+        add(extra);
+      }
     }
     return selected.slice(0, count);
   }
@@ -3343,7 +3689,7 @@
     if (result.bannedGiven) return false;
     if (!mustSatisfied(result.chars, opts)) return false;
     if (result.flags.some(function (flag) { return flag.level === 'bad'; })) return false;
-    if (requireScore && result.score < opts.minScore) return false;
+    if (requireScore && (result.score < opts.minScore || result.score > opts.maxScore)) return false;
     return true;
   }
 
@@ -3532,73 +3878,144 @@
     var sizeA = poolA.length;
     var sizeB = poolB.length;
     if (!sizeA || !sizeB) return [];
+    var target = opts.gender === 'm' || opts.gender === 'f' ? opts.gender : '';
+    var opposite = target === 'm' ? 'f' : target === 'f' ? 'm' : '';
+    var size = sizeA * sizeB;
+    var total = 0;
     var buckets = {};
     var scores = [];
     for (var i = 0; i < sizeA; i += 1) {
       var a = poolA[i];
       if (opts.bannedGiven.has(a.c)) continue;
+      var ta = a.t !== undefined ? a.t : 0;
+      var sa = typeof a.sc === 'number' ? a.sc : 3;
+      var litA = LIT_SET && LIT_SET.has(a.c) ? 1 : 0;
+      var hotA = HOT.has(a.c) ? 1 : 0;
+      var plainA = PLAIN_SET && PLAIN_SET.has(a.c) ? 1 : 0;
+      var gA = target ? (a.g === target ? 2 : a.g === opposite ? -2 : 0) : 0;
       for (var j = 0; j < sizeB; j += 1) {
         var b = poolB[j];
         if (!opts.allowRepeat && a.c === b.c) continue;
         if (opts.bannedGiven.has(b.c)) continue;
-        var score = pairScoreFor(a, b);
-        var bucket = buckets[score];
+        if (opts.positionStructures && opts.positionStructures[0] && a.st !== opts.positionStructures[0]) continue;
+        if (opts.positionStructures && opts.positionStructures[1] && b.st !== opts.positionStructures[1]) continue;
+        var pairScore = pairScoreFor(a, b);
+        var sb = typeof b.sc === 'number' ? b.sc : 3;
+        var rough = pairScore * 1.2 + (sa + sb) * 5;
+        if (litA) rough += 6;
+        if (LIT_SET && LIT_SET.has(b.c)) rough += 6;
+        if (hotA) rough -= 8;
+        if (HOT.has(b.c)) rough -= 8;
+        if (plainA) rough -= 3;
+        if (PLAIN_SET && PLAIN_SET.has(b.c)) rough -= 3;
+        if (a.extra) rough += 1;
+        if (b.extra) rough += 1;
+        if (target) rough += gA;
+        if (target) rough += b.g === target ? 2 : b.g === opposite ? -2 : 0;
+        if (ta && b.t) rough += ta !== b.t ? 3 : -2;
+        if (a.st && b.st && a.st !== b.st) rough += 1;
+        if (COMMON_GIVEN.has(a.c + b.c)) rough -= 8;
+        rough += rng() * 2;
+        var bucketKey = Math.round(rough * 2);
+        var bucket = buckets[bucketKey];
         if (!bucket) {
           bucket = [];
-          buckets[score] = bucket;
-          scores.push(score);
+          buckets[bucketKey] = bucket;
+          scores.push(bucketKey);
         }
         bucket.push(i * sizeB + j);
+        total += 1;
       }
     }
+    if (!total) return [];
     scores.sort(function (a, b) { return b - a; });
+    var spread = opts && (opts.minScore < 70 || opts.maxScore < 95);
+    var reserve = spread ? Math.round(limit * 0.45) : 0;
+    var topBudget = Math.max(0, limit - reserve);
     var result = [];
-    var used = new Set();
-    for (var si = 0; si < scores.length && result.length < limit; si += 1) {
+    var chosen = new Set();
+    var taken = 0;
+    for (var si = 0; si < scores.length && taken < topBudget; si += 1) {
       var elements = buckets[scores[si]];
-      var quota;
-      if (si === 0) quota = Math.min(elements.length, Math.max(200, Math.ceil(limit * 0.5)));
-      else {
-        var tiersLeft = scores.length - si;
-        quota = Math.min(elements.length, Math.max(30, Math.floor((limit - result.length) / tiersLeft)));
-      }
-      if (quota <= 0) break;
-      var picked = takeFromBucket(elements, quota, rng);
+      var need = Math.min(elements.length, topBudget - taken);
+      var picked = takeFromBucket(elements, need, rng);
       for (var k = 0; k < picked.length; k += 1) {
         var code = picked[k];
-        if (used.has(code)) continue;
-        used.add(code);
+        if (chosen.has(code)) continue;
+        chosen.add(code);
         result.push([poolA[Math.floor(code / sizeB)], poolB[code % sizeB]]);
+        taken += 1;
       }
     }
-    var attempts = 0;
-    while (result.length < limit && attempts < limit * 4) {
-      attempts += 1;
-      var ai = Math.floor(rng() * sizeA);
-      var bi = Math.floor(rng() * sizeB);
-      var ac = poolA[ai];
-      var bc = poolB[bi];
-      if (!opts.allowRepeat && ac.c === bc.c) continue;
-      if (opts.bannedGiven.has(ac.c) || opts.bannedGiven.has(bc.c)) continue;
-      var randomCode = ai * sizeB + bi;
-      if (used.has(randomCode)) continue;
-      used.add(randomCode);
-      result.push([ac, bc]);
+    if (reserve && result.length < limit) {
+      var attempts = 0;
+      var maxAttempts = reserve * 30 + 200;
+      while (result.length < limit && attempts < maxAttempts) {
+        attempts += 1;
+        var ri = Math.floor(rng() * sizeA);
+        var rj = Math.floor(rng() * sizeB);
+        var a2 = poolA[ri];
+        var b2 = poolB[rj];
+        if (opts.bannedGiven.has(a2.c) || opts.bannedGiven.has(b2.c)) continue;
+        if (!opts.allowRepeat && a2.c === b2.c) continue;
+        if (opts.positionStructures && opts.positionStructures[0] && a2.st !== opts.positionStructures[0]) continue;
+        if (opts.positionStructures && opts.positionStructures[1] && b2.st !== opts.positionStructures[1]) continue;
+        var code2 = ri * sizeB + rj;
+        if (chosen.has(code2)) continue;
+        chosen.add(code2);
+        result.push([a2, b2]);
+      }
     }
     return result;
   }
 
-  function insertBeam(list, item, limit) {
-    if (list.length >= limit && item.score <= list[list.length - 1].score) return;
-    var low = 0;
-    var high = list.length;
-    while (low < high) {
-      var mid = (low + high) >> 1;
-      if (list[mid].score >= item.score) low = mid + 1;
-      else high = mid;
+  function charBeamScore(char, opts) {
+    var sc = typeof char.sc === 'number' ? char.sc : 3;
+    var score = sc * 14;
+    if (LIT_SET && LIT_SET.has(char.c)) score += 14;
+    if (HOT.has(char.c)) score -= 12;
+    if (PLAIN_SET && PLAIN_SET.has(char.c)) score -= 5;
+    if (char.supplement) score -= 12;
+    if (char.unknown) score -= 20;
+    var target = opts && opts.gender;
+    if (target === 'm' || target === 'f') {
+      var opposite = target === 'm' ? 'f' : 'm';
+      if (char.g === target) score += 3;
+      else if (char.g === opposite) score -= 2;
     }
-    list.splice(low, 0, item);
-    if (list.length > limit) list.pop();
+    return score;
+  }
+
+  function heapPush(heap, item, limit) {
+    if (limit <= 0) return;
+    if (heap.length < limit) {
+      heap.push(item);
+      var idx = heap.length - 1;
+      while (idx > 0) {
+        var parent = (idx - 1) >> 1;
+        if (heap[parent].score <= heap[idx].score) break;
+        var tmp = heap[parent];
+        heap[parent] = heap[idx];
+        heap[idx] = tmp;
+        idx = parent;
+      }
+      return;
+    }
+    if (item.score <= heap[0].score) return;
+    heap[0] = item;
+    var cur = 0;
+    while (true) {
+      var left = cur * 2 + 1;
+      var right = left + 1;
+      var smallest = cur;
+      if (left < heap.length && heap[left].score < heap[smallest].score) smallest = left;
+      if (right < heap.length && heap[right].score < heap[smallest].score) smallest = right;
+      if (smallest === cur) break;
+      var swap = heap[cur];
+      heap[cur] = heap[smallest];
+      heap[smallest] = swap;
+      cur = smallest;
+    }
   }
 
   function beamCandidates(pool, locks, opts, rng, onCandidate, maxFinal, beamWidth, positionPools) {
@@ -3638,8 +4055,8 @@
 
     var emitted = 0;
     var seen = new Set();
-    var finalLimit = maxFinal || 2500;
-    var width = beamWidth || 300;
+    var finalLimit = maxFinal || 4000;
+    var width = beamWidth || 600;
     for (var ri = 0; ri < runs.length; ri += 1) {
       if (emitted >= finalLimit) break;
       var run = runs[ri];
@@ -3647,20 +4064,25 @@
       for (var pos = 0; pos < length; pos += 1) {
         if (!states.length) break;
         if (run.fixed[pos]) {
-          if (pos > 0) {
-            for (var fi = 0; fi < states.length; fi += 1) {
-              states[fi].score += pairScoreFor(states[fi].chars[pos - 1], states[fi].chars[pos]);
-            }
+          for (var fi = 0; fi < states.length; fi += 1) {
+            var fixedChar = states[fi].chars[pos];
+            var fixedScore = charBeamScore(fixedChar, opts);
+            if (pos > 0) fixedScore += pairScoreFor(states[fi].chars[pos - 1], fixedChar);
+            states[fi].score += fixedScore;
           }
           continue;
         }
-        var next = [];
+        var isFinal = pos === length - 1;
+        var heap = [];
+        var cap = isFinal ? Math.max(finalLimit, width) : width;
         var slotOrder = positionOrders[pos];
         for (var si = 0; si < states.length; si += 1) {
           var state = states[si];
+          var prevChar = pos > 0 ? state.chars[pos - 1] : null;
           for (var pi = 0; pi < slotOrder.length; pi += 1) {
             var candidate = slotOrder[pi];
             if (opts.bannedGiven.has(candidate.c)) continue;
+            if (!positionFits(candidate, opts, pos)) continue;
             if (!opts.allowRepeat) {
               var duplicate = false;
               for (var q = 0; q < pos; q += 1) {
@@ -3673,12 +4095,18 @@
             }
             var chars = state.chars.slice();
             chars[pos] = candidate;
-            var score = state.score + (pos > 0 ? pairScoreFor(chars[pos - 1], candidate) : 0);
-            insertBeam(next, { chars: chars, score: score }, width);
+            var value = state.score + charBeamScore(candidate, opts) + (prevChar ? pairScoreFor(prevChar, candidate) : 0);
+            heapPush(heap, { chars: chars, score: value }, cap);
           }
         }
-        states = next;
+        states = heap;
       }
+      states.sort(function (a, b) {
+        if (b.score !== a.score) return b.score - a.score;
+        var ka = candidateKeyOf(a.chars);
+        var kb = candidateKeyOf(b.chars);
+        return ka < kb ? -1 : ka > kb ? 1 : 0;
+      });
       for (var ei = 0; ei < states.length && emitted < finalLimit; ei += 1) {
         var chars = states[ei].chars;
         if (chars.some(function (char) { return !char; })) continue;
@@ -3725,6 +4153,7 @@
       var result = scoreNameCore(surname, chars, liteOpts, false);
       result._tie = hashString(String(opts.seed) + '|' + key);
       if (!passesCandidate(result, opts, false)) return;
+      if (result.score > opts.maxScore) return;
       insertTop(candidates, result, Math.max(400, totalLimit));
     }
 
@@ -3749,24 +4178,41 @@
           }
         }
       } else {
-        var pairLimit = clamp(opts.count * 300, 2500, 5000);
+        var pairLimit = clamp(opts.count * 700, 8000, 30000);
         var pairs = rankedPairCandidates(pool, opts, rng, pairLimit, prepared.positionPools);
         for (var pairIndex = 0; pairIndex < pairs.length; pairIndex += 1) {
           consider(pairs[pairIndex]);
         }
       }
     } else {
-      var beamWidth = Math.max(160, Math.min(500, opts.count * 50));
-      beamCandidates(pool, locks, opts, rng, consider, 2500, beamWidth, prepared.positionPools);
+      var beamWidth = Math.max(600, Math.min(1200, opts.count * 60));
+      beamCandidates(pool, locks, opts, rng, consider, 4000, beamWidth, prepared.positionPools);
+      if (opts.minScore < 70 || opts.maxScore < 95) {
+        var spreadSamples = Math.max(5000, Math.min(15000, opts.count * 600));
+        for (var spreadIndex = 0; spreadIndex < spreadSamples; spreadIndex += 1) {
+          var spreadChars = pickChars(pool, locks, opts, rng, prepared.pairs, prepared.positionPools);
+          if (spreadChars) consider(spreadChars);
+        }
+      }
     }
 
-    var filtered = candidates.filter(function (item) { return item.score >= opts.minScore; });
-    var relaxed = filtered.length < totalLimit && candidates.length > filtered.length;
-    var selected = diversify(filtered.length >= totalLimit ? filtered : candidates, totalLimit);
+    var withinMax = candidates.filter(function (item) { return item.score <= opts.maxScore; });
+    var filtered = withinMax.filter(function (item) { return item.score >= opts.minScore; });
+    var relaxed = filtered.length < totalLimit && withinMax.length > filtered.length;
+    var selected = diversify(filtered.length >= totalLimit ? filtered : withinMax, totalLimit, opts, locks, rng);
     selected = selected.map(function (item) {
+      var tie = item._tie;
       var scored = scoreNameCore(surname, item.chars, opts, false);
+      scored._tie = tie;
       if (scored.score < opts.minScore) scored.relaxedBelow = true;
       return scored;
+    }).filter(function (item) { return item.score >= 0 && item.score <= opts.maxScore; });
+    selected.sort(function (a, b) {
+      if (a.score !== b.score) return b.score - a.score;
+      var ta = typeof a._tie === 'number' ? a._tie : 0;
+      var tb = typeof b._tie === 'number' ? b._tie : 0;
+      if (ta !== tb) return ta - tb;
+      return a.full < b.full ? -1 : a.full > b.full ? 1 : 0;
     });
     return {
       names: selected,
@@ -3774,8 +4220,9 @@
       combos: combos,
       relaxed: relaxed,
       minScore: opts.minScore,
+      maxScore: opts.maxScore,
       options: opts,
-      message: selected.length ? '' : '当前条件下没有挑到合适的组合，试试放宽意境、笔画或最低分。'
+      message: selected.length ? '' : '当前条件下没有挑到合适的组合，试试调整展示分区间、意境或笔画。'
     };
   }
 
@@ -3841,7 +4288,19 @@
     reportProgress(true);
 
     var full = best.map(function (item) {
-      return scoreNameCore(surname, item.chars, opts, false);
+      var tie = item._tie;
+      var scored = scoreNameCore(surname, item.chars, opts, false);
+      scored._tie = tie;
+      return scored;
+    }).filter(function (item) {
+      return item.score >= opts.minScore && item.score <= opts.maxScore;
+    });
+    full.sort(function (a, b) {
+      if (a.score !== b.score) return b.score - a.score;
+      var ta = typeof a._tie === 'number' ? a._tie : 0;
+      var tb = typeof b._tie === 'number' ? b._tie : 0;
+      if (ta !== tb) return ta - tb;
+      return a.full < b.full ? -1 : a.full > b.full ? 1 : 0;
     });
     return {
       names: full,
@@ -3850,8 +4309,10 @@
       total: total,
       sampled: sampled,
       elapsed: Date.now() - started,
+      minScore: opts.minScore,
+      maxScore: opts.maxScore,
       options: opts,
-      message: full.length ? '' : '当前条件下没有达到最低分的组合，可适当降低最低分或放宽筛选。'
+      message: full.length ? '' : '当前展示分区间内没有符合条件的结果，可调整 0–100 展示分区间或放宽筛选。'
     };
   }
 
@@ -3860,7 +4321,7 @@
     var char = typeof input === 'object' ? input : CHAR_MAP.get(input);
     if (!char) return [];
     var max = clamp(parseInt(limit, 10) || 8, 1, 30);
-    return DATA.chars.map(function (item) { return CHAR_MAP.get(item.c); }).filter(function (item) {
+    return POOL_CHARS.filter(function (item) {
       return item.c !== char.c;
     }).map(function (item) {
       var shared = (item.tags || []).filter(function (tag) { return (char.tags || []).indexOf(tag) >= 0; }).length;
@@ -3885,7 +4346,7 @@
     ensure();
     var key = dayKey(date) + '|' + (salt || '');
     var rng = mulberry32(hashString(key));
-    return CHAR_MAP.get(DATA.chars[Math.floor(rng() * DATA.chars.length)].c);
+    return POOL_CHARS[Math.floor(rng() * POOL_CHARS.length)];
   }
 
   function dailyName(options, date) {
@@ -3903,7 +4364,7 @@
   }
 
   root.NamingEngine = {
-    version: '1.4.0',
+    version: '1.5.0',
     ensure: ensure,
     setIdiomData: setIdiomData,
     getIdiomStats: getIdiomStats,
@@ -3929,6 +4390,7 @@
     normalizeCustomChars: normalizeCustomChars,
     gradeOf: gradeOf,
     getStats: getStats,
+    getExtraChars: getExtraChars,
     getChars: getChars,
     getChar: getChar,
     getSurnames: getSurnames,
