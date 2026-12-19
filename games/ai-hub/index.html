@@ -1,0 +1,679 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="theme-color" content="#0f172a">
+<title>AI 模型导航</title>
+<meta name="description" content="聚合主流 AI 对话模型网页版入口，支持自定义排序、星标、添加站点，离线可用。">
+<link rel="manifest" href="./manifest.json">
+<link rel="icon" href="./icons/icon-192.png" sizes="192x192">
+<link rel="apple-touch-icon" href="./icons/icon-180.png" sizes="180x180">
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg:#0f172a;--bg-elev:#111827;--card:#0b1220;--border:#1f2937;
+  --fg:#e5e7eb;--muted:#94a3b8;--accent:#3b82f6;--accent-2:#22d3ee;
+  --gold:#facc15;--green:#22c55e;--red:#ef4444;--purple:#a78bfa;
+  --radius:16px;--radius-sm:10px;--shadow:0 18px 40px #0006;
+  --gap:12px;--max-w:720px;
+}
+html,body{min-height:100%}
+body{
+  font-family:'Segoe UI',system-ui,-apple-system,sans-serif;
+  color:var(--fg);background:
+    radial-gradient(1200px 600px at 20% -10%,#2563eb22,transparent 60%),
+    radial-gradient(1000px 500px at 100% 10%,#f59e0b22,transparent 55%),
+    linear-gradient(160deg,#020617 0%,#0f172a 45%,#111827 100%);
+  padding:max(16px,env(safe-area-inset-top)) 16px max(80px,env(safe-area-inset-bottom));
+}
+.shell{max-width:var(--max-w);margin:0 auto;display:grid;gap:var(--gap)}
+header{display:flex;flex-direction:column;gap:8px;text-align:center}
+header h1{font-size:clamp(1.5rem,6vw,2rem);letter-spacing:.5px;
+  background:linear-gradient(100deg,var(--gold),var(--accent-2),var(--purple));
+  -webkit-background-clip:text;-webkit-text-fill-color:transparent}
+header p{color:var(--muted);font-size:.9rem}
+.toolbar{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+.toolbar button{
+  border:1px solid var(--border);background:var(--bg-elev);color:var(--fg);
+  padding:8px 14px;border-radius:999px;cursor:pointer;transition:.2s;font-size:.85rem
+}
+.toolbar button:hover,.toolbar button:active{border-color:var(--accent);transform:translateY(-1px)}
+.toolbar button.primary{background:linear-gradient(135deg,var(--accent),#4f46e5);border:none}
+.search-box{position:relative;width:100%;max-width:480px;margin:0 auto}
+.search-box input{
+  width:100%;padding:10px 14px 10px 40px;border:1px solid var(--border);
+  background:var(--card);color:var(--fg);border-radius:999px;font-size:.9rem;
+  font-family:inherit;transition:.2s
+}
+.search-box input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(59,130,246,.2)}
+.search-box svg{position:absolute;left:12px;top:50%;transform:translateY(-50%);width:20px;height:20px;color:var(--muted);pointer-events:none}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:var(--gap)}
+.recent-row{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;padding:8px 0;border-bottom:1px solid var(--border);margin-bottom:8px}
+.recent-chip{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;background:var(--bg-elev);border:1px solid var(--border);border-radius:999px;font-size:.75rem;color:var(--fg);cursor:pointer;transition:.2s}
+.recent-chip:hover{border-color:var(--accent);background:rgba(59,130,246,.15)}
+.recent-chip svg{width:14px;height:14px}
+  .card{
+  position:relative;display:flex;flex-direction:column;
+  border:1px solid var(--border);border-radius:var(--radius);padding:14px;
+  background:linear-gradient(160deg,var(--card) 0%,var(--bg-elev) 100%);
+  box-shadow:var(--shadow);transition:transform .2s,box-shadow .2s,border-color .2s;
+  cursor:grab;touch-action:pan-y
+}
+.card:hover,.card:focus-within{transform:translateY(-3px);border-color:var(--accent);box-shadow:0 22px 50px #0008}
+.card.dragging{opacity:.5;cursor:grabbing;transform:rotate(2deg) scale(1.02);z-index:10}
+.card.pinned{border-color:var(--gold);box-shadow:0 0 0 1px var(--gold),var(--shadow)}
+.badge{position:absolute;right:12px;top:12px;font-size:.65rem;color:#0f172a;background:var(--gold);
+  padding:2px 8px;border-radius:999px;font-weight:800}
+.badge.custom{background:var(--purple);color:#fff}
+.badge.pinned{background:var(--green);color:#fff}
+.card-header{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.avatar{width:40px;height:40px;border-radius:12px;display:flex;align-items:center;justify-content:center;
+  font-size:1.3rem;flex-shrink:0;background:var(--bg);border:1px solid var(--border);overflow:hidden}
+.avatar img{width:100%;height:100%;object-fit:cover}
+.info{flex:1;min-width:0}
+.info h2{font-size:1rem;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.info .tags{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+.tag{font-size:.65rem;color:var(--muted);background:var(--bg);border:1px solid var(--border);
+  padding:2px 8px;border-radius:999px}
+.desc{color:var(--muted);font-size:.8rem;line-height:1.5;flex:1;margin:8px 0}
+.card-actions{display:flex;gap:8px;padding-top:8px;border-top:1px solid var(--border)}
+.icon-btn{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;
+  padding:10px;border:1px solid var(--border);background:transparent;color:var(--fg);
+  border-radius:var(--radius-sm);cursor:pointer;transition:.2s;font-size:.8rem}
+.icon-btn:hover{border-color:var(--accent);background:var(--accent);background:rgba(59,130,246,.15)}
+.icon-btn.primary{background:linear-gradient(135deg,var(--accent),#4f46e5);border:none;color:#fff;font-weight:600}
+.icon-btn.primary:hover{filter:brightness(1.1)}
+.icon-btn.danger:hover{border-color:var(--red);background:rgba(239,68,68,.15);color:var(--red)}
+.icon-btn.starred{color:var(--gold);border-color:var(--gold)}
+.icon-btn.pin{color:var(--green);border-color:var(--green)}
+.icon-btn.copy{cursor:pointer}
+
+.modal{position:fixed;inset:0;background:#000a;display:flex;align-items:center;justify-content:center;
+  z-index:100;padding:16px;opacity:0;visibility:hidden;transition:.2s}
+.modal.open{opacity:1;visibility:visible}
+.modal-box{width:100%;max-width:420px;background:var(--bg-elev);border:1px solid var(--border);
+  border-radius:var(--radius);padding:20px;box-shadow:0 30px 60px #0008;transform:translateY(20px);transition:.2s}
+.modal.open .modal-box{transform:translateY(0)}
+.modal-box h3{margin-bottom:16px;font-size:1.1rem}
+.field{display:flex;flex-direction:column;gap:6px;margin-bottom:14px}
+.field label{font-size:.8rem;color:var(--muted)}
+.field input,.field select{
+  padding:12px;border:1px solid var(--border);background:var(--card);color:var(--fg);
+  border-radius:var(--radius-sm);font-size:.9rem;font-family:inherit
+}
+.field input:focus,.field select:focus{outline:none;border-color:var(--accent)}
+.modal-actions{display:flex;gap:8px;justify-content:flex-end}
+.modal-actions button{padding:10px 18px;border-radius:var(--radius-sm);border:none;cursor:pointer;font-weight:600}
+.modal-actions .cancel{background:var(--border);color:var(--fg)}
+.modal-actions .confirm{background:linear-gradient(135deg,var(--accent),#4f46e5);color:#fff}
+.empty{text-align:center;color:var(--muted);padding:40px 20px}
+.empty svg{width:64px;height:64px;margin-bottom:12px;opacity:.5}
+
+.toast{position:fixed;bottom:90px;left:50%;transform:translateX(-50%) translateY(100px);
+  background:var(--bg-elev);border:1px solid var(--border);color:var(--fg);
+  padding:12px 20px;border-radius:999px;box-shadow:0 10px 30px #0008;z-index:200;
+  opacity:0;transition:.3s;font-size:.85rem}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+
+.offline-bar{position:fixed;top:0;left:0;right:0;height:3px;background:linear-gradient(90deg,var(--gold),var(--accent-2));transform:translateY(-100%);transition:transform .3s;z-index:300}
+.offline-bar.show{transform:translateY(0)}
+
+.install-prompt{position:fixed;bottom:90px;left:16px;right:16px;max-width:var(--max-w);margin:0 auto;
+  background:linear-gradient(135deg,var(--accent),#4f46e5);border-radius:var(--radius);
+  padding:14px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;
+  box-shadow:0 20px 40px #0008;z-index:250;transform:translateY(100px);opacity:0;transition:.3s}
+.install-prompt.show{transform:translateY(0);opacity:1}
+.install-prompt span{font-size:.9rem;color:#fff}
+.install-prompt button{padding:8px 16px;border-radius:999px;border:none;background:#fff;color:var(--accent);font-weight:700;cursor:pointer}
+.install-prompt button.secondary{background:transparent;color:#fff;border:1px solid rgba(255,255,255,.3)}
+
+.kbd-hint{position:fixed;bottom:16px;right:16px;background:var(--bg-elev);border:1px solid var(--border);
+  border-radius:var(--radius-sm);padding:8px 12px;font-size:.7rem;color:var(--muted);z-index:50;opacity:.8}
+.kbd-hint kbd{background:var(--card);border:1px solid var(--border);border-radius:4px;padding:1px 5px;font-family:inherit;margin:0 2px}
+
+@media (max-width:480px){
+  .grid{grid-template-columns:1fr}
+  .card-actions{flex-direction:column}
+  .kbd-hint{display:none}
+}
+</style>
+</head>
+<body>
+<div class="shell">
+  <header>
+    <h1>🤖 AI 模型导航</h1>
+    <p>聚合主流大模型网页版入口，一键直达 · 自定义排序 · 离线可用</p>
+    <div class="toolbar">
+      <button class="primary" onclick="openModal('add')">➕ 添加站点</button>
+      <button onclick="exportData()">📤 导出配置</button>
+      <button onclick="document.getElementById('importFile').click()">📥 导入配置</button>
+      <input type="file" id="importFile" accept=".json" hidden onchange="importData(event)">
+      <button onclick="resetData()">🔄 重置</button>
+    </div>
+  </header>
+
+  <div class="search-box" role="search" aria-label="搜索站点">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+    <input type="search" id="searchInput" placeholder="搜索名称、标签、网址... (按 / 聚焦)" aria-label="搜索站点">
+  </div>
+
+  <div class="recent-row" id="recentRow" aria-label="最近打开" hidden></div>
+
+  <section class="grid" id="grid" role="list"></section>
+
+  <footer style="text-align:center;color:var(--muted);font-size:.75rem;padding-top:8px;border-top:1px solid var(--border);margin-top:8px">
+    长按/拖拽卡片可排序 · 星标置顶 · 点击打开新标签页 · 数据仅存本地
+  </footer>
+</div>
+
+<div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+  <div class="modal-box">
+    <h3 id="modalTitle">添加站点</h3>
+    <div class="field">
+      <label>名称</label>
+      <input type="text" id="mName" placeholder="如：DeepSeek Chat" maxlength="30">
+    </div>
+    <div class="field">
+      <label>网址 (必须以 https:// 开头)</label>
+      <input type="url" id="mUrl" placeholder="https://chat.deepseek.com/" required>
+    </div>
+    <div class="field">
+      <label>图标 (emoji、图片链接，留空自动获取 favicon)</label>
+      <input type="text" id="mIcon" placeholder="🤖 或 https://example.com/icon.png" maxlength="200">
+    </div>
+    <div class="field">
+      <label>标签 (用逗号分隔)</label>
+      <input type="text" id="mTags" placeholder="编程,联网,免费" maxlength="80">
+    </div>
+    <div class="field">
+      <label>设为默认 (置顶显示)</label>
+      <select id="mPinned">
+        <option value="false">否</option>
+        <option value="true">是</option>
+      </select>
+    </div>
+    <div class="modal-actions">
+      <button class="cancel" onclick="closeModal()">取消</button>
+      <button class="confirm" onclick="saveModal()">保存</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<div class="offline-bar" id="offlineBar" aria-hidden="true"></div>
+
+<div class="install-prompt" id="installPrompt" hidden role="dialog" aria-label="安装应用">
+  <span>将 AI 模型导航安装到主屏幕，离线也能用</span>
+  <div style="display:flex;gap:8px">
+    <button class="secondary" onclick="dismissInstallPrompt()">稍后</button>
+    <button onclick="promptInstall()">安装</button>
+  </div>
+</div>
+
+<div class="kbd-hint" aria-hidden="true">
+  <kbd>/</kbd> 搜索 · <kbd>1-9</kbd> 打开 · <kbd>n</kbd> 新建 · <kbd>Esc</kbd> 关闭
+</div>
+
+<script>
+const DEFAULT_SITES = [
+  {id:'zhipu',name:'智谱清言',url:'https://chatglm.cn/',icon:'🧠',tags:['国产','联网','免费'],pinned:true},
+  {id:'kimi',name:'Kimi',url:'https://kimi.moonshot.cn/',icon:'🌙',tags:['长文本','联网','免费'],pinned:true},
+  {id:'doubao',name:'豆包',url:'https://doubao.com/',icon:'🫘',tags:['字节','语音','免费'],pinned:true},
+  {id:'qianwen',name:'通义千问',url:'https://chat.qianwen.ai/',icon:'📚',tags:['阿里','联网','免费'],pinned:true},
+  {id:'deepseek',name:'DeepSeek',url:'https://chat.deepseek.com/',icon:'🐳',tags:['开源','推理','免费'],pinned:true},
+  {id:'wenxin',name:'文心一言',url:'https://yiyan.baidu.com/',icon:'🎯',tags:['百度','联网','免费'],pinned:false},
+  {id:'xunfei',name:'讯飞星火',url:'https://xinghuo.xfyun.cn/',icon:'✨',tags:['科大讯飞','语音','免费'],pinned:false},
+  {id:'claude',name:'Claude',url:'https://claude.ai/',icon:'🎭',tags:['Anthropic','编程','需科学上网'],pinned:false},
+  {id:'gemini',name:'Gemini',url:'https://gemini.google.com/',icon:'♊',tags:['Google','多模态','需科学上网'],pinned:false},
+  {id:'poe',name:'Poe',url:'https://poe.com/',icon:'🤖',tags:['聚合','多模型','需科学上网'],pinned:false},
+  {id:'chatgpt',name:'ChatGPT',url:'https://chat.openai.com/',icon:'💬',tags:['OpenAI','需科学上网'],pinned:false},
+  {id:'grok',name:'Grok',url:'https://grok.x.ai/',icon:'⚡',tags:['xAI','实时','需科学上网'],pinned:false},
+  {id:'perplexity',name:'Perplexity',url:'https://www.perplexity.ai/',icon:'🔍',tags:['搜索','引用','需科学上网'],pinned:false},
+  {id:'huggingface',name:'HuggingFace Chat',url:'https://huggingface.co/chat/',icon:'🤗',tags:['开源','社区','需科学上网'],pinned:false}
+];
+
+const STORAGE_KEY = 'ai-hub-sites';
+const RECENT_KEY = 'ai-hub-recent';
+const FAVICON_CACHE_KEY = 'ai-hub-favicon-cache';
+let sites = [];
+let dragSrc = null;
+let searchQuery = '';
+let deferredInstallPrompt = null;
+let faviconCache = {};
+
+function loadSites(){
+  try{
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if(raw){
+      sites = JSON.parse(raw);
+      return;
+    }
+  }catch(e){console.warn('loadSites parse error',e)}
+  sites = DEFAULT_SITES.map(s=>({...s,custom:false}));
+  saveSites();
+}
+
+function saveSites(){
+  localStorage.setItem(STORAGE_KEY,JSON.stringify(sites));
+}
+
+function loadRecent(){
+  try{
+    const raw = localStorage.getItem(RECENT_KEY);
+    return raw ? JSON.parse(raw) : [];
+  }catch(e){return []}
+}
+
+function saveRecent(id){
+  const recent = loadRecent();
+  const idx = recent.indexOf(id);
+  if(idx > -1) recent.splice(idx,1);
+  recent.unshift(id);
+  if(recent.length > 5) recent.length = 5;
+  localStorage.setItem(RECENT_KEY,JSON.stringify(recent));
+  renderRecent();
+}
+
+function renderRecent(){
+  const recent = loadRecent();
+  const row = document.getElementById('recentRow');
+  if(recent.length === 0){
+    row.hidden = true;
+    return;
+  }
+  row.hidden = false;
+  row.innerHTML = recent.map(id=>{
+    const site = sites.find(s=>s.id===id);
+    if(!site) return '';
+    return `<button class="recent-chip" onclick="openSite(${JSON.stringify(site.url)})" title="${escapeHtml(site.name)}">
+      <span class="avatar" style="width:18px;height:18px;border-radius:6px;font-size:.8rem;background:${hashColor(site.id)}">${escapeHtml(site.icon)}</span>
+      ${escapeHtml(site.name)}
+    </button>`;
+  }).join('');
+}
+
+function loadFaviconCache(){
+  try{
+    const raw = localStorage.getItem(FAVICON_CACHE_KEY);
+    if(raw) faviconCache = JSON.parse(raw);
+  }catch(e){faviconCache = {}}
+}
+
+function saveFaviconCache(){
+  localStorage.setItem(FAVICON_CACHE_KEY,JSON.stringify(faviconCache));
+}
+
+function getDomain(url){
+  try{return new URL(url).hostname.replace('www.','')}catch(e){return ''}
+}
+
+function getFaviconUrl(domain){
+  return `https://icons.duckduckgo.com/ip3/${domain}.ico`;
+}
+
+async function fetchFavicon(site){
+  const domain = getDomain(site.url);
+  if(!domain) return site.icon;
+  if(faviconCache[domain]) return faviconCache[domain];
+  const faviconUrl = getFaviconUrl(domain);
+  try{
+    const res = await fetch(faviconUrl,{mode:'no-cors',cache:'force-cache'});
+    if(res.type === 'opaque' || res.ok){
+      faviconCache[domain] = faviconUrl;
+      saveFaviconCache();
+      return faviconUrl;
+    }
+  }catch(e){}
+  return site.icon;
+}
+
+function render(){
+  const grid = document.getElementById('grid');
+  grid.innerHTML = '';
+  const filtered = sites.filter(s=>{
+    if(!searchQuery) return true;
+    const q = searchQuery.toLowerCase();
+    return s.name.toLowerCase().includes(q) ||
+           s.url.toLowerCase().includes(q) ||
+           s.tags.some(t=>t.toLowerCase().includes(q));
+  });
+  if(filtered.length===0){
+    grid.innerHTML = `<div class="empty" style="grid-column:1/-1">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/><path d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+      <p>${searchQuery?'无匹配站点':'无站点，点击「添加站点」开始'}</p>
+    </div>`;
+    return;
+  }
+  filtered.forEach((site,i)=>{
+    const card = document.createElement('article');
+    card.className = 'card' + (site.pinned?' pinned':'') + (site.custom?' custom-flag':'');
+    card.dataset.id = site.id;
+    card.dataset.index = i;
+    card.draggable = true;
+    const favicon = faviconCache[getDomain(site.url)];
+    const avatarContent = favicon
+      ? `<img src="${favicon}" alt="" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'"><span style="display:none">${escapeHtml(site.icon)}</span>`
+      : escapeHtml(site.icon);
+    card.innerHTML = `
+      ${site.pinned?'<span class="badge pinned">默认</span>':''}
+      ${site.custom?'<span class="badge custom">自定义</span>':''}
+      <div class="card-header">
+        <div class="avatar" style="background:${hashColor(site.id)}">${avatarContent}</div>
+        <div class="info">
+          <h2>${escapeHtml(site.name)}</h2>
+          <div class="tags">${site.tags.map(t=>`<span class="tag">${escapeHtml(t)}</span>`).join('')}</div>
+        </div>
+      </div>
+      <p class="desc">${escapeHtml(site.url)}</p>
+      <div class="card-actions">
+        <button class="icon-btn primary" onclick="openSite(${JSON.stringify(site.url)})">🚀 打开</button>
+        <button class="icon-btn copy" onclick="copyLink(${JSON.stringify(site.url)},${JSON.stringify(site.name)})" aria-label="复制链接" title="复制链接">📋</button>
+        <button class="icon-btn ${site.starred?'starred':''}" onclick="toggleStar('${site.id}')" aria-label="${site.starred?'取消星标':'星标'}">${site.starred?'⭐':'☆'}</button>
+        <button class="icon-btn ${site.pinned?'pin':''}" onclick="togglePin('${site.id}')" aria-label="${site.pinned?'取消置顶':'设为默认'}">📌</button>
+        <button class="icon-btn danger" onclick="editSite('${site.id}')" aria-label="编辑">✏️</button>
+        ${site.custom?'<button class="icon-btn danger" onclick="deleteSite(\''+site.id+'\')" aria-label="删除">🗑️</button>':''}
+      </div>
+    `;
+    card.addEventListener('dragstart',onDragStart);
+    card.addEventListener('dragend',onDragEnd);
+    card.addEventListener('dragover',onDragOver);
+    card.addEventListener('drop',onDrop);
+    card.addEventListener('touchstart',onTouchStart,{passive:true});
+    card.addEventListener('touchmove',onTouchMove,{passive:false});
+    card.addEventListener('touchend',onTouchEnd);
+    grid.appendChild(card);
+  });
+  if(!searchQuery){
+    loadAllFavicons(filtered);
+  }
+}
+
+async function loadAllFavicons(siteList){
+  for(const site of siteList){
+    const domain = getDomain(site.url);
+    if(domain && !faviconCache[domain] && !site.icon.startsWith('http')){
+      await fetchFavicon(site);
+    }
+  }
+  if(!searchQuery) render();
+}
+
+function hashColor(str){
+  let h=0;for(let i=0;i<str.length;i++)h=Math.imul(31,h)+str.charCodeAt(i)|0;
+  h=((h%360)+360)%360;return `hsl(${h} 60% 45%)`;
+}
+
+function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));}
+
+function openSite(url){
+  window.open(url,'_blank','noopener,noreferrer');
+  showToast('已在新标签页打开');
+  saveRecent(sites.find(s=>s.url===url)?.id);
+}
+
+function copyLink(url,name){
+  navigator.clipboard.writeText(url).then(()=>{
+    showToast(`已复制：${name}`);
+  }).catch(()=>{
+    showToast('复制失败，请长按链接复制');
+  });
+}
+
+function toggleStar(id){
+  const site=sites.find(s=>s.id===id);if(!site)return;
+  site.starred=!site.starred;saveSites();render();showToast(site.starred?'已星标':'已取消星标');
+}
+
+function togglePin(id){
+  const site=sites.find(s=>s.id===id);if(!site)return;
+  site.pinned=!site.pinned;saveSites();sortSites();render();showToast(site.pinned?'已设为默认(置顶)':'已取消默认');
+}
+
+function sortSites(){
+  sites.sort((a,b)=>{
+    if(a.pinned!==b.pinned)return b.pinned- a.pinned;
+    if(a.starred!==b.starred)return b.starred- a.starred;
+    return 0;
+  });
+}
+
+function openModal(mode,id=null){
+  const modal=document.getElementById('modal');
+  const title=modal.querySelector('#modalTitle');
+  document.getElementById('mName').value='';
+  document.getElementById('mUrl').value='';
+  document.getElementById('mIcon').value='';
+  document.getElementById('mTags').value='';
+  document.getElementById('mPinned').value='false';
+  modal.dataset.mode=mode;
+  modal.dataset.editId=id||'';
+  if(mode==='edit'){
+    title.textContent='编辑站点';
+    const site=sites.find(s=>s.id===id);if(site){
+      document.getElementById('mName').value=site.name;
+      document.getElementById('mUrl').value=site.url;
+      document.getElementById('mIcon').value=site.icon.startsWith('http') && faviconCache[getDomain(site.url)]===site.icon ? '' : site.icon;
+      document.getElementById('mTags').value=site.tags.join(',');
+      document.getElementById('mPinned').value=site.pinned?'true':'false';
+    }
+  }else{
+    title.textContent='添加站点';
+  }
+  modal.classList.add('open');
+  setTimeout(()=>document.getElementById('mName').focus(),100);
+}
+
+function closeModal(){document.getElementById('modal').classList.remove('open');}
+
+function saveModal(){
+  const mode=document.getElementById('modal').dataset.mode;
+  const editId=document.getElementById('modal').dataset.editId;
+  const name=document.getElementById('mName').value.trim();
+  const url=document.getElementById('mUrl').value.trim();
+  let icon=document.getElementById('mIcon').value.trim();
+  const tags=document.getElementById('mTags').value.split(',').map(t=>t.trim()).filter(Boolean);
+  const pinned=document.getElementById('mPinned').value==='true';
+  if(!name||!url){showToast('名称和网址不能为空');return}
+  if(!/^https?:\/\//i.test(url)){showToast('网址必须以 http:// 或 https:// 开头');return}
+  if(!icon){
+    const favicon = await fetchFavicon({url});
+    icon = favicon;
+  }
+  if(mode==='add'){
+    const id=name.toLowerCase().replace(/[^a-z0-9]/g,'-').slice(0,30)+'-'+Date.now().toString(36).slice(-4);
+    sites.push({id,name,url,icon,tags,pinned,starred:false,custom:true});
+  }else{
+    const site=sites.find(s=>s.id===editId);if(site){
+      site.name=name;site.url=url;site.icon=icon;site.tags=tags;site.pinned=pinned;
+    }
+  }
+  saveSites();sortSites();render();closeModal();showToast(mode==='add'?'已添加':'已保存');
+}
+
+function editSite(id){openModal('edit',id);}
+
+function deleteSite(id){
+  if(!confirm('确定删除该站点？'))return;
+  sites=sites.filter(s=>s.id!==id);saveSites();render();showToast('已删除');
+}
+
+function exportData(){
+  const blob=new Blob([JSON.stringify(sites,null,2)],{type:'application/json'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);
+  a.download='ai-hub-sites.json';a.click();URL.revokeObjectURL(a.href);
+  showToast('配置已导出');
+}
+
+function importData(e){
+  const file=e.target.files[0];if(!file)return;
+  const reader=new FileReader();
+  reader.onload=()=>{
+    try{
+      const data=JSON.parse(reader.result);
+      if(Array.isArray(data)){
+        sites=data;saveSites();sortSites();render();showToast('导入成功');
+      }else{showToast('格式错误：需为数组');}
+    }catch(err){showToast('解析失败：'+err.message);}
+  };
+  reader.readAsText(file);e.target.value='';
+}
+
+function resetData(){
+  if(!confirm('确定重置为内置默认站点？自定义站点将丢失。'))return;
+  sites=DEFAULT_SITES.map(s=>({...s,custom:false}));saveSites();sortSites();render();showToast('已重置');
+}
+
+function showToast(msg){
+  const t=document.getElementById('toast');t.textContent=msg;t.classList.add('show');
+  setTimeout(()=>t.classList.remove('show'),2000);
+}
+
+let touchStartY=0,touchStartX=0,touchCard=null,touchClone=null,touchOffsetY=0,touchOffsetX=0;
+
+function onTouchStart(e){
+  const card=e.target.closest('.card');if(!card)return;
+  touchCard=card;touchStartY=e.touches[0].clientY;touchStartX=e.touches[0].clientX;
+  const rect=card.getBoundingClientRect();touchOffsetY=touchStartY-rect.top;touchOffsetX=touchStartX-rect.left;
+  card.style.transition='none';card.style.zIndex='10';card.style.opacity='0.9';
+}
+
+function onTouchMove(e){
+  if(!touchCard)return;
+  const deltaY=e.touches[0].clientY-touchStartY;
+  const deltaX=e.touches[0].clientX-touchStartX;
+  if(Math.abs(deltaX) > Math.abs(deltaY) && Math.abs(deltaX) > 10){
+    e.preventDefault();
+    const y=e.touches[0].clientY-touchOffsetY;
+    const x=e.touches[0].clientX-touchOffsetX;
+    touchCard.style.transform=`translate(${x}px,${y}px) rotate(2deg) scale(1.02)`;
+  }
+}
+
+function onTouchEnd(e){
+  if(!touchCard)return;
+  touchCard.style.transition='transform .2s,box-shadow .2s,border-color .2s';
+  touchCard.style.transform='';touchCard.style.zIndex='';touchCard.style.opacity='';
+  const grid=document.getElementById('grid');
+  const cards=[...grid.querySelectorAll('.card')];
+  const rect=touchCard.getBoundingClientRect();
+  const centerY=rect.top+rect.height/2;
+  let targetIdx=cards.findIndex(c=>c!==touchCard && centerY < c.getBoundingClientRect().top+c.getBoundingClientRect().height/2);
+  if(targetIdx===-1)targetIdx=cards.length-1;
+  const fromIdx=parseInt(touchCard.dataset.index);
+  if(fromIdx!==targetIdx){
+    const [moved]=sites.splice(fromIdx,1);sites.splice(targetIdx,0,moved);
+    saveSites();render();
+  }
+  touchCard=null;
+}
+
+function onDragStart(e){
+  dragSrc=this;e.dataTransfer.effectAllowed='move';this.classList.add('dragging');
+}
+function onDragEnd(){this.classList.remove('dragging');dragSrc=null;}
+function onDragOver(e){e.preventDefault();e.dataTransfer.dropEffect='move';}
+function onDrop(e){
+  e.preventDefault();if(this===dragSrc)return;
+  const fromIdx=parseInt(dragSrc.dataset.index);
+  const toIdx=parseInt(this.dataset.index);
+  const [moved]=sites.splice(fromIdx,1);sites.splice(toIdx,0,moved);
+  saveSites();render();
+}
+
+function handleKeydown(e){
+  if(e.target.tagName==='INPUT' || e.target.tagName==='SELECT' || e.target.tagName==='TEXTAREA') return;
+  if(e.key==='/'){
+    e.preventDefault();
+    document.getElementById('searchInput').focus();
+    return;
+  }
+  if(e.key==='Escape'){
+    closeModal();
+    document.getElementById('searchInput').blur();
+    document.getElementById('searchInput').value='';
+    searchQuery='';
+    render();
+    return;
+  }
+  if(e.key==='n' || e.key==='N'){
+    openModal('add');
+    return;
+  }
+  const num = parseInt(e.key);
+  if(num >= 1 && num <= 9){
+    const filtered = sites.filter(s=>{
+      if(!searchQuery) return true;
+      const q = searchQuery.toLowerCase();
+      return s.name.toLowerCase().includes(q) || s.url.toLowerCase().includes(q) || s.tags.some(t=>t.toLowerCase().includes(q));
+    });
+    if(filtered[num-1]){
+      openSite(filtered[num-1].url);
+    }
+  }
+}
+
+function handleSearch(e){
+  searchQuery = e.target.value.trim();
+  render();
+}
+
+function updateOfflineUI(){
+  const bar = document.getElementById('offlineBar');
+  if(navigator.onLine){
+    bar.classList.remove('show');
+  }else{
+    bar.classList.add('show');
+  }
+}
+
+let installPromptDismissed = false;
+function showInstallPrompt(){
+  if(installPromptDismissed) return;
+  const prompt = document.getElementById('installPrompt');
+  if(deferredInstallPrompt){
+    prompt.hidden = false;
+    setTimeout(()=>prompt.classList.add('show'),100);
+  }
+}
+
+function dismissInstallPrompt(){
+  const prompt = document.getElementById('installPrompt');
+  prompt.classList.remove('show');
+  setTimeout(()=>prompt.hidden=true,300);
+  installPromptDismissed = true;
+}
+
+async function promptInstall(){
+  if(!deferredInstallPrompt) return;
+  deferredInstallPrompt.prompt();
+  const {outcome} = await deferredInstallPrompt.userChoice;
+  if(outcome==='accepted') showToast('安装成功');
+  else showToast('已取消安装');
+  deferredInstallPrompt = null;
+  dismissInstallPrompt();
+}
+
+if('serviceWorker' in navigator){
+  navigator.serviceWorker.register('./sw.js').then(r=>console.log('SW registered',r.scope)).catch(console.error);
+}
+
+window.addEventListener('keydown',handleKeydown);
+window.addEventListener('online',updateOfflineUI);
+window.addEventListener('offline',updateOfflineUI);
+window.addEventListener('beforeinstallprompt',(e)=>{
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  setTimeout(showInstallPrompt,5000);
+});
+
+loadSites();
+loadFaviconCache();
+loadRecent();
+sortSites();
+render();
+updateOfflineUI();
+</script>
+</body>
+</html>
