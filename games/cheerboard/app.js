@@ -24,6 +24,8 @@
     display: "Impact,'Arial Black','Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif"
   };
 
+  const FONT_FALLBACK = ", system-ui, -apple-system, 'Segoe UI', sans-serif";
+
   const MODES = [
     { id: 'static', label: '固定', icon: '▣' },
     { id: 'marqueeX', label: '横向滚动', icon: '⇄' },
@@ -124,7 +126,11 @@
     vibrate: false,
     reducedMotion: false,
     padding: 6,
-    theme: 'neonPink'
+    theme: 'neonPink',
+    maxLines: 0,
+    overflowStrategy: 'shrink',
+    paragraphGap: 0.5,
+    wordBreak: 'break-word'
   };
 
   const THEMES = [
@@ -243,7 +249,8 @@
     'color', 'gradient', 'gradientFrom', 'gradientTo', 'strokeColor', 'strokeWidth',
     'glowColor', 'glow', 'mode', 'scrollDir', 'speed', 'bgType', 'bgColor', 'bgFrom', 'bgTo',
     'bgAngle', 'blur', 'darken', 'fit', 'vignette', 'emojiBurst', 'emojiRain', 'emojiSet',
-    'bpm', 'reducedMotion', 'padding', 'theme'
+    'bpm', 'reducedMotion', 'padding', 'theme',
+    'maxLines', 'overflowStrategy', 'paragraphGap', 'wordBreak'
   ];
 
   const HEX_RE = /^#[0-9a-fA-F]{6}$/;
@@ -321,6 +328,10 @@
     s.vibrate = !!s.vibrate;
     s.reducedMotion = !!s.reducedMotion;
     s.padding = clampNum(s.padding, 0, 15, 6);
+    s.maxLines = clampNum(s.maxLines, 0, 10, 0);
+    s.overflowStrategy = ['shrink','scroll','truncate'].indexOf(s.overflowStrategy) >= 0 ? s.overflowStrategy : 'shrink';
+    s.paragraphGap = clampNum(s.paragraphGap, 0, 3, 0.5);
+    s.wordBreak = ['break-word','break-all','keep-all'].indexOf(s.wordBreak) >= 0 ? s.wordBreak : 'break-word';
     s.theme = typeof s.theme === 'string' && s.theme ? s.theme : 'custom';
     return s;
   }
@@ -629,6 +640,13 @@
     setCtlChecked('autoFitChk', s.autoFit);
     markSeg('#alignSeg', 'align', s.align);
 
+    setCtlValue('maxLines', s.maxLines);
+    setCtlText('maxLinesVal', String(s.maxLines));
+    setCtlValue('paragraphGap', s.paragraphGap);
+    setCtlText('pgVal', s.paragraphGap.toFixed(1) + 'em');
+    markSeg('#overflowSeg', 'overflow', s.overflowStrategy);
+    markSeg('#wordBreakSeg', 'wb', s.wordBreak);
+
     setCtlValue('colorPick', s.color);
     setCtlChecked('gradientChk', s.gradient);
     setCtlValue('gradFrom', s.gradientFrom);
@@ -747,7 +765,10 @@
     stage.style.setProperty('--grad-a', s.gradientFrom);
     stage.style.setProperty('--grad-b', s.gradientTo);
     stage.style.setProperty('--align', s.align);
-    stage.style.setProperty('--font', FONTS[s.font] || FONTS.sans);
+    stage.style.setProperty('--font', FONTS[s.font] + FONT_FALLBACK);
+    stage.style.setProperty('--word-break', s.wordBreak);
+    stage.style.setProperty('--hyphens', s.wordBreak === 'break-word' ? 'auto' : 'none');
+    stage.style.setProperty('--overflow-wrap', s.wordBreak === 'break-word' ? 'break-word' : 'normal');
 
     applyBackground();
     renderText(token);
@@ -827,13 +848,36 @@
     fit.className = 'text-fit';
     const msg = document.createElement('div');
     msg.className = 'msg';
-    msg.textContent = text;
+
+    const s = state.settings;
+    const paras = text.split('\n').filter(p => p.length > 0 || s.paragraphGap > 0);
+    paras.forEach((para, idx) => {
+      const p = document.createElement('p');
+      p.textContent = para || '\u00A0';
+      p.style.margin = '0';
+      if (idx > 0) p.style.marginTop = s.paragraphGap + 'em';
+      msg.appendChild(p);
+    });
+
+    msg.style.wordBreak = s.wordBreak;
+    msg.style.hyphens = s.wordBreak === 'break-word' ? 'auto' : 'none';
+    msg.style.webkitHyphens = msg.style.hyphens;
+    msg.style.overflowWrap = s.wordBreak === 'break-word' ? 'break-word' : 'normal';
+
     fit.appendChild(msg);
     track.appendChild(fit);
 
+    if (s.maxLines > 0) {
+      msg.style.display = '-webkit-box';
+      msg.style.webkitBoxOrient = 'vertical';
+      msg.style.webkitLineClamp = String(s.maxLines);
+      msg.style.overflow = 'hidden';
+      msg.style.textOverflow = 'ellipsis';
+    }
+
     requestAnimationFrame(() => {
       if (token !== state.renderToken) return;
-      if (!state.settings.autoFit) return;
+      if (!s.autoFit) return;
       const maxW = viewport.clientWidth * 0.92;
       const maxH = viewport.clientHeight * 0.92;
       const rect = msg.getBoundingClientRect();
@@ -841,10 +885,19 @@
       const sh = Math.max(rect.height, msg.scrollHeight || 0);
       if (!sw || !sh) return;
       if (sw > maxW || sh > maxH) {
-        const cs = window.getComputedStyle ? window.getComputedStyle(msg) : null;
-        const current = cs ? parseFloat(cs.fontSize) : baseFontPx();
-        const scale = Math.min(maxW / sw, maxH / sh, 1);
-        if (scale < 1) msg.style.fontSize = Math.max(8, current * scale) + 'px';
+        if (s.overflowStrategy === 'shrink') {
+          const cs = window.getComputedStyle ? window.getComputedStyle(msg) : null;
+          const current = cs ? parseFloat(cs.fontSize) : baseFontPx();
+          const scale = Math.min(maxW / sw, maxH / sh, 1);
+          if (scale < 1) msg.style.fontSize = Math.max(8, current * scale) + 'px';
+        } else if (s.overflowStrategy === 'scroll') {
+          msg.style.overflow = 'auto';
+          track.style.overflow = 'auto';
+        } else if (s.overflowStrategy === 'truncate') {
+          msg.style.overflow = 'hidden';
+          msg.style.textOverflow = 'ellipsis';
+          msg.style.whiteSpace = 'nowrap';
+        }
       }
     });
   }
@@ -858,9 +911,12 @@
     group.className = 'text-group';
     const run = document.createElement('span');
     run.className = 'text-run';
-    run.textContent = text.replace(/\n+/g, ' ');
+    const clean = text.replace(/\n+/g, ' ').trim() + ' \u00A0\u00A0';
+    run.textContent = clean;
     group.appendChild(run);
     track.appendChild(group);
+
+    announceForA11y(clean);
 
     requestAnimationFrame(() => {
       if (token !== state.renderToken) return;
@@ -900,6 +956,8 @@
     group.appendChild(run);
     track.appendChild(group);
 
+    announceForA11y(text);
+
     requestAnimationFrame(() => {
       if (token !== state.renderToken) return;
       const unit = run.getBoundingClientRect().height;
@@ -938,6 +996,7 @@
     const caret = document.createElement('span');
     caret.className = 'type-caret';
     caret.textContent = '|';
+    caret.setAttribute('aria-hidden', 'true');
     msg.appendChild(span);
     msg.appendChild(caret);
     fit.appendChild(msg);
@@ -954,6 +1013,7 @@
       if (state.paused) return;
       i += 1;
       span.textContent = chars.slice(0, i).join('');
+      announceForA11y(chars.slice(0, i).join(''));
       if (i >= chars.length) {
         clearInterval(state.typeTimer);
         state.typeTimer = 0;
@@ -975,28 +1035,73 @@
     const msg = document.createElement('div');
     msg.className = 'msg';
     let delay = 0;
-    text.split('\n').forEach((line) => {
+    const MAX_SPAN_CHARS = 300;
+    const lines = text.split('\n');
+    let totalChars = 0;
+    lines.forEach((line) => {
       const lineEl = document.createElement('div');
       lineEl.className = 'karaoke-line';
       const chars = Array.from(line);
-      if (!chars.length) lineEl.appendChild(document.createTextNode(' '));
-      chars.forEach((ch) => {
-        const span = document.createElement('span');
-        span.className = 'karaoke-char';
-        span.textContent = ch;
-        span.style.animationDelay = (delay * 0.08) + 's';
-        delay += 1;
-        lineEl.appendChild(span);
-      });
+      if (!chars.length) {
+        lineEl.appendChild(document.createTextNode(' '));
+      } else {
+        const useSpans = totalChars < MAX_SPAN_CHARS;
+        const remaining = MAX_SPAN_CHARS - totalChars;
+        if (useSpans) {
+          const spanChars = chars.slice(0, remaining);
+          const textChars = chars.slice(remaining);
+          spanChars.forEach((ch) => {
+            const span = document.createElement('span');
+            span.className = 'karaoke-char';
+            span.textContent = ch;
+            span.style.animationDelay = (delay * 0.08) + 's';
+            delay += 1;
+            lineEl.appendChild(span);
+          });
+          if (textChars.length) {
+            const rest = document.createTextNode(textChars.join(''));
+            lineEl.appendChild(rest);
+          }
+          totalChars += spanChars.length;
+        } else {
+          lineEl.appendChild(document.createTextNode(chars.join('')));
+        }
+      }
       msg.appendChild(lineEl);
     });
     fit.appendChild(msg);
     track.appendChild(fit);
 
+    announceForA11y(text);
+
     const total = delay * 0.08 + 2.4;
+    let lineIdx = 0;
+    lines.forEach((line) => {
+      if (line.trim()) {
+        setTimeout(() => {
+          if (token === state.renderToken) announceForA11y(line);
+        }, lineIdx * 80);
+      }
+      lineIdx++;
+    });
+
     state.typeDelay = setTimeout(() => {
       if (token === state.renderToken && !state.paused) renderAll();
     }, total * 1000);
+  }
+
+  function announceForA11y(text) {
+    const viewport = $('textViewport');
+    if (!viewport) return;
+    const live = viewport.getAttribute('aria-live');
+    if (live === 'polite' || live === 'assertive') {
+      viewport.setAttribute('aria-live', 'off');
+      viewport.textContent = '';
+      requestAnimationFrame(() => {
+        viewport.setAttribute('aria-live', live);
+        viewport.textContent = text;
+      });
+    }
   }
 
   /* ---------------- 特效 ---------------- */
@@ -2251,6 +2356,33 @@
       state.settings.align = value;
       touchedStyle();
       syncControlsLight();
+      scheduleRender();
+      scheduleSave();
+    });
+
+    bind('maxLines', 'input', (e) => {
+      state.settings.maxLines = clampNum(e.target.value, 0, 10, 0);
+      setCtlText('maxLinesVal', String(state.settings.maxLines));
+      touchedStyle();
+      scheduleRender();
+      scheduleSave();
+    });
+    bind('paragraphGap', 'input', (e) => {
+      state.settings.paragraphGap = clampNum(e.target.value, 0, 3, 0.5);
+      setCtlText('pgVal', state.settings.paragraphGap.toFixed(1) + 'em');
+      touchedStyle();
+      scheduleRender();
+      scheduleSave();
+    });
+    bindSeg('#overflowSeg', 'overflow', (value) => {
+      state.settings.overflowStrategy = value;
+      touchedStyle();
+      scheduleRender();
+      scheduleSave();
+    });
+    bindSeg('#wordBreakSeg', 'wb', (value) => {
+      state.settings.wordBreak = value;
+      touchedStyle();
       scheduleRender();
       scheduleSave();
     });
