@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ai-hub-v1';
+const CACHE_NAME = 'ai-hub-v3';
 const ASSETS = [
   './',
   './index.html',
@@ -26,18 +26,30 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
   event.respondWith(
-    caches.match(request).then((cached) => {
-      const fetchPromise = fetch(request)
+    caches.open(CACHE_NAME).then(async (cache) => {
+      const cached = await cache.match(request);
+      const networkPromise = fetch(request)
         .then((response) => {
-          if (response.ok) {
-            const clone = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+          if (response && response.ok) {
+            cache.put(request, response.clone());
           }
           return response;
         })
-        .catch(() => cached);
-      return cached || fetchPromise;
+        .catch(() => null);
+      if (cached) {
+        networkPromise.catch(() => {});
+        return cached;
+      }
+      const response = await networkPromise;
+      if (response) return response;
+      if (request.mode === 'navigate') {
+        const fallback = await cache.match('./index.html');
+        if (fallback) return fallback;
+      }
+      return new Response('离线', { status: 503, statusText: 'Offline' });
     })
   );
 });

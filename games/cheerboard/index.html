@@ -24,7 +24,7 @@
         <div id="stage" class="stage" tabindex="0" aria-label="应援牌预览">
           <div class="bg" id="bg"></div>
           <div class="bg-tint" id="bgTint"></div>
-          <div class="text-viewport" id="textViewport" aria-live="polite" aria-atomic="true"><div class="text-track" id="textTrack"></div></div>
+          <div class="text-viewport" id="textViewport"><div class="text-track" id="textTrack"></div></div>
           <div class="fx" id="fx"></div>
           <div class="vignette" id="vignette"></div>
           <div class="stage-hud" id="stageHud">
@@ -114,38 +114,6 @@
           <button data-align="left" type="button">左对齐</button>
           <button data-align="center" type="button">居中</button>
           <button data-align="right" type="button">右对齐</button>
-        </div>
-
-        <div class="sub-block">
-          <h3>排版细节</h3>
-          <div class="grid2">
-            <div>
-              <label for="maxLines">最大行数 <b id="maxLinesVal">0</b></label>
-              <input type="range" id="maxLines" min="0" max="10" step="1">
-            </div>
-            <div>
-              <label for="paragraphGap">段落间距 <b id="pgVal">0.5em</b></label>
-              <input type="range" id="paragraphGap" min="0" max="3" step="0.1">
-            </div>
-          </div>
-          <div class="row2">
-            <div>
-              <label>超出策略</label>
-              <div class="seg" id="overflowSeg">
-                <button data-overflow="shrink" type="button">缩小字号</button>
-                <button data-overflow="scroll" type="button">滚动</button>
-                <button data-overflow="truncate" type="button">省略</button>
-              </div>
-            </div>
-            <div>
-              <label>换行模式</label>
-              <div class="seg" id="wordBreakSeg">
-                <button data-wb="break-word" type="button">智能断词</button>
-                <button data-wb="break-all" type="button">强制断字</button>
-                <button data-wb="keep-all" type="button">不拆单词</button>
-              </div>
-            </div>
-          </div>
         </div>
       </div>
 

@@ -141,17 +141,15 @@ body.fs-lock{overflow:hidden}
 .text-fit{width:88%;display:flex;justify-content:center}
 .stage.align-left .text-fit{justify-content:flex-start}
 .stage.align-right .text-fit{justify-content:flex-end}
- .msg{width:100%;white-space:pre-wrap;word-break:var(--word-break,break-word);overflow-wrap:var(--overflow-wrap,break-word);hyphens:var(--hyphens,auto);-webkit-hyphens:var(--hyphens,auto);text-align:var(--align,center)}
- .msg p{margin:0}
- .msg emoji{display:inline-block;transform:scale(0.88);transform-origin:center;vertical-align:-0.1em}
- .karaoke-line{display:block;min-height:1em;text-align:var(--align,center);word-break:var(--word-break,break-word);hyphens:var(--hyphens,auto);-webkit-hyphens:var(--hyphens,auto)}
- .stage.mode-marqueeX .text-viewport,.stage.mode-marqueeY .text-viewport{align-items:flex-start;justify-content:flex-start}
- .stage.mode-marqueeX .text-track{display:flex;width:max-content;max-width:none;max-height:none;justify-content:flex-start;flex:0 0 auto}
- .stage.mode-marqueeY .text-track{display:block;width:100%;max-width:none;max-height:none}
- .text-group{display:flex;flex:0 0 auto;align-items:center}
- .text-run{display:inline-block;white-space:pre;padding:0 .45em;flex:0 0 auto}
- .text-run.v{white-space:pre-wrap;width:100%;padding:0;text-align:var(--align,center)}
- .v-group{display:block;width:100%;flex:0 0 auto}
+.msg{width:100%;white-space:pre-wrap;word-break:break-word;text-align:var(--align,center)}
+.karaoke-line{display:block;min-height:1em;text-align:var(--align,center)}
+.stage.mode-marqueeX .text-viewport,.stage.mode-marqueeY .text-viewport{align-items:flex-start;justify-content:flex-start}
+.stage.mode-marqueeX .text-track{display:flex;width:max-content;max-width:none;max-height:none;justify-content:flex-start;flex:0 0 auto}
+.stage.mode-marqueeY .text-track{display:block;width:100%;max-width:none;max-height:none}
+.text-group{display:flex;flex:0 0 auto;align-items:center}
+.text-run{display:inline-block;white-space:pre;padding:0 .45em;flex:0 0 auto}
+.text-run.v{white-space:pre-wrap;width:100%;padding:0;text-align:var(--align,center)}
+.v-group{display:block;width:100%;flex:0 0 auto}
 
 .stage.paused .text-track,.stage.paused .text-viewport,.stage.paused .bg,.stage.paused .fx span{animation-play-state:paused!important}
 .stage.reduced .text-track,.stage.reduced .bg,.stage.reduced .fx span{animation:none!important}

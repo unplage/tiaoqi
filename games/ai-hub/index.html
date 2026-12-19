@@ -53,12 +53,13 @@ header p{color:var(--muted);font-size:.9rem}
 .recent-chip{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;background:var(--bg-elev);border:1px solid var(--border);border-radius:999px;font-size:.75rem;color:var(--fg);cursor:pointer;transition:.2s}
 .recent-chip:hover{border-color:var(--accent);background:rgba(59,130,246,.15)}
 .recent-chip svg{width:14px;height:14px}
-  .card{
+.card{
   position:relative;display:flex;flex-direction:column;
   border:1px solid var(--border);border-radius:var(--radius);padding:14px;
   background:linear-gradient(160deg,var(--card) 0%,var(--bg-elev) 100%);
   box-shadow:var(--shadow);transition:transform .2s,box-shadow .2s,border-color .2s;
-  cursor:grab;touch-action:pan-y
+  cursor:grab;touch-action:pan-y;
+  -webkit-user-select:none;user-select:none;-webkit-touch-callout:none
 }
 .card:hover,.card:focus-within{transform:translateY(-3px);border-color:var(--accent);box-shadow:0 22px 50px #0008}
 .card.dragging{opacity:.5;cursor:grabbing;transform:rotate(2deg) scale(1.02);z-index:10}
@@ -145,11 +146,11 @@ header p{color:var(--muted);font-size:.9rem}
     <h1>🤖 AI 模型导航</h1>
     <p>聚合主流大模型网页版入口，一键直达 · 自定义排序 · 离线可用</p>
     <div class="toolbar">
-      <button class="primary" onclick="openModal('add')">➕ 添加站点</button>
-      <button onclick="exportData()">📤 导出配置</button>
-      <button onclick="document.getElementById('importFile').click()">📥 导入配置</button>
-      <input type="file" id="importFile" accept=".json" hidden onchange="importData(event)">
-      <button onclick="resetData()">🔄 重置</button>
+      <button class="primary" data-action="add">➕ 添加站点</button>
+      <button data-action="export">📤 导出配置</button>
+      <button data-action="import">📥 导入配置</button>
+      <input type="file" id="importFile" accept=".json" hidden>
+      <button data-action="reset">🔄 重置</button>
     </div>
   </header>
 
@@ -187,15 +188,15 @@ header p{color:var(--muted);font-size:.9rem}
       <input type="text" id="mTags" placeholder="编程,联网,免费" maxlength="80">
     </div>
     <div class="field">
-      <label>设为默认 (置顶显示)</label>
+      <label>设为默认 (PWA 启动时直接打开)</label>
       <select id="mPinned">
         <option value="false">否</option>
         <option value="true">是</option>
       </select>
     </div>
     <div class="modal-actions">
-      <button class="cancel" onclick="closeModal()">取消</button>
-      <button class="confirm" onclick="saveModal()">保存</button>
+      <button class="cancel" data-action="close-modal">取消</button>
+      <button class="confirm" data-action="save-modal">保存</button>
     </div>
   </div>
 </div>
@@ -207,8 +208,8 @@ header p{color:var(--muted);font-size:.9rem}
 <div class="install-prompt" id="installPrompt" hidden role="dialog" aria-label="安装应用">
   <span>将 AI 模型导航安装到主屏幕，离线也能用</span>
   <div style="display:flex;gap:8px">
-    <button class="secondary" onclick="dismissInstallPrompt()">稍后</button>
-    <button onclick="promptInstall()">安装</button>
+    <button class="secondary" data-action="dismiss-install">稍后</button>
+    <button data-action="install">安装</button>
   </div>
 </div>
 
@@ -235,6 +236,7 @@ const DEFAULT_SITES = [
 ];
 
 const STORAGE_KEY = 'ai-hub-sites';
+const DEFAULT_ID_KEY = 'ai-hub-default-id';
 const RECENT_KEY = 'ai-hub-recent';
 const FAVICON_CACHE_KEY = 'ai-hub-favicon-cache';
 let sites = [];
@@ -242,71 +244,108 @@ let dragSrc = null;
 let searchQuery = '';
 let deferredInstallPrompt = null;
 let faviconCache = {};
+let faviconsLoading = false;
+let defaultId = null;
+
+function normalizeSite(s, idx){
+  const site = Object.assign({}, s);
+  if(!Array.isArray(site.tags)) site.tags = [];
+  if(!site.id) site.id = 'site-' + Date.now().toString(36) + '-' + idx + '-' + Math.random().toString(36).slice(2,6);
+  if(typeof site.order !== 'number') site.order = idx;
+  site.pinned = !!site.pinned;
+  site.starred = !!site.starred;
+  site.custom = !!site.custom;
+  return site;
+}
 
 function loadSites(){
   try{
     const raw = localStorage.getItem(STORAGE_KEY);
     if(raw){
-      sites = JSON.parse(raw);
-      return;
+      const parsed = JSON.parse(raw);
+      if(Array.isArray(parsed) && parsed.length){
+        sites = parsed.map(normalizeSite);
+        return;
+      }
     }
   }catch(e){console.warn('loadSites parse error',e)}
-  sites = DEFAULT_SITES.map(s=>({...s,custom:false}));
+  sites = DEFAULT_SITES.map((s,i)=>normalizeSite({...s,custom:false},i));
   saveSites();
 }
 
+function loadDefaultId(){
+  try{
+    defaultId = localStorage.getItem(DEFAULT_ID_KEY) || null;
+  }catch(e){ defaultId = null; }
+  if(defaultId && !sites.some(s=>s.id===defaultId)){
+    defaultId = null;
+    saveDefaultId();
+  }
+}
+
+function saveDefaultId(){
+  try{
+    if(defaultId) localStorage.setItem(DEFAULT_ID_KEY, defaultId);
+    else localStorage.removeItem(DEFAULT_ID_KEY);
+  }catch(e){}
+}
+
 function saveSites(){
-  localStorage.setItem(STORAGE_KEY,JSON.stringify(sites));
+  try{ localStorage.setItem(STORAGE_KEY,JSON.stringify(sites)); }
+  catch(e){ console.warn('saveSites error',e); }
 }
 
 function loadRecent(){
   try{
     const raw = localStorage.getItem(RECENT_KEY);
-    return raw ? JSON.parse(raw) : [];
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter(Boolean) : [];
   }catch(e){return []}
 }
 
 function saveRecent(id){
+  if(!id) return;
   const recent = loadRecent();
   const idx = recent.indexOf(id);
   if(idx > -1) recent.splice(idx,1);
   recent.unshift(id);
   if(recent.length > 5) recent.length = 5;
-  localStorage.setItem(RECENT_KEY,JSON.stringify(recent));
+  try{ localStorage.setItem(RECENT_KEY,JSON.stringify(recent)); }catch(e){}
   renderRecent();
 }
 
 function renderRecent(){
   const recent = loadRecent();
   const row = document.getElementById('recentRow');
-  if(recent.length === 0){
+  const chips = recent.map(id=>{
+    const site = sites.find(s=>s.id===id);
+    if(!site) return '';
+    const iconHtml = /^https?:\/\//i.test(site.icon)
+      ? `<span class="avatar" style="width:18px;height:18px;border-radius:6px"><img src="${escapeHtml(site.icon)}" alt="" style="width:100%;height:100%;object-fit:cover"></span>`
+      : `<span class="avatar" style="width:18px;height:18px;border-radius:6px;font-size:.8rem;background:${hashColor(site.id)}">${escapeHtml(site.icon)}</span>`;
+    return `<button class="recent-chip" data-action="open" data-url="${escapeHtml(site.url)}" title="${escapeHtml(site.name)}">${iconHtml}${escapeHtml(site.name)}</button>`;
+  }).filter(Boolean);
+  if(chips.length === 0){
     row.hidden = true;
     return;
   }
   row.hidden = false;
-  row.innerHTML = recent.map(id=>{
-    const site = sites.find(s=>s.id===id);
-    if(!site) return '';
-    return `<button class="recent-chip" onclick="openSite(${JSON.stringify(site.url)})" title="${escapeHtml(site.name)}">
-      <span class="avatar" style="width:18px;height:18px;border-radius:6px;font-size:.8rem;background:${hashColor(site.id)}">${escapeHtml(site.icon)}</span>
-      ${escapeHtml(site.name)}
-    </button>`;
-  }).join('');
+  row.innerHTML = chips.join('');
 }
 
 function loadFaviconCache(){
   try{
     const raw = localStorage.getItem(FAVICON_CACHE_KEY);
-    if(raw) faviconCache = JSON.parse(raw);
+    if(raw) faviconCache = JSON.parse(raw) || {};
   }catch(e){faviconCache = {}}
 }
 
 function saveFaviconCache(){
-  localStorage.setItem(FAVICON_CACHE_KEY,JSON.stringify(faviconCache));
+  try{ localStorage.setItem(FAVICON_CACHE_KEY,JSON.stringify(faviconCache)); }catch(e){}
 }
 
 function getDomain(url){
-  try{return new URL(url).hostname.replace('www.','')}catch(e){return ''}
+  try{return new URL(url).hostname.replace(/^www\./,'')}catch(e){return ''}
 }
 
 function getFaviconUrl(domain){
@@ -315,49 +354,59 @@ function getFaviconUrl(domain){
 
 async function fetchFavicon(site){
   const domain = getDomain(site.url);
-  if(!domain) return site.icon;
+  if(!domain) return site.icon || '';
   if(faviconCache[domain]) return faviconCache[domain];
   const faviconUrl = getFaviconUrl(domain);
   try{
-    const res = await fetch(faviconUrl,{mode:'no-cors',cache:'force-cache'});
-    if(res.type === 'opaque' || res.ok){
+    const ok = await new Promise((resolve)=>{
+      const img = new Image();
+      const timer = setTimeout(()=>{ img.onload = img.onerror = null; resolve(false); }, 5000);
+      img.onload = ()=>{ clearTimeout(timer); resolve(true); };
+      img.onerror = ()=>{ clearTimeout(timer); resolve(false); };
+      img.src = faviconUrl;
+    });
+    if(ok){
       faviconCache[domain] = faviconUrl;
       saveFaviconCache();
       return faviconUrl;
     }
   }catch(e){}
-  return site.icon;
+  return site.icon || '';
+}
+
+function filteredSites(){
+  if(!searchQuery) return sites;
+  const q = searchQuery.toLowerCase();
+  return sites.filter(s=>{
+    return s.name.toLowerCase().includes(q) ||
+           s.url.toLowerCase().includes(q) ||
+           s.tags.some(t=>t.toLowerCase().includes(q));
+  });
 }
 
 function render(){
   const grid = document.getElementById('grid');
   grid.innerHTML = '';
-  const filtered = sites.filter(s=>{
-    if(!searchQuery) return true;
-    const q = searchQuery.toLowerCase();
-    return s.name.toLowerCase().includes(q) ||
-           s.url.toLowerCase().includes(q) ||
-           s.tags.some(t=>t.toLowerCase().includes(q));
-  });
+  const filtered = filteredSites();
   if(filtered.length===0){
     grid.innerHTML = `<div class="empty" style="grid-column:1/-1">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/><path d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
       <p>${searchQuery?'无匹配站点':'无站点，点击「添加站点」开始'}</p>
     </div>`;
     return;
   }
   filtered.forEach((site,i)=>{
     const card = document.createElement('article');
-    card.className = 'card' + (site.pinned?' pinned':'') + (site.custom?' custom-flag':'');
+    card.className = 'card' + (site.pinned||site.id===defaultId?' pinned':'') + (site.custom?' custom-flag':'');
     card.dataset.id = site.id;
-    card.dataset.index = i;
+    card.setAttribute('role','listitem');
     card.draggable = true;
     const favicon = faviconCache[getDomain(site.url)];
     const avatarContent = favicon
-      ? `<img src="${favicon}" alt="" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'"><span style="display:none">${escapeHtml(site.icon)}</span>`
+      ? `<img src="${escapeHtml(favicon)}" alt="" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'"><span style="display:none">${escapeHtml(site.icon)}</span>`
       : escapeHtml(site.icon);
     card.innerHTML = `
-      ${site.pinned?'<span class="badge pinned">默认</span>':''}
+      ${site.pinned||site.id===defaultId?'<span class="badge pinned">默认</span>':''}
       ${site.custom?'<span class="badge custom">自定义</span>':''}
       <div class="card-header">
         <div class="avatar" style="background:${hashColor(site.id)}">${avatarContent}</div>
@@ -368,12 +417,12 @@ function render(){
       </div>
       <p class="desc">${escapeHtml(site.url)}</p>
       <div class="card-actions">
-        <button class="icon-btn primary" onclick="openSite(${JSON.stringify(site.url)})">🚀 打开</button>
-        <button class="icon-btn copy" onclick="copyLink(${JSON.stringify(site.url)},${JSON.stringify(site.name)})" aria-label="复制链接" title="复制链接">📋</button>
-        <button class="icon-btn ${site.starred?'starred':''}" onclick="toggleStar('${site.id}')" aria-label="${site.starred?'取消星标':'星标'}">${site.starred?'⭐':'☆'}</button>
-        <button class="icon-btn ${site.pinned?'pin':''}" onclick="togglePin('${site.id}')" aria-label="${site.pinned?'取消置顶':'设为默认'}">📌</button>
-        <button class="icon-btn danger" onclick="editSite('${site.id}')" aria-label="编辑">✏️</button>
-        ${site.custom?'<button class="icon-btn danger" onclick="deleteSite(\''+site.id+'\')" aria-label="删除">🗑️</button>':''}
+        <button class="icon-btn primary" data-action="open" data-url="${escapeHtml(site.url)}">🚀 打开</button>
+        <button class="icon-btn copy" data-action="copy" data-url="${escapeHtml(site.url)}" data-name="${escapeHtml(site.name)}" aria-label="复制链接" title="复制链接">📋</button>
+        <button class="icon-btn ${site.starred?'starred':''}" data-action="star" data-id="${escapeHtml(site.id)}" aria-label="${site.starred?'取消星标':'星标'}">${site.starred?'⭐':'☆'}</button>
+        <button class="icon-btn ${site.pinned||site.id===defaultId?'pin':''}" data-action="pin" data-id="${escapeHtml(site.id)}" aria-label="${site.pinned||site.id===defaultId?'取消默认':'设为默认'}">📌</button>
+        <button class="icon-btn danger" data-action="edit" data-id="${escapeHtml(site.id)}" aria-label="编辑">✏️</button>
+        ${site.custom?`<button class="icon-btn danger" data-action="delete" data-id="${escapeHtml(site.id)}" aria-label="删除">🗑️</button>`:''}
       </div>
     `;
     card.addEventListener('dragstart',onDragStart);
@@ -383,21 +432,33 @@ function render(){
     card.addEventListener('touchstart',onTouchStart,{passive:true});
     card.addEventListener('touchmove',onTouchMove,{passive:false});
     card.addEventListener('touchend',onTouchEnd);
+    card.addEventListener('touchcancel',onTouchEnd);
     grid.appendChild(card);
   });
   if(!searchQuery){
-    loadAllFavicons(filtered);
+    loadAllFavicons();
   }
 }
 
-async function loadAllFavicons(siteList){
-  for(const site of siteList){
-    const domain = getDomain(site.url);
-    if(domain && !faviconCache[domain] && !site.icon.startsWith('http')){
+async function loadAllFavicons(){
+  if(faviconsLoading) return;
+  faviconsLoading = true;
+  try{
+    const missing = sites.filter(s=>{
+      const domain = getDomain(s.url);
+      return domain && !faviconCache[domain] && !/^https?:\/\//i.test(s.icon);
+    });
+    if(missing.length === 0) return;
+    let changed = false;
+    for(const site of missing){
+      const before = faviconCache[getDomain(site.url)];
       await fetchFavicon(site);
+      if(faviconCache[getDomain(site.url)] !== before) changed = true;
     }
+    if(changed) render();
+  } finally {
+    faviconsLoading = false;
   }
-  if(!searchQuery) render();
 }
 
 function hashColor(str){
@@ -408,17 +469,46 @@ function hashColor(str){
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));}
 
 function openSite(url){
-  window.open(url,'_blank','noopener,noreferrer');
-  showToast('已在新标签页打开');
+  if(!url) return;
+  const w = window.open(url,'_blank');
+  if(w){
+    try{ w.opener = null; }catch(e){}
+    showToast('已在新标签页打开');
+  }else{
+    const a = document.createElement('a');
+    a.href = url;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
   saveRecent(sites.find(s=>s.url===url)?.id);
 }
 
 function copyLink(url,name){
-  navigator.clipboard.writeText(url).then(()=>{
-    showToast(`已复制：${name}`);
-  }).catch(()=>{
-    showToast('复制失败，请长按链接复制');
-  });
+  const fallback = ()=>{
+    try{
+      const ta = document.createElement('textarea');
+      ta.value = url;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      showToast(ok ? `已复制：${name}` : '复制失败，请长按链接复制');
+    }catch(e){
+      showToast('复制失败，请长按链接复制');
+    }
+  };
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(url).then(()=>{
+      showToast(`已复制：${name}`);
+    }).catch(fallback);
+  }else{
+    fallback();
+  }
 }
 
 function toggleStar(id){
@@ -428,15 +518,56 @@ function toggleStar(id){
 
 function togglePin(id){
   const site=sites.find(s=>s.id===id);if(!site)return;
-  site.pinned=!site.pinned;saveSites();sortSites();render();showToast(site.pinned?'已设为默认(置顶)':'已取消默认');
+  if(site.id === defaultId){
+    site.pinned = false;
+    defaultId = null;
+    saveDefaultId();
+    saveSites();
+    render();
+    showToast('已取消默认');
+    return;
+  }
+  sites.forEach(s=>{ s.pinned = false; });
+  site.pinned = true;
+  defaultId = id;
+  saveDefaultId();
+  saveSites();
+  sortSites();
+  render();
+  showToast(`已设为默认：${site.name}`);
 }
 
 function sortSites(){
+  const hasOrder = sites.some(s=>typeof s.order === 'number');
+  if(!hasOrder){
+    sites.forEach((s,i)=>s.order=i);
+  }
   sites.sort((a,b)=>{
+    if(a.id === defaultId && b.id !== defaultId) return -1;
+    if(b.id === defaultId && a.id !== defaultId) return 1;
     if(a.pinned!==b.pinned)return b.pinned- a.pinned;
-    if(a.starred!==b.starred)return b.starred- a.starred;
-    return 0;
+    if(a.starred!==b.starred)return (b.starred?1:0)-(a.starred?1:0);
+    return (a.order - b.order) || 0;
   });
+  sites.forEach((s,i)=>s.order=i);
+}
+
+function persistOrder(){
+  sites.forEach((s,i)=>s.order=i);
+  saveSites();
+}
+
+function moveSite(fromId, toId, before){
+  const fromIdx = sites.findIndex(s=>s.id===fromId);
+  if(fromIdx === -1) return false;
+  const [moved] = sites.splice(fromIdx,1);
+  let toIdx = sites.findIndex(s=>s.id===toId);
+  if(toIdx === -1){ sites.splice(fromIdx,0,moved); return false; }
+  if(!before) toIdx += 1;
+  if(toIdx === fromIdx){ sites.splice(fromIdx,0,moved); return false; }
+  sites.splice(toIdx,0,moved);
+  persistOrder();
+  return true;
 }
 
 function openModal(mode,id=null){
@@ -454,9 +585,9 @@ function openModal(mode,id=null){
     const site=sites.find(s=>s.id===id);if(site){
       document.getElementById('mName').value=site.name;
       document.getElementById('mUrl').value=site.url;
-      document.getElementById('mIcon').value=site.icon.startsWith('http') && faviconCache[getDomain(site.url)]===site.icon ? '' : site.icon;
+      document.getElementById('mIcon').value=/^https?:\/\//i.test(site.icon) ? '' : site.icon;
       document.getElementById('mTags').value=site.tags.join(',');
-      document.getElementById('mPinned').value=site.pinned?'true':'false';
+      document.getElementById('mPinned').value=(site.pinned||site.id===defaultId)?'true':'false';
     }
   }else{
     title.textContent='添加站点';
@@ -478,15 +609,31 @@ async function saveModal(){
   if(!name||!url){showToast('名称和网址不能为空');return}
   if(!/^https?:\/\//i.test(url)){showToast('网址必须以 http:// 或 https:// 开头');return}
   if(!icon){
-    const favicon = await fetchFavicon({url});
-    icon = favicon;
+    icon = await fetchFavicon({url});
   }
   if(mode==='add'){
     const id=name.toLowerCase().replace(/[^a-z0-9]/g,'-').slice(0,30)+'-'+Date.now().toString(36).slice(-4);
-    sites.push({id,name,url,icon,tags,pinned,starred:false,custom:true});
+    const newSite={id,name,url,icon,tags,pinned:false,starred:false,custom:true,order:sites.length};
+    sites.push(newSite);
+    if(pinned){
+      sites.forEach(s=>{ s.pinned = false; });
+      newSite.pinned = true;
+      defaultId = id;
+      saveDefaultId();
+    }
   }else{
     const site=sites.find(s=>s.id===editId);if(site){
-      site.name=name;site.url=url;site.icon=icon;site.tags=tags;site.pinned=pinned;
+      site.name=name;site.url=url;site.icon=icon;site.tags=tags;
+      if(pinned){
+        sites.forEach(s=>{ s.pinned = false; });
+        site.pinned = true;
+        defaultId = editId;
+        saveDefaultId();
+      }else if(site.id === defaultId){
+        site.pinned = false;
+        defaultId = null;
+        saveDefaultId();
+      }
     }
   }
   saveSites();sortSites();render();closeModal();showToast(mode==='add'?'已添加':'已保存');
@@ -496,7 +643,15 @@ function editSite(id){openModal('edit',id);}
 
 function deleteSite(id){
   if(!confirm('确定删除该站点？'))return;
-  sites=sites.filter(s=>s.id!==id);saveSites();render();showToast('已删除');
+  sites=sites.filter(s=>s.id!==id);
+  if(defaultId === id){
+    defaultId = null;
+    saveDefaultId();
+  }
+  persistOrder();
+  render();
+  renderRecent();
+  showToast('已删除');
 }
 
 function exportData(){
@@ -506,36 +661,47 @@ function exportData(){
   showToast('配置已导出');
 }
 
-function importData(e){
-  const file=e.target.files[0];if(!file)return;
+function importData(file){
+  if(!file)return;
   const reader=new FileReader();
   reader.onload=()=>{
     try{
       const data=JSON.parse(reader.result);
       if(Array.isArray(data)){
-        sites=data;saveSites();sortSites();render();showToast('导入成功');
+        sites=data.map(normalizeSite);
+        if(defaultId && !sites.some(s=>s.id===defaultId)){
+          defaultId = null;
+          saveDefaultId();
+        }
+        saveSites();sortSites();render();renderRecent();showToast('导入成功');
       }else{showToast('格式错误：需为数组');}
     }catch(err){showToast('解析失败：'+err.message);}
   };
-  reader.readAsText(file);e.target.value='';
+  reader.readAsText(file);
 }
 
 function resetData(){
   if(!confirm('确定重置为内置默认站点？自定义站点将丢失。'))return;
-  sites=DEFAULT_SITES.map(s=>({...s,custom:false}));saveSites();sortSites();render();showToast('已重置');
+  sites=DEFAULT_SITES.map((s,i)=>normalizeSite({...s,custom:false},i));
+  defaultId = null;
+  saveDefaultId();
+  try{ localStorage.removeItem(RECENT_KEY); }catch(e){}
+  saveSites();sortSites();render();renderRecent();showToast('已重置');
 }
 
 function showToast(msg){
   const t=document.getElementById('toast');t.textContent=msg;t.classList.add('show');
-  setTimeout(()=>t.classList.remove('show'),2000);
+  clearTimeout(showToast._timer);
+  showToast._timer=setTimeout(()=>t.classList.remove('show'),2000);
 }
 
 let touchStartY=0,touchStartX=0,touchCard=null,touchTimer=null,touchOffsetY=0,touchOffsetX=0,touchDragging=false;
 
 function isInteractiveTarget(el){
+  if(!el || !el.tagName) return false;
   const tag=el.tagName.toLowerCase();
-  if(['button','input','select','textarea','a'].includes(tag)) return true;
-  if(el.closest('button, a, [onclick], [role="button"]')) return true;
+  if(['button','input','select','textarea','a','label'].includes(tag)) return true;
+  if(el.closest('button, a, input, select, textarea, [data-action]')) return true;
   return false;
 }
 
@@ -549,6 +715,7 @@ function onTouchStart(e){
   touchOffsetY=touchStartY-rect.top;
   touchOffsetX=touchStartX-rect.left;
   touchDragging=false;
+  clearTimeout(touchTimer);
   touchTimer=setTimeout(()=>{
     if(touchCard && !touchDragging){
       touchDragging=true;
@@ -587,23 +754,34 @@ function onTouchMove(e){
 function onTouchEnd(e){
   if(!touchCard) return;
   clearTimeout(touchTimer);
-  if(touchDragging){
-    touchCard.style.transition='transform .2s,box-shadow .2s,border-color .2s';
-    touchCard.style.transform='';
-    touchCard.style.zIndex='';
-    touchCard.style.opacity='';
+  const card=touchCard;
+  const wasDragging=touchDragging;
+  const cardId=card.dataset.id;
+  if(wasDragging){
+    card.style.transition='transform .2s,box-shadow .2s,border-color .2s';
+    card.style.transform='';
+    card.style.zIndex='';
+    card.style.opacity='';
     const grid=document.getElementById('grid');
     const cards=[...grid.querySelectorAll('.card')];
-    const rect=touchCard.getBoundingClientRect();
+    const rect=card.getBoundingClientRect();
     const centerY=rect.top+rect.height/2;
-    let targetIdx=cards.findIndex(c=>c!==touchCard && centerY < c.getBoundingClientRect().top+c.getBoundingClientRect().height/2);
-    if(targetIdx===-1) targetIdx=cards.length-1;
-    const fromIdx=parseInt(touchCard.dataset.index);
-    if(fromIdx!==targetIdx){
-      const [moved]=sites.splice(fromIdx,1);
-      sites.splice(targetIdx,0,moved);
-      saveSites();
-      render();
+    let targetCard=null;
+    for(const c of cards){
+      if(c===card) continue;
+      const r=c.getBoundingClientRect();
+      if(centerY < r.top + r.height/2){ targetCard=c; break; }
+    }
+    if(!targetCard){
+      const others=cards.filter(c=>c!==card);
+      targetCard=others[others.length-1];
+    }
+    if(targetCard && targetCard!==card){
+      const r=targetCard.getBoundingClientRect();
+      const before = centerY < r.top + r.height/2;
+      if(moveSite(cardId,targetCard.dataset.id,before)){
+        render();
+      }
     }
   }
   touchCard=null;
@@ -611,19 +789,33 @@ function onTouchEnd(e){
 }
 
 function onDragStart(e){
-  dragSrc=this;e.dataTransfer.effectAllowed='move';this.classList.add('dragging');
+  dragSrc=this;
+  try{
+    e.dataTransfer.effectAllowed='move';
+    e.dataTransfer.setData('text/plain',this.dataset.id);
+  }catch(err){}
+  this.classList.add('dragging');
 }
 function onDragEnd(){this.classList.remove('dragging');dragSrc=null;}
-function onDragOver(e){e.preventDefault();e.dataTransfer.dropEffect='move';}
+function onDragOver(e){
+  if(!dragSrc) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect='move';
+}
 function onDrop(e){
-  e.preventDefault();if(this===dragSrc)return;
-  const fromIdx=parseInt(dragSrc.dataset.index);
-  const toIdx=parseInt(this.dataset.index);
-  const [moved]=sites.splice(fromIdx,1);sites.splice(toIdx,0,moved);
-  saveSites();render();
+  e.preventDefault();
+  if(!dragSrc || this===dragSrc) return;
+  const fromId=dragSrc.dataset.id;
+  const toId=this.dataset.id;
+  const rect=this.getBoundingClientRect();
+  const before = e.clientY < rect.top + rect.height/2;
+  if(moveSite(fromId,toId,before)){
+    render();
+  }
 }
 
 function handleKeydown(e){
+  if(e.isComposing || e.keyCode===229) return;
   if(e.target.tagName==='INPUT' || e.target.tagName==='SELECT' || e.target.tagName==='TEXTAREA') return;
   if(e.key==='/'){
     e.preventDefault();
@@ -644,11 +836,7 @@ function handleKeydown(e){
   }
   const num = parseInt(e.key);
   if(num >= 1 && num <= 9){
-    const filtered = sites.filter(s=>{
-      if(!searchQuery) return true;
-      const q = searchQuery.toLowerCase();
-      return s.name.toLowerCase().includes(q) || s.url.toLowerCase().includes(q) || s.tags.some(t=>t.toLowerCase().includes(q));
-    });
+    const filtered = filteredSites();
     if(filtered[num-1]){
       openSite(filtered[num-1].url);
     }
@@ -696,6 +884,50 @@ async function promptInstall(){
   dismissInstallPrompt();
 }
 
+function setupDelegation(){
+  document.getElementById('searchInput').addEventListener('input',handleSearch);
+  document.querySelector('.toolbar').addEventListener('click',(e)=>{
+    const btn=e.target.closest('[data-action]');
+    if(!btn)return;
+    const action=btn.dataset.action;
+    if(action==='add') openModal('add');
+    else if(action==='export') exportData();
+    else if(action==='import') document.getElementById('importFile').click();
+    else if(action==='reset') resetData();
+  });
+  document.getElementById('importFile').addEventListener('change',(e)=>{
+    importData(e.target.files[0]);
+    e.target.value='';
+  });
+  document.querySelector('.modal-actions').addEventListener('click',(e)=>{
+    const btn=e.target.closest('[data-action]');
+    if(!btn)return;
+    if(btn.dataset.action==='close-modal') closeModal();
+    else if(btn.dataset.action==='save-modal') saveModal();
+  });
+  document.getElementById('installPrompt').addEventListener('click',(e)=>{
+    const btn=e.target.closest('[data-action]');
+    if(!btn)return;
+    if(btn.dataset.action==='dismiss-install') dismissInstallPrompt();
+    else if(btn.dataset.action==='install') promptInstall();
+  });
+  document.getElementById('recentRow').addEventListener('click',(e)=>{
+    const btn=e.target.closest('[data-action="open"]');
+    if(btn) openSite(btn.dataset.url);
+  });
+  document.getElementById('grid').addEventListener('click',(e)=>{
+    const btn=e.target.closest('[data-action]');
+    if(!btn)return;
+    const action=btn.dataset.action;
+    if(action==='open') openSite(btn.dataset.url);
+    else if(action==='copy') copyLink(btn.dataset.url,btn.dataset.name);
+    else if(action==='star') toggleStar(btn.dataset.id);
+    else if(action==='pin') togglePin(btn.dataset.id);
+    else if(action==='edit') editSite(btn.dataset.id);
+    else if(action==='delete') deleteSite(btn.dataset.id);
+  });
+}
+
 if('serviceWorker' in navigator){
   navigator.serviceWorker.register('./sw.js').then(r=>console.log('SW registered',r.scope)).catch(console.error);
 }
@@ -712,9 +944,24 @@ window.addEventListener('beforeinstallprompt',(e)=>{
 loadSites();
 loadFaviconCache();
 loadRecent();
+loadDefaultId();
 sortSites();
 render();
+renderRecent();
+setupDelegation();
 updateOfflineUI();
+
+try{
+  const params = new URLSearchParams(location.search);
+  const action = params.get('action');
+  if(action === 'add') openModal('add');
+  else if(!action && defaultId){
+    const def = sites.find(s=>s.id===defaultId);
+    if(def && def.url){
+      location.replace(def.url);
+    }
+  }
+}catch(e){}
 </script>
 </body>
 </html>
