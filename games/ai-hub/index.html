@@ -147,6 +147,8 @@ header p{color:var(--muted);font-size:.9rem}
     <p>聚合主流大模型网页版入口，一键直达 · 自定义排序 · 离线可用</p>
     <div class="toolbar">
       <button class="primary" data-action="add">➕ 添加站点</button>
+      <button data-action="settings">⚙ 设置</button>
+      <button data-action="install-app">📱 安装到桌面</button>
       <button data-action="export">📤 导出配置</button>
       <button data-action="import">📥 导入配置</button>
       <input type="file" id="importFile" accept=".json" hidden>
@@ -891,6 +893,18 @@ function setupDelegation(){
     if(!btn)return;
     const action=btn.dataset.action;
     if(action==='add') openModal('add');
+    else if(action==='settings') location.search = '?action=settings';
+    else if(action==='install-app'){
+      if(deferredInstallPrompt){
+        deferredInstallPrompt.prompt();
+        deferredInstallPrompt.userChoice.then(({outcome})=>{
+          showToast(outcome==='accepted'?'安装成功':'已取消安装');
+          deferredInstallPrompt = null;
+        });
+      }else{
+        showToast('请在浏览器菜单中选择"添加到主屏幕"');
+      }
+    }
     else if(action==='export') exportData();
     else if(action==='import') document.getElementById('importFile').click();
     else if(action==='reset') resetData();
@@ -955,9 +969,17 @@ try{
   const params = new URLSearchParams(location.search);
   const action = params.get('action');
   if(action === 'add') openModal('add');
+  else if(action === 'settings'){
+    // 设置模式：清除 URL 参数，阻止自动跳转，显示设置界面
+    history.replaceState(null, '', location.pathname);
+    showToast('设置模式：点击 📌 设为默认站点');
+  }
   else if(!action && defaultId){
     const def = sites.find(s=>s.id===defaultId);
     if(def && def.url){
+      // 先推入历史记录，用户点击返回时回到设置界面
+      history.pushState({settings:true}, '', '?action=settings');
+      // 立即跳转
       location.replace(def.url);
     }
   }
