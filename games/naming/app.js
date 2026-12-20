@@ -49,7 +49,10 @@
     charLimit: 36,
     famousLimit: 60,
     charFilters: { query: '', gender: 'n', tag: '', structures: [], minStrokes: 1, maxStrokes: 15 },
+    libraryMode: 'core',
     libraryFilters: { query: '', tag: '' },
+    refLimit: 48,
+    refFilters: { query: '', level: '', radical: '', status: 'all', minStrokes: '', maxStrokes: '' },
     famousFilters: { query: '', cat: '' },
     idiom: {
       patterns: [0, 1, 2, 3, 4],
@@ -92,6 +95,7 @@
   };
   var els = {};
   var toastTimer = 0;
+  var referenceRadicalCache = null;
 
   function clamp(value, min, max) {
     return Math.min(max, Math.max(min, value));
@@ -264,6 +268,10 @@
   function activeCustomChars() {
     if (!state.custom || state.custom.enabled === false) return [];
     return customCharsAll().slice();
+  }
+
+  function customCharOf(c) {
+    return customCharsAll().filter(function (item) { return item.c === c; })[0] || null;
   }
 
   function normalizeNameKey(name) {
@@ -2034,6 +2042,7 @@
     persist();
     renderCharPool();
     renderCharGrid();
+    renderReferenceLibrary();
     toast(index >= 0 ? '已移出字池' : '已加入字池');
   }
 
@@ -2045,7 +2054,32 @@
     persist();
     renderCharPool();
     renderCharGrid();
+    renderReferenceLibrary();
     toast('已移出字池');
+  }
+
+  function addReferenceToCustom(c) {
+    var char = E.getChar(c);
+    if (!char) return;
+    if (!char.supplement) {
+      toast('该字已在核心字库中，无需加入自定义字库');
+      return;
+    }
+    if (!CustomLib) {
+      toast('自定义字库插件未加载');
+      return;
+    }
+    var existing = customCharOf(c);
+    if (existing) {
+      editCustomChar(c);
+      return;
+    }
+    resetCustomForm();
+    switchTab('custom');
+    if (els.customChar) els.customChar.value = c;
+    handleCustomLookup();
+    if (els.customMeaning) els.customMeaning.focus();
+    toast('已带入参考字的读音与笔画，请补充结构、气质与标签后保存');
   }
 
   function renderCharPool() {
@@ -2113,6 +2147,7 @@
     var source = [];
     if (char.custom) source.push('自定义字库');
     else if (char.extra) source.push('诗意扩展字');
+    else if (char.supplement) source.push('参考字 · 仅客观数据');
     if (char.wx) source.push('五行 ' + char.wx);
     if (char.rad) source.push('部首 ' + char.rad);
     if (char.trad && char.trad !== char.c) source.push('繁体 ' + char.trad);
@@ -2124,6 +2159,7 @@
       '<h3>入名参考</h3><p>' + esc(char.u) + '</p>' +
       '<div class="modal-actions"><button class="primary small" data-modal-action="test-char" data-char="' + esc(char.c) + '" type="button">用这个字测名</button>' +
         '<button class="ghost small" data-modal-action="pool-toggle" data-char="' + esc(char.c) + '" type="button">' + (hasCharInPool(char.c) ? '已在字池 · 移出' : '加入字池') + '</button>' +
+        (char.supplement ? '<button class="ghost small" data-modal-action="custom-add" data-char="' + esc(char.c) + '" type="button">加入自定义字库</button>' : '') +
         (char.custom ? '<button class="ghost small" data-modal-action="edit-custom" data-char="' + esc(char.c) + '" type="button">编辑自定义字</button>' : '') +
         '<button class="ghost small" data-modal-action="copy-char" data-char="' + esc(char.c) + '" type="button">复制</button></div>' +
       (related.length ? '<h3>意境相近</h3><div class="related-row">' + related.map(function (item) {
@@ -2224,6 +2260,85 @@
     renderTestResult();
   }
 
+  function referenceCardHtml(char, poolSet, customSet) {
+    var inPool = poolSet.has(char.c);
+    var custom = customSet.has(char.c);
+    var badges = (char.multi || (char.readings && char.readings.length > 1) ? '<i>多音</i>' : '') +
+      (inPool ? '<i class="on">字池</i>' : '') + (custom ? '<i class="on">自定义</i>' : '');
+    return '<article class="ref-card">' +
+      '<button class="ref-open" data-ref-open="' + esc(char.c) + '" type="button">' +
+        '<span class="ref-glyph">' + esc(char.c) + '</span>' +
+        '<span class="ref-pinyin">' + esc(char.p || '') + '</span>' +
+        '<span class="ref-meta">' + char.s + ' 画 · ' + (char.lv ? esc(char.lv) + ' 级' : '等级未知') + ' · 部首 ' + esc(char.rad || '—') + '</span>' +
+        (badges ? '<span class="ref-flags">' + badges + '</span>' : '') +
+      '</button>' +
+      '<div class="ref-actions">' +
+        '<button class="tiny' + (inPool ? ' on' : '') + '" data-ref-pool="' + esc(char.c) + '" type="button">' + (inPool ? '移出字池' : '加入字池') + '</button>' +
+        '<button class="tiny' + (custom ? ' on' : '') + '" data-ref-custom="' + esc(char.c) + '" type="button">' + (custom ? '编辑自定义' : '加入自定义') + '</button>' +
+      '</div>' +
+    '</article>';
+  }
+
+  function referenceRadicals(refs) {
+    if (!referenceRadicalCache) {
+      referenceRadicalCache = Array.from(new Set(refs.map(function (char) { return char.rad; }).filter(Boolean))).sort(function (a, b) { return a.localeCompare(b, 'zh-Hans-CN'); });
+    }
+    return referenceRadicalCache;
+  }
+
+  function renderReferenceLibrary() {
+    if (!els.refCharGrid || state.libraryMode !== 'reference') return;
+    var refs = E.getReferenceChars();
+    var f = state.refFilters || {};
+    if (els.refSearch) els.refSearch.value = f.query || '';
+    if (els.refLevel) els.refLevel.value = f.level || '';
+    if (els.refStatus) els.refStatus.value = f.status || 'all';
+    if (els.refStrokeMin) els.refStrokeMin.value = f.minStrokes || '';
+    if (els.refStrokeMax) els.refStrokeMax.value = f.maxStrokes || '';
+    if (els.refRadical) {
+      if (els.refRadical.options.length <= 1) {
+        els.refRadical.innerHTML = '<option value="">全部部首</option>' + referenceRadicals(refs).map(function (rad) {
+          return '<option value="' + esc(rad) + '">' + esc(rad) + '</option>';
+        }).join('');
+      }
+      els.refRadical.value = f.radical || '';
+    }
+    var q = String(f.query || '').trim().toLowerCase();
+    var level = String(f.level || '');
+    var radical = String(f.radical || '');
+    var status = f.status || 'all';
+    var minStrokes = parseInt(f.minStrokes, 10);
+    var maxStrokes = parseInt(f.maxStrokes, 10);
+    if (isNaN(minStrokes)) minStrokes = null;
+    if (isNaN(maxStrokes)) maxStrokes = null;
+    var poolSet = new Set(normalizeCharPool(state.charPool));
+    var customSet = new Set(customCharsAll().map(function (char) { return char.c; }));
+    var list = refs.filter(function (char) {
+      if (level && String(char.lv || '') !== level) return false;
+      if (radical && char.rad !== radical) return false;
+      if (minStrokes !== null && char.s < minStrokes) return false;
+      if (maxStrokes !== null && char.s > maxStrokes) return false;
+      if (status === 'pool' && !poolSet.has(char.c)) return false;
+      if (status === 'notpool' && poolSet.has(char.c)) return false;
+      if (status === 'custom' && !customSet.has(char.c)) return false;
+      if (status === 'notcustom' && customSet.has(char.c)) return false;
+      if (!q) return true;
+      var haystack = [char.c, char.p, char.py, char.rad, char.trad, char.wx, char.lv ? char.lv + '级' : '', char.s + '画'].join(' ').toLowerCase();
+      return haystack.indexOf(q) >= 0;
+    }).sort(function (a, b) {
+      return a.s - b.s || String(a.py).localeCompare(String(b.py)) || String(a.c).localeCompare(String(b.c), 'zh-Hans-CN');
+    });
+    var shown = list.slice(0, state.refLimit);
+    if (els.refCharCount) els.refCharCount.textContent = list.length ? '显示 ' + shown.length + ' / ' + formatNumber(list.length) + ' 字' : '没有符合条件的参考字';
+    els.refCharGrid.innerHTML = shown.length ? shown.map(function (char) {
+      return referenceCardHtml(char, poolSet, customSet);
+    }).join('') : '<div class="empty small"><span class="empty-seal">参</span><h3>没有符合条件的参考字</h3><p>换个汉字、拼音、部首、笔画或加入状态再试。</p></div>';
+    if (els.refMoreBtn) {
+      els.refMoreBtn.hidden = list.length <= shown.length;
+      els.refMoreBtn.textContent = '展开更多（还有 ' + formatNumber(Math.max(0, list.length - shown.length)) + ' 字）';
+    }
+  }
+
   function renderLibrary() {
     if (!els.charTable) return;
     var stats = E.getStats();
@@ -2232,9 +2347,22 @@
     var extraChars = stats.extraChars || 0;
     var baseChars = stats.chars + extraChars;
     var totalChars = baseChars + activeCustom;
-    if (els.libraryCount) els.libraryCount.textContent = totalChars + ' 字';
+    var refTotal = stats.referenceChars || 0;
+    var showingRef = state.libraryMode === 'reference';
+    if (els.libraryModeCore) {
+      els.libraryModeCore.classList.toggle('active', !showingRef);
+      els.libraryModeCore.setAttribute('aria-pressed', !showingRef ? 'true' : 'false');
+    }
+    if (els.libraryModeRef) {
+      els.libraryModeRef.classList.toggle('active', showingRef);
+      els.libraryModeRef.setAttribute('aria-pressed', showingRef ? 'true' : 'false');
+    }
+    if (els.refModeCount) els.refModeCount.textContent = formatNumber(refTotal);
+    if (els.coreLibrary) els.coreLibrary.hidden = showingRef;
+    if (els.referenceLibrary) els.referenceLibrary.hidden = !showingRef;
+    if (els.libraryCount) els.libraryCount.textContent = (showingRef ? formatNumber(refTotal) : totalChars) + ' 字';
     if (els.libraryNote) {
-      els.libraryNote.innerHTML = '<p>内置字库共 <b>' + baseChars + '</b> 字，其中常用字 ' + stats.chars + ' 个（一级字 ' + stats.level1 + ' 个、二级字 ' + stats.level2 + ' 个），诗意扩展字 <b>' + extraChars + '</b> 个；' + (customTotal ? '另有 <b>' + customTotal + '</b> 个自定义字（' + (state.custom.enabled === false ? '已停用' : '启用 ' + activeCustom + ' 个') + '）；' : '') + '当前启用 <b>' + totalChars + '</b> 字，可组成 <b>' + formatNumber(totalChars * Math.max(0, totalChars - 1)) + '</b> 种有序两字组合。另有 ' + formatNumber(stats.lookup) + ' 个一二级字用于测名时补全读音与笔画，也可在成语起名中按需取字；' + (stats.multiReadings || 0) + ' 个多音字保留可选读音。成语词条来自 <b>chinese-xinhua</b>（MIT），主包内置 500 字内的 ' + formatNumber(stats.idiomPairs || 0) + ' 个成语搭配，完整成语库按需加载。</p>' +
+      els.libraryNote.innerHTML = '<p>内置字库共 <b>' + baseChars + '</b> 字，其中常用字 ' + stats.chars + ' 个（一级字 ' + stats.level1 + ' 个、二级字 ' + stats.level2 + ' 个），诗意扩展字 <b>' + extraChars + '</b> 个；' + (customTotal ? '另有 <b>' + customTotal + '</b> 个自定义字（' + (state.custom.enabled === false ? '已停用' : '启用 ' + activeCustom + ' 个') + '）；' : '') + '当前启用 <b>' + totalChars + '</b> 字，可组成 <b>' + formatNumber(totalChars * Math.max(0, totalChars - 1)) + '</b> 种有序两字组合。另有 ' + formatNumber(stats.lookup) + ' 个一二级字，其中剔除核心字后余 <b>' + formatNumber(refTotal) + '</b> 个参考字可在“参考字库”中搜索并加入字池或自定义字库；' + (stats.multiReadings || 0) + ' 个多音字保留可选读音。成语词条来自 <b>chinese-xinhua</b>（MIT），主包内置 500 字内的 ' + formatNumber(stats.idiomPairs || 0) + ' 个成语搭配，完整成语库按需加载。</p>' +
         '<p class="micro">拼音、部首、笔画、五行、繁体来自 <b>通用规范汉字表</b>（ben-hua/general_standard_chinese，Apache-2.0）；常用字、扩展字的结构、气质、标签、释义与评分规则由本项目人工整理。自定义字由用户在本机补充，不属于内置人工校对字库。五行仅作趣味参考。</p>';
     }
     var query = state.libraryFilters.query;
@@ -2247,6 +2375,7 @@
     els.charTable.innerHTML = all.map(function (char) {
       return '<button class="table-row" data-char="' + esc(char.c) + '" type="button"><b>' + esc(char.c) + '</b><span>' + esc(char.p) + '</span><span>' + char.s + ' 画</span><span>' + esc(char.st) + '</span><span>' + esc(GENDER_LABELS[char.g]) + '</span><span class="table-tags">' + (char.custom ? '自定义' : (char.tags || []).slice(0, 2).map(esc).join(' / ')) + '</span><span class="table-mean">' + esc(truncate(char.m, 34)) + '</span></button>';
     }).join('') || '<div class="empty small"><p>没有匹配的字。</p></div>';
+    if (showingRef) renderReferenceLibrary();
   }
 
   function renderFamous() {
@@ -2418,6 +2547,7 @@
       '<h3>数据与边界</h3><p>单字读音、部首、笔画、五行、繁体来自《通用规范汉字表》公开数据（Apache-2.0）；500 个常用字与 105 个诗意扩展字的释义、气质与标签由本项目人工整理，另有 6492 个一二级字用于测名补全与成语取字。多音字保留多个读音，名字场景的默认读音是人工约定，可在测名结果中切换；补充字没有人工气质字段，气质按“未知”处理，不会算作中性。</p><p>成语词条来自 chinese-xinhua（pwxcoo/chinese-xinhua，MIT），保留原成语、拼音与释义；取字位置、明显负面词过滤与释义截断由本项目处理。成语拼音只用于多音字语境取音，异常条目回退到补充字默认读音。含补充字时评分保守扣分并标注低置信度。</p><p>诗文原文来自 chinese-poetry（MIT），首批收录诗经、楚辞、论语、唐诗三百首、宋词三百首与千家诗；繁体篇目使用 OpenCC（Apache-2.0）转为简体，只保留原文、篇名与作者，不引入今译与赏析。取相邻二字搭配并过滤明显负面字、虚词和人工搭配风险词；诗文出处只作语源提示，不代表名字有典故或好坏。</p><p>名人库、常见名参考、谐音词与避雷示例都是项目人工整理的参考表，不是户籍统计或真实频率数据。重名风险只表示“在内置表里是否常见”，不能推断现实中的同龄重名率。数据置信度只表示字库字段完整度，不代表名字好坏。五行只作趣味参考，不作为命理依据。</p>' +
       '<h3>成语起名</h3><p>成语起名是从四字成语中取两字作为名字，并展示原成语、取字位置与释义。默认启用首两字、末两字、首三字、二四字、首尾字五种取法，“中两字”默认关闭；默认允许从一、二级字补充表取字。成语语义丰富，但字面与名字语境可能发生偏差，评分只作弱参考，请务必读原成语与释义后再判断。</p>' +
       '<h3>喜欢、不喜欢与字池</h3><p>标记“不喜欢”的名字会从所有页面隐藏：生成、扫库、每日、成语、诗文和测名不再显示，收藏与历史中的同名也会移除。若误排除，可在“收藏 · 我的短名单”底部的“已排除名单”恢复。喜欢与不喜欢只保存在本机。</p><p>“字池”是单独收集钟意字的清单，在“单字”页点开任意字即可加入或移出。开启“只从字池取字”后，常规生成、扫库、每日、成语与诗文都只使用字池里的字；测名页仍可输入任意字。字池独立于自定义字库，不会修改内置字库。</p>' +
+      '<h3>参考字库</h3><p>参考字库是《通用规范汉字表》中未进入核心字库的 5887 个一、二级字，只提供拼音、笔画、部首、繁体与等级等客观数据，不包含人工整理的结构、气质、标签与释义。可按汉字、拼音、部首、笔画、等级与加入状态搜索；参考字可直接加入字池（开启“只从字池取字”后按补充字保守评分并标注“含补充字”），也可加入自定义字库补齐字段后再正式参与评分。</p>' +
       '<h3>自定义字库</h3><p>自定义字库是可插拔的本机扩展：只能从内置一、二级字补充表中选择未进入内置字库的字，补充气质、结构、标签与释义后参与生成、扫库与测名；不会修改或覆盖内置 605 字。可随时停用、删除或导入导出，关闭后所有规则与原始内置字库一致。</p>' +
       '<p class="micro">向 YaoZeyuan/name-generator 的音韵规则与多音字取音思路、SiwuXue/chinese-naming-mcp-toolset 的重名检查框架致意；成语词条来自 pwxcoo/chinese-xinhua（MIT）。本项目未直接复制其代码，重名判断与成语取字以本地可解释规则实现。</p>');
   }
@@ -3028,6 +3158,59 @@
       state.libraryFilters.tag = els.libraryTag.value;
       renderLibrary();
     });
+    [els.libraryModeCore, els.libraryModeRef].forEach(function (button) {
+      if (!button) return;
+      button.addEventListener('click', function () {
+        state.libraryMode = button.getAttribute('data-library-mode') === 'reference' ? 'reference' : 'core';
+        renderLibrary();
+      });
+    });
+    function resetRefView() {
+      state.refLimit = 48;
+      renderReferenceLibrary();
+    }
+    if (els.refSearch) els.refSearch.addEventListener('input', function () {
+      state.refFilters.query = els.refSearch.value;
+      resetRefView();
+    });
+    if (els.refLevel) els.refLevel.addEventListener('change', function () {
+      state.refFilters.level = els.refLevel.value;
+      resetRefView();
+    });
+    if (els.refRadical) els.refRadical.addEventListener('change', function () {
+      state.refFilters.radical = els.refRadical.value;
+      resetRefView();
+    });
+    if (els.refStatus) els.refStatus.addEventListener('change', function () {
+      state.refFilters.status = els.refStatus.value;
+      resetRefView();
+    });
+    [els.refStrokeMin, els.refStrokeMax].forEach(function (input) {
+      if (!input) return;
+      input.addEventListener('input', function () {
+        state.refFilters.minStrokes = els.refStrokeMin ? els.refStrokeMin.value : '';
+        state.refFilters.maxStrokes = els.refStrokeMax ? els.refStrokeMax.value : '';
+        resetRefView();
+      });
+    });
+    if (els.refMoreBtn) els.refMoreBtn.addEventListener('click', function () {
+      state.refLimit += 48;
+      renderReferenceLibrary();
+    });
+    if (els.refCharGrid) els.refCharGrid.addEventListener('click', function (event) {
+      var openBtn = event.target.closest('[data-ref-open]');
+      if (openBtn) {
+        openCharDetail(openBtn.getAttribute('data-ref-open'));
+        return;
+      }
+      var poolBtn = event.target.closest('[data-ref-pool]');
+      if (poolBtn) {
+        toggleCharPool(poolBtn.getAttribute('data-ref-pool'));
+        return;
+      }
+      var customBtn = event.target.closest('[data-ref-custom]');
+      if (customBtn) addReferenceToCustom(customBtn.getAttribute('data-ref-custom'));
+    });
     if (els.charTable) els.charTable.addEventListener('click', function (event) {
       var row = event.target.closest('[data-char]');
       if (row) openCharDetail(row.getAttribute('data-char'));
@@ -3177,6 +3360,7 @@
       persist();
       renderCharPool();
       renderCharGrid();
+      renderReferenceLibrary();
       toast('字池已清空');
     });
     if (els.charPoolList) els.charPoolList.addEventListener('click', function (event) {
@@ -3275,6 +3459,11 @@
           openCharDetail(char);
           return;
         }
+        if (kind === 'custom-add') {
+          closeModal();
+          addReferenceToCustom(char);
+          return;
+        }
         if (kind === 'edit-custom') {
           closeModal();
           editCustomChar(char);
@@ -3309,6 +3498,9 @@
       'poetryAllowSupplement', 'poetrySort', 'poetryBook', 'poetryBtn', 'poetryMeta', 'poetryCount', 'poetryResults',
       'charSearch', 'charGender', 'charTag', 'charStructures', 'charStrokeMin', 'charStrokeMaxVal', 'charStroke', 'charStrokeVal', 'charStrokeMinVal', 'charGrid', 'charMoreBtn',
       'testName', 'testStyle', 'testBtn', 'testResult', 'libraryCount', 'libraryNote',
+      'libraryModeCore', 'libraryModeRef', 'refModeCount', 'coreLibrary', 'referenceLibrary',
+      'refSearch', 'refLevel', 'refRadical', 'refStatus', 'refStrokeMin', 'refStrokeMax',
+      'refCharCount', 'refCharGrid', 'refMoreBtn',
       'librarySearch', 'libraryTag', 'charTable', 'customCount', 'customLookupCount',
       'customEnabled', 'customFormTitle', 'customEditMark', 'customChar', 'customPinyin',
       'customTone', 'customStrokes', 'customGender', 'customStructure', 'customTagPicker',

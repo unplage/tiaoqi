@@ -165,6 +165,7 @@
   var DATA = null;
   var CHAR_MAP = null;
   var EXTRA_CHARS = [];
+  var REFERENCE_CHARS = [];
   var POOL_CHARS = [];
   var LIT_SET = null;
   var PLAIN_SET = null;
@@ -1880,6 +1881,10 @@
       CHAR_MAP.set(char.c, char);
       POOL_CHARS.push(char);
     });
+    REFERENCE_CHARS = [];
+    LOOKUP_MAP.forEach(function (item, c) {
+      if (!CHAR_MAP.has(c)) REFERENCE_CHARS.push(lookupChar(c));
+    });
     LIT_SET = new Set(Array.from(LIT_CHARS));
     PLAIN_SET = new Set(Array.from(PLAIN_CHARS));
     SURNAME_MAP = new Map();
@@ -2072,6 +2077,11 @@
     return EXTRA_CHARS.slice();
   }
 
+  function getReferenceChars() {
+    ensure();
+    return REFERENCE_CHARS.slice();
+  }
+
   function getChars(customChars) {
     ensure();
     var list = POOL_CHARS.slice();
@@ -2152,6 +2162,7 @@
     return Object.assign({}, DATA.stats, {
       tags: TAGS.length,
       extraChars: EXTRA_CHARS.length,
+      referenceChars: REFERENCE_CHARS.length,
       poolChars: POOL_CHARS.length
     });
   }
@@ -3268,8 +3279,22 @@
     ensure();
     var opts = normalizeOptions(options);
     var chars = POOL_CHARS.slice();
+    var seen = new Set(chars.map(function (char) { return char.c; }));
     if (opts._customMap && opts._customMap.size) {
-      opts._customMap.forEach(function (char) { chars.push(char); });
+      opts._customMap.forEach(function (char) {
+        if (!seen.has(char.c)) {
+          chars.push(char);
+          seen.add(char.c);
+        }
+      });
+    }
+    if (opts.charPool.size) {
+      opts.charPool.forEach(function (c) {
+        if (seen.has(c) || !LOOKUP_MAP.has(c)) return;
+        var ref = lookupChar(c);
+        chars.push(ref);
+        seen.add(c);
+      });
     }
     return chars.filter(function (char) {
       if (char.s > opts.maxStrokes || char.s < opts.minStrokes) return false;
@@ -4323,6 +4348,7 @@
     getStats: getStats,
     getScoringCorpusMeta: getScoringCorpusMeta,
     getExtraChars: getExtraChars,
+    getReferenceChars: getReferenceChars,
     getChars: getChars,
     getChar: getChar,
     getSurnames: getSurnames,

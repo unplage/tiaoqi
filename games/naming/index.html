@@ -453,14 +453,48 @@
         </div>
         <span class="count" id="libraryCount">605 字</span>
       </div>
-      <div class="library-note" id="libraryNote"></div>
-      <div class="filter-bar">
-        <input id="librarySearch" type="search" placeholder="在 605 个字里搜" autocomplete="off">
-        <select id="libraryTag" aria-label="标签筛选">
-          <option value="">全部标签</option>
-        </select>
+      <div class="library-mode" role="group" aria-label="切换字库">
+        <button class="library-mode-btn active" id="libraryModeCore" data-library-mode="core" type="button" aria-pressed="true"><b>核心字库</b><small>605 字 · 人工整理</small></button>
+        <button class="library-mode-btn" id="libraryModeRef" data-library-mode="reference" type="button" aria-pressed="false"><b>参考字库</b><small><span id="refModeCount">5887</span> 字 · 仅客观数据</small></button>
       </div>
-      <div class="char-table" id="charTable"></div>
+      <div id="coreLibrary">
+        <div class="library-note" id="libraryNote"></div>
+        <div class="filter-bar">
+          <input id="librarySearch" type="search" placeholder="在核心字库里搜汉字、拼音、标签" autocomplete="off">
+          <select id="libraryTag" aria-label="标签筛选">
+            <option value="">全部标签</option>
+          </select>
+        </div>
+        <div class="char-table" id="charTable"></div>
+      </div>
+      <div id="referenceLibrary" hidden>
+        <div class="library-note">
+          <p>参考字库收录《通用规范汉字表》中<b>尚未进入核心字库的 5887 字</b>（一级 2999、二级 2888）。这些字只有读音、笔画、部首、繁体、五行等客观数据，没有人工整理的结构、气质、意境标签与释义。</p>
+          <p class="micro">可以直接加入字池：开启“只从字池取字”后会按补充字保守评分并标注“含补充字”；也可以加入自定义字库，补齐结构、气质、标签与释义后正式参与生成和评分。未加入字池的参考字不会进入默认生成。</p>
+        </div>
+        <div class="filter-bar ref-filter-bar">
+          <input id="refSearch" type="search" placeholder="搜参考字、带调/无声调拼音、部首、繁体" autocomplete="off">
+          <select id="refLevel" aria-label="字表等级">
+            <option value="">全部等级</option>
+            <option value="1">一级字</option>
+            <option value="2">二级字</option>
+          </select>
+          <select id="refRadical" aria-label="部首筛选">
+            <option value="">全部部首</option>
+          </select>
+          <select id="refStatus" aria-label="加入状态">
+            <option value="all">全部状态</option>
+            <option value="pool">已在字池</option>
+            <option value="notpool">未入字池</option>
+            <option value="custom">已入自定义</option>
+            <option value="notcustom">未入自定义</option>
+          </select>
+          <label class="ref-stroke-field"><span>笔画</span><input id="refStrokeMin" type="number" min="1" max="30" placeholder="最小" aria-label="最小笔画">–<input id="refStrokeMax" type="number" min="1" max="30" placeholder="最大" aria-label="最大笔画"></label>
+        </div>
+        <p class="ref-count" id="refCharCount"></p>
+        <div class="ref-grid" id="refCharGrid"></div>
+        <button class="ghost more-results" id="refMoreBtn" type="button" hidden>展开更多</button>
+      </div>
     </section>
 
     <section class="panel" id="panel-custom" data-panel="custom" role="tabpanel" aria-labelledby="tab-custom" tabindex="0">
@@ -472,7 +506,7 @@
         <span class="count" id="customCount">0 个</span>
       </div>
       <div class="library-note" id="customNote">
-        <p>从内置《通用规范汉字表》一、二级字补充表（<b id="customLookupCount">6492</b> 字）里挑选尚未进入内置字库的字，补充气质、结构、意境标签与释义后，即可并入生成、扫库与测名。</p>
+        <p>从“参考字库”或内置《通用规范汉字表》一、二级字补充表（<b id="customLookupCount">6492</b> 字）里挑选尚未进入内置字库的字，补充气质、结构、意境标签与释义后，即可并入生成、扫库与测名。</p>
         <p class="micro">自定义字独立保存在本机，不修改内置 data.js，也不覆盖内置 605 字；可随时停用、删除或整体导入导出。关闭启用开关后，所有评分与生成逻辑回到原始内置字库。</p>
       </div>
       <label class="toggle custom-enabled"><input id="customEnabled" type="checkbox" checked> 启用自定义字库（生成、扫库、测名时并入）</label>

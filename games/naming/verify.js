@@ -650,6 +650,25 @@ check(disabledCustom.enabled === false && C.activeChars(disabledCustom).length =
 const removedCustom = C.removeChar(disabledCustom, '栩', fakeStore);
 check(removedCustom.removed && removedCustom.state.chars.length === 0, '自定义字库应可删除');
 check(E.getChars().length === E.getStats().poolChars && D.chars.length === 500, '自定义字库不得改写内置 500 字数据与扩展字池');
+
+/* 8.1 参考字库与字池联动 */
+const referenceChars = E.getReferenceChars();
+const coreCharSet = new Set(E.getChars().map((char) => char.c));
+check(referenceChars.length === 5887 && E.getStats().referenceChars === referenceChars.length, '参考字库应包含 5887 个未入核心字库的一二级字');
+check(referenceChars.every((char) => char.supplement && !char.unknown && !coreCharSet.has(char.c)), '参考字应只含客观补充字且不与核心字库重复');
+check(referenceChars.every((char) => char.p && char.py && char.s > 0 && char.rad && char.lv), '参考字应带拼音、笔画、部首与等级');
+check(referenceChars.some((char) => char.c === '栩') && E.filterChars({}).every((char) => !char.supplement), '参考字不应进入默认生成池');
+const refFiltered = E.filterChars({ charPool: ['栩', '清'] });
+check(refFiltered.some((char) => char.c === '栩' && char.supplement) && refFiltered.some((char) => char.c === '清' && !char.supplement), '字池筛选应允许参考字作为补充字进入生成池');
+const refGen = E.generateNames({ surname: '介', count: 4, totalLimit: 4, seed: 1, minScore: 0, charPool: ['栩', '清'] });
+check(refGen.names.length > 0 && refGen.names.every((item) => item.chars.every((char) => ['栩', '清'].indexOf(char.c) >= 0)), '字池中的参考字应可参与常规生成');
+check(refGen.names.some((item) => item.chars.some((char) => char.c === '栩' && char.supplement)), '参考字参与生成时应保留补充字标记');
+const defaultGen = E.generateNames({ surname: '介', count: 20, totalLimit: 20, seed: 1, minScore: 0 });
+check(defaultGen.names.every((item) => item.chars.every((char) => !char.supplement)), '默认生成不应偷偷混入参考字');
+const refScan = E.scanTop({ surname: '介', count: 4, limit: 4, minScore: 0, charPool: ['栩', '墨'] });
+check(refScan.names.length > 0 && refScan.names.every((item) => item.chars.every((char) => ['栩', '墨'].indexOf(char.c) >= 0)), '扫库应可使用字池中的参考字');
+const refDaily = E.dailyName({ surname: '介', charPool: ['栩', '墨'] }, new Date('2026-12-20T00:00:00Z'));
+check(!!refDaily && ['栩', '墨'].indexOf(refDaily.given.charAt(0)) >= 0 && ['栩', '墨'].indexOf(refDaily.given.charAt(1)) >= 0, '每日推荐应可使用字池中的参考字');
 const structureList = E.getStructures();
 check(Array.isArray(structureList) && structureList.indexOf('上下') >= 0 && structureList.indexOf('左右') >= 0 && structureList.indexOf('独体') >= 0, '引擎应提供字形结构选项');
 const upChar = D.chars.find((char) => char.st === '上下');
@@ -877,6 +896,14 @@ check(html.includes('<script src="./data.js"></script>'), 'index.html 缺少 dat
 check(html.includes('<script src="./engine.js"></script>'), 'index.html 缺少 engine.js');
 check(html.includes('<script src="./custom-lib.js"></script>'), 'index.html 缺少 custom-lib.js');
 check(html.includes('<script src="./app.js"></script>'), 'index.html 缺少 app.js');
+check(html.includes('id="libraryModeCore"') && html.includes('id="libraryModeRef"') && html.includes('id="referenceLibrary"') && html.includes('id="coreLibrary"'), '字库页应提供核心字库/参考字库切换');
+check(html.includes('id="refSearch"') && html.includes('id="refLevel"') && html.includes('id="refRadical"') && html.includes('id="refStatus"') && html.includes('id="refStrokeMin"') && html.includes('id="refStrokeMax"'), '参考字库应提供搜索与等级/部首/状态/笔画筛选');
+check(html.includes('id="refCharGrid"') && html.includes('id="refMoreBtn"') && html.includes('id="refCharCount"') && html.includes('id="refModeCount"'), '参考字库应提供分页网格与数量统计');
+check(appSource.includes('function renderReferenceLibrary') && appSource.includes('E.getReferenceChars()') && appSource.includes('referenceCardHtml'), '应用应渲染参考字库并读取参考字数据');
+check(appSource.includes('data-ref-open') && appSource.includes('data-ref-pool') && appSource.includes('data-ref-custom'), '参考字卡片应支持详情、字池与自定义入口');
+check(appSource.includes('function addReferenceToCustom') && appSource.includes('custom-add') && appSource.includes('加入自定义字库'), '参考字应可带入自定义字库表单');
+check(appSource.includes("state.libraryMode === 'reference'") && appSource.includes('libraryModeRef') && appSource.includes('renderReferenceLibrary()'), '应用应切换并刷新参考字库视图');
+check(css.includes('.library-mode-btn') && css.includes('.ref-grid') && css.includes('.ref-card') && css.includes('.ref-actions'), '参考字库应有独立布局与操作样式');
 check(html.includes('id="tab-custom"') && html.includes('id="panel-custom"') && html.includes('id="customList"'), 'index.html 缺少自定义字库界面');
 check(appSource.includes('NamingCustomLib') && appSource.includes('customOptions'), '应用应可插拔接入自定义字库');
 check(html.includes('./manifest.json'), 'index.html 缺少 manifest');
@@ -921,7 +948,7 @@ check(manifest.background_color === '#f4efe2', 'manifest 背景色应为宣纸�
 check(rootHtml.includes("openGame('naming')"), '根页面缺少命名应用入口');
 check(rootHtml.includes('宝宝起名'), '根页面缺少命名应用文案');
 check(rootSw.includes('v132'), '根 Service Worker 版本应升级到 v132');
-check(localSw.includes("const CACHE = 'naming-v27'"), '缺少独立命名应用缓存版本');
+check(localSw.includes("const CACHE = 'naming-v28'"), '缺少独立命名应用缓存版本');
 check(html.includes('id="tab-idiom"') && html.includes('id="panel-idiom"') && html.includes('id="idiomPatterns"'), 'index.html 缺少成语起名界面');
 check(html.includes('id="idiomAllowSupplement"') && html.includes('id="idiomResults"'), '成语界面缺少补充字开关或结果容器');
 check(html.includes('id="idiomSort"') && html.includes('value="sound"') && html.includes('value="meaning"') && html.includes('value="pattern"') && html.includes('value="random"'), '成语界面缺少排序选项');
