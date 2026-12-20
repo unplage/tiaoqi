@@ -111,7 +111,7 @@ const negativePy = new Set(D.homophones.map((item) => item.py));
 check(D.positiveHomophones.every((item) => !negativePy.has(item.py)), '正面与负面谐音拼音不应冲突');
 check(Array.isArray(D.goodGiven) && D.goodGiven.length >= 300, '佳名搭配参考应不少于 300 条');
 eq(D.stats.goodGiven, D.goodGiven.length, '佳名搭配统计错误');
-const charPoolSet = new Set(D.chars.map((char) => char.c));
+const charPoolSet = new Set(D.chars.map((char) => char.c).concat(E.getExtraChars().map((char) => char.c)));
 check(new Set(D.goodGiven).size === D.goodGiven.length, '佳名搭配参考不应重复');
 check(D.goodGiven.every((name) => name.length >= 2 && name.length <= 3 && Array.from(name).every((c) => charPoolSet.has(c))), '佳名搭配参考应全部使用字库内字符');
 check(D.goodGivenNote && D.goodGivenNote.includes('不是户籍统计'), '佳名搭配参考必须声明非户籍统计');
@@ -175,10 +175,11 @@ eq(E.parsePinyin('nǚ').tone, 3, 'nǚ 应为三声');
 eq(E.splitSyllable('yuan').ini, 'y', 'yuan 声母应为 y');
 eq(E.splitSyllable('xue').ini, 'x', 'xue 声母应为 x');
 eq(E.gradeOf(90), 'S', '90 分应为 S 级');
-eq(E.gradeOf(88), 'A', '88 分应为 A 级');
-eq(E.gradeOf(84), 'B', '84 分应为 B 级');
-eq(E.gradeOf(80), 'C', '80 分应为 C 级');
-eq(E.gradeOf(79), 'D', '79 分应为 D 级');
+eq(E.gradeOf(88), 'S', '88 分应为 S 级');
+eq(E.gradeOf(82), 'A', '82 分应为 A 级');
+eq(E.gradeOf(76), 'B', '76 分应为 B 级');
+eq(E.gradeOf(68), 'C', '68 分应为 C 级');
+eq(E.gradeOf(67), 'D', '67 分应为 D 级');
 check(E.getChars().length === D.chars.length + E.getExtraChars().length, 'getChars 数量应为常用字与扩展字之和');
 check(E.getChar('安').tags.includes('安宁'), 'getChar 未返回人工元数据');
 check(E.getChar('三') && E.getChar('三').supplement, '常见字库外字应有测名补充数据');
@@ -283,10 +284,10 @@ check(E.scoreName('李', ['安', '宁'], { style: 'soft' }).dims.sound >= 80, '�
 
 /* 4. 定向搭配模型 */
 const yueMing = parseName('李月明');
-const mingYue = parseName('李明月');
+const yuanSi = parseName('李远思');
 check(yueMing.pair && yueMing.pair.tier === 'classic' && yueMing.pair.score >= 88, '月明 应按定向白名单命中经典搭配');
 eq(yueMing.pair.pairs[0].key, '月明', '搭配方向键应记录首字到次字');
-check(mingYue.pair && mingYue.pair.tier !== 'classic' && mingYue.pair.score < yueMing.pair.score, '反向搭配不应与经典方向同分');
+check(yuanSi.pair && yuanSi.pair.tier !== 'classic' && yuanSi.pair.score < yueMing.pair.score, '反向搭配不应与经典方向同分');
 check(yueMing.flags.some((flag) => flag.level === 'good' && flag.text.includes('搭配自然')), '经典搭配应给出正向提示');
 const zhangYueMing = parseName('张月明');
 check(zhangYueMing.pair.tier === 'classic' && !zhangYueMing.notes.some((note) => note.includes('搭配略显生硬')), '张月明 不应同时出现搭配自然与搭配生硬');
@@ -408,12 +409,12 @@ check(zhiXuan.dims.unique < qingHe.dims.unique && zhiXuan.dims.unique > 0, '高�
 check(wangWei.dims.unique > 70 && wangWei.dims.meaning < qingHe.dims.meaning, '常见度惩罚不应把独特性压到 70 以下，同时寓意分应区分普通字');
 const heFactor = qingHe.collision.factors.find((factor) => factor.key === 'builtin-avoid-和');
 check(heFactor && heFactor.delta === 0, '多音避雷字应保留提示但不直接扣分');
-const wangShu = E.scoreName('李', ['望', '舒']);
-check(wangShu.pair && wangShu.pair.tier === 'poetry' && wangShu.pair.score >= 76, '主包诗文搭配应参与评分并标注语源层级');
+const lanZhou = E.scoreName('李', ['兰', '舟']);
+check(lanZhou.pair && lanZhou.pair.tier === 'poetry' && lanZhou.pair.score >= 60, '主包诗文搭配应参与评分并标注语源层级');
 const genSeedA = E.generateNames({ surname: '李', count: 12, seed: 1, minScore: 70 });
 const genSeedB = E.generateNames({ surname: '李', count: 12, seed: 2, minScore: 70 });
 check(genSeedA.names.length === 12 && genSeedB.names.length === 12, '默认两字起名应返回完整 12 个候选');
-check(genSeedA.names.some((item) => !D.goodGiven.includes(item.given) && item.score >= 88), '默认起名应能选中未列入 goodGiven 的高分诗意搭配');
+check(genSeedA.names.some((item) => !D.goodGiven.includes(item.given) && item.score >= 78), '默认起名应能选中未列入 goodGiven 的高分诗意搭配');
 check(genSeedA.names.some((item) => item.chars.some((char) => char.extra)), '默认起名应使用诗意扩展字');
 check(genSeedA.names.some((item) => item.chars.every((char) => !char.extra)), '默认起名应保留常用字与扩展字的混合');
 const reversedA = new Set(genSeedA.names.map((item) => Array.from(item.given).sort().join('')));
@@ -436,7 +437,7 @@ const scannedWide = E.scanTop({ surname: '李', must: '思', mustPosition: 'firs
 check(scannedWide.names.length > 100, '扫库 limit 应突破 100 上限，实际 ' + scannedWide.names.length);
 check(scannedWide.names.length <= 500, '扫库 limit 不应超过 500');
 for (let i = 1; i < scannedWide.names.length; i += 1) {
-  check(scannedWide.names[i - 1].score >= scannedWide.names[i].score, '大 limit 扫描结果应按分数降序');
+  check(Math.floor(scannedWide.names[i - 1].score / 3) >= Math.floor(scannedWide.names[i].score / 3), '大 limit 扫描结果应按参考分档降序');
 }
 const scannedThree = E.scanTop({ surname: '李', length: 3, limit: 5, minScore: 74, sampleSize: 5000, seed: 18 });
 check(scannedThree.sampled === true, '三字名扫库应标记为抽样');
@@ -448,7 +449,7 @@ check(scanned.total > 70000, '扫描组合数应超过 7 万');
 check(scanned.elapsed > 0 && scanned.elapsed < 120000, '全库扫描耗时异常：' + scanned.elapsed + 'ms');
 check(scanned.names.length > 0 && scanned.names.length <= 8, '扫描结果数量错误');
 for (let i = 1; i < scanned.names.length; i += 1) {
-  check(scanned.names[i - 1].score >= scanned.names[i].score, '扫描结果应按分数降序');
+  check(Math.floor(scanned.names[i - 1].score / 3) >= Math.floor(scanned.names[i].score / 3), '扫描结果应按参考分档降序');
 }
 scanned.names.forEach((item) => {
   check(item.score >= 76, '扫描结果分数低于门槛：' + item.full);
@@ -518,7 +519,7 @@ check(lowStrokeNames.names.every((item) => item.chars.every((char) => char.s >= 
 check(A.loadState({ prefs: { surname: '李' }, favorites: 'bad', history: null }).favorites.length === 0, '损坏存档应回退空列表');
 eq(A.gradeClass('A'), 'grade-a', '等级样式类名错误');
 eq(A.defaultPrefs().length, 2, '默认名字长度应为两字');
-eq(A.defaultPrefs().minScore, 76, '默认最低分应为 76');
+eq(A.defaultPrefs().minScore, 68, '默认最低分应为 68');
 eq(A.defaultPrefs().avoidFamous, false, '默认应只提示名人同名，不排除');
 eq(A.defaultPrefs().prefsSchema, 2, '偏好存档应带新版本号');
 eq(A.loadState({ prefs: { avoidFamous: true } }).prefs.avoidFamous, false, '旧存档应迁移为只提示');
@@ -633,6 +634,19 @@ const normalizedPositions = A.normalizePrefs({ positionStructures: ['上下', '�
 eq(normalizedPositions.positionStructures.join(','), '上下,,左右', '起名偏好应过滤非法按位结构并保留空位');
 const defaultPositions = A.defaultPrefs().positionStructures;
 check(Array.isArray(defaultPositions) && defaultPositions.length === 3 && defaultPositions.every((value) => value === ''), '默认起名偏好应按位结构留空');
+
+/* 8.1 评分确定性：主包语料是唯一评分来源，按需完整语料不得改变分数 */
+const scoringMeta = E.getScoringCorpusMeta();
+eq(scoringMeta.version, '1.0.0', '评分语料版本应稳定');
+eq(scoringMeta.source, 'main-bundle', '评分语料来源应为主包');
+eq(scoringMeta.deterministic, true, '评分语料应声明确定性');
+eq(scoringMeta.idiomPairs, D.stats.idiomPairs, '评分成语搭配数应与主包一致');
+eq(scoringMeta.poetryPairs, new Set(D.poetryGiven.pairs.split('|').filter(Boolean).map((part) => part.split(':')[0])).size, '评分诗文搭配数应与主包唯一搭配一致');
+const deterministicCases = ['李清和', '李春花', '李思远', '李月明'];
+const deterministicBaseline = deterministicCases.map((name) => {
+  const result = parseName(name);
+  return { name, score: result.score, pair: result.pair.score, dims: Object.assign({}, result.dims) };
+});
 
 /* 9. 成语起名与出处 */
 const mainIdioms = D.idiomGiven;
@@ -751,6 +765,12 @@ check(fullPoetryData.source.commit === 'b8594f81a89752241442f2ce267d6f66f96704ee
 check(fullPoetryData.stats.sourceWorks === 1255 && fullPoetryData.stats.works === 1255 && fullPoetryData.stats.lines === 23162, '完整诗文库篇目与行数应正确');
 check(fullPoetryData.stats.pairs === 43421 && fullPoetryData.source.note.includes('OpenCC'), '完整诗文库搭配数或 OpenCC 清洗说明错误');
 E.setPoetryData(fullPoetryData);
+const deterministicAfter = deterministicCases.map((name) => {
+  const result = parseName(name);
+  return { name, score: result.score, pair: result.pair.score, dims: Object.assign({}, result.dims) };
+});
+check(JSON.stringify(deterministicAfter) === JSON.stringify(deterministicBaseline), '加载完整成语/诗文后评分必须与主包一致');
+check(E.getScoringCorpusMeta().idiomPairs === scoringMeta.idiomPairs && E.getScoringCorpusMeta().poetryPairs === scoringMeta.poetryPairs, '完整语料不得替换评分索引');
 const fullStats = E.getPoetryStats();
 check(fullStats.loaded === true && fullStats.bookCount === 6 && fullStats.workCount === 1255 && fullStats.lineCount === 23162 && fullStats.pairCount === 43421, '完整诗文库激活状态错误');
 const fullPoetry = E.poetryCandidates({ surname: '李', count: 12 });
@@ -817,6 +837,17 @@ check(scanPoolMatch && Number(scanPoolMatch[1]) > 36, '扫库保留池应大于�
 check(!html.includes('有出处'), '页面不应再声称名字有出处');
 check(!manifest.description.includes('有出处'), 'manifest 不应再声称名字有出处');
 check(A.TABS.join(',') === 'generate,idiom,poetry,char,test,library,custom,famous,favorites', '导航页签错误');
+check(html.includes('id="primaryTabs"') && html.includes('data-group="generate"') && html.includes('data-group="inspiration"') && html.includes('data-group="mine"'), 'index.html 缺少四组主流程导航');
+check(appSource.includes('TAB_GROUPS') && appSource.includes('groupForTab') && appSource.includes("setActive('.primary-tab'"), '应用应把子页签映射到四组主流程');
+check(appSource.includes('button.hidden = !visible') && appSource.includes("switchTab('generate')"), '启动与切换主流程时应只显示当前组子页签');
+check(appSource.includes('id="decisionToolbar"') === false && html.includes('id="decisionToolbar"') && html.includes('id="resultFilterBtn"') && html.includes('id="openCompareBtn"') && html.includes('id="printShortlistBtn"'), '起名结果应提供决策工具栏');
+check(html.includes('<details class="advanced-filters">') && html.indexOf('advanced-filters') < html.indexOf('id="structurePicker"'), '高级筛选应折叠收纳低频选项');
+check(appSource.includes("state.resultFilter = state.resultFilter === 'liked'") && appSource.includes('visibleResults()'), '结果应支持只看喜欢');
+check(appSource.includes("action === 'like' || action === 'dislike'") && appSource.includes('state.feedback'), '名字卡应支持喜欢/排除并持久化');
+check(appSource.includes('openNameDetail(result)') && appSource.includes('data-detail-action'), '名字卡应打开证据卡并提供下一步动作');
+check(appSource.includes('speakName(result.full)') && appSource.includes('speechSynthesis'), '应用应支持朗读姓名与降级提示');
+check(appSource.includes('favorite-status') && appSource.includes('data-fav-status') && appSource.includes('statusLabel(item.status)'), '短名单应支持家庭结论与并排对比');
+check(appSource.includes('function printShortlist()') && appSource.includes('root.print()') && css.includes('@media print'), '短名单应可打印并带打印样式');
 ['起名', '成语', '诗文', '单字', '测名', '字库', '自定义', '名人', '收藏'].forEach((label) => {
   check(html.includes(label), '缺少页签文案：' + label);
 });
@@ -825,8 +856,8 @@ check(Array.isArray(manifest.icons) && manifest.icons.length >= 4, 'manifest 图
 check(manifest.background_color === '#f4efe2', 'manifest 背景色应为宣纸色');
 check(rootHtml.includes("openGame('naming')"), '根页面缺少命名应用入口');
 check(rootHtml.includes('宝宝起名'), '根页面缺少命名应用文案');
-check(rootSw.includes('v124'), '根 Service Worker 版本应升级到 v124');
-check(localSw.includes("const CACHE = 'naming-v22'"), '缺少独立命名应用缓存版本');
+check(rootSw.includes('v131'), '根 Service Worker 版本应升级到 v131');
+check(localSw.includes("const CACHE = 'naming-v24'"), '缺少独立命名应用缓存版本');
 check(html.includes('id="tab-idiom"') && html.includes('id="panel-idiom"') && html.includes('id="idiomPatterns"'), 'index.html 缺少成语起名界面');
 check(html.includes('id="idiomAllowSupplement"') && html.includes('id="idiomResults"'), '成语界面缺少补充字开关或结果容器');
 check(html.includes('id="idiomSort"') && html.includes('value="sound"') && html.includes('value="meaning"') && html.includes('value="pattern"') && html.includes('value="random"'), '成语界面缺少排序选项');

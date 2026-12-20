@@ -28,16 +28,22 @@
     <div class="stat-row" id="statRow" aria-label="字库统计"></div>
   </header>
 
-  <nav class="tabs" id="tabs" role="tablist" aria-label="功能导航">
-    <button class="tab active" id="tab-generate" data-tab="generate" type="button" role="tab" aria-controls="panel-generate" aria-selected="true" tabindex="0"><span>起</span>起名</button>
-    <button class="tab" id="tab-idiom" data-tab="idiom" type="button" role="tab" aria-controls="panel-idiom" aria-selected="false" tabindex="-1"><span>语</span>成语</button>
-    <button class="tab" id="tab-poetry" data-tab="poetry" type="button" role="tab" aria-controls="panel-poetry" aria-selected="false" tabindex="-1"><span>诗</span>诗文</button>
-    <button class="tab" id="tab-char" data-tab="char" type="button" role="tab" aria-controls="panel-char" aria-selected="false" tabindex="-1"><span>字</span>单字</button>
-    <button class="tab" id="tab-test" data-tab="test" type="button" role="tab" aria-controls="panel-test" aria-selected="false" tabindex="-1"><span>测</span>测名</button>
-    <button class="tab" id="tab-library" data-tab="library" type="button" role="tab" aria-controls="panel-library" aria-selected="false" tabindex="-1"><span>典</span>字库</button>
-    <button class="tab" id="tab-custom" data-tab="custom" type="button" role="tab" aria-controls="panel-custom" aria-selected="false" tabindex="-1"><span>增</span>自定义</button>
-    <button class="tab" id="tab-famous" data-tab="famous" type="button" role="tab" aria-controls="panel-famous" aria-selected="false" tabindex="-1"><span>贤</span>名人</button>
-    <button class="tab" id="tab-favorites" data-tab="favorites" type="button" role="tab" aria-controls="panel-favorites" aria-selected="false" tabindex="-1"><span>藏</span>收藏</button>
+  <nav class="primary-tabs" id="primaryTabs" aria-label="起名流程">
+    <button class="primary-tab active" data-group="generate" aria-pressed="true" type="button"><span>一</span>找名字</button>
+    <button class="primary-tab" data-group="test" aria-pressed="false" type="button"><span>二</span>测已有名</button>
+    <button class="primary-tab" data-group="inspiration" aria-pressed="false" type="button"><span>三</span>找灵感</button>
+    <button class="primary-tab" data-group="mine" aria-pressed="false" type="button"><span>四</span>我的短名单</button>
+  </nav>
+  <nav class="tabs subtabs" id="tabs" role="tablist" aria-label="当前分组工具">
+    <button class="tab active" id="tab-generate" data-tab="generate" data-group="generate" type="button" role="tab" aria-controls="panel-generate" aria-selected="true" tabindex="0"><span>起</span>起名</button>
+    <button class="tab" id="tab-test" data-tab="test" data-group="test" type="button" role="tab" aria-controls="panel-test" aria-selected="false" tabindex="-1" hidden><span>测</span>测名</button>
+    <button class="tab" id="tab-idiom" data-tab="idiom" data-group="inspiration" type="button" role="tab" aria-controls="panel-idiom" aria-selected="false" tabindex="-1" hidden><span>语</span>成语</button>
+    <button class="tab" id="tab-poetry" data-tab="poetry" data-group="inspiration" type="button" role="tab" aria-controls="panel-poetry" aria-selected="false" tabindex="-1" hidden><span>诗</span>诗文</button>
+    <button class="tab" id="tab-char" data-tab="char" data-group="inspiration" type="button" role="tab" aria-controls="panel-char" aria-selected="false" tabindex="-1" hidden><span>字</span>单字</button>
+    <button class="tab" id="tab-library" data-tab="library" data-group="inspiration" type="button" role="tab" aria-controls="panel-library" aria-selected="false" tabindex="-1" hidden><span>典</span>字库</button>
+    <button class="tab" id="tab-famous" data-tab="famous" data-group="inspiration" type="button" role="tab" aria-controls="panel-famous" aria-selected="false" tabindex="-1" hidden><span>贤</span>名人</button>
+    <button class="tab" id="tab-favorites" data-tab="favorites" data-group="mine" type="button" role="tab" aria-controls="panel-favorites" aria-selected="false" tabindex="-1" hidden><span>藏</span>短名单</button>
+    <button class="tab" id="tab-custom" data-tab="custom" data-group="mine" type="button" role="tab" aria-controls="panel-custom" aria-selected="false" tabindex="-1" hidden><span>增</span>自定义字</button>
   </nav>
 
   <main>
@@ -92,6 +98,8 @@
             <span class="micro">可多选，留空为不限</span>
           </div>
           <div class="tag-picker" id="tagPicker"></div>
+          <details class="advanced-filters">
+            <summary><span>更多筛选</span><small>字形结构、音色、声调、笔画与参考分区间</small></summary>
           <div class="structure-filter">
             <div class="field-head">
               <label class="field-label">字形结构</label>
@@ -150,10 +158,10 @@
               </div>
             </div>
             <div>
-              <label class="field-label">展示分区间 <b id="scoreRangeVal">76–100</b></label>
+              <label class="field-label">参考分区间 <b id="scoreRangeVal">68–100</b></label>
               <div class="range-pair">
-                <label class="range-inline">最低 <b id="minScoreVal">76</b><input id="minScoreRange" type="range" min="0" max="100" step="1" value="76" aria-label="最低展示分"></label>
-                <label class="range-inline">最高 <b id="maxScoreVal">100</b><input id="maxScoreRange" type="range" min="0" max="100" step="1" value="100" aria-label="最高展示分"></label>
+                <label class="range-inline">最低 <b id="minScoreVal">68</b><input id="minScoreRange" type="range" min="0" max="100" step="1" value="68" aria-label="最低参考分"></label>
+                <label class="range-inline">最高 <b id="maxScoreVal">100</b><input id="maxScoreRange" type="range" min="0" max="100" step="1" value="100" aria-label="最高参考分"></label>
               </div>
             </div>
           </div>
@@ -185,11 +193,13 @@
             <label class="toggle"><input id="allowRepeat" type="checkbox"> 允许叠字</label>
           </div>
 
+          </details>
+
           <div class="form-actions">
             <button class="primary" id="generateBtn" type="button">生成名字</button>
             <button class="ghost" id="scanBtn" type="button">扫全库选优</button>
           </div>
-          <p class="micro" id="generateMeta">会在候选字中组合、过滤，再按音形义排序，并给出撞名与谐音提示。</p>
+          <p class="micro" id="generateMeta">会在候选字中组合、过滤，再综合音形义与搭配分档轮换展示，并给出撞名与谐音提示。</p>
         </aside>
 
         <section class="results-card" aria-live="polite">
@@ -200,11 +210,19 @@
             </div>
             <span class="count" id="resultsCount">0 个</span>
           </div>
+          <div class="decision-toolbar" id="decisionToolbar">
+            <div class="decision-hint"><b>决策台</b><span>喜欢就留下，不喜欢就排除；最后只比较 2–4 个。</span></div>
+            <div class="decision-actions">
+              <button class="tiny" id="resultFilterBtn" type="button">只看喜欢</button>
+              <button class="tiny" id="openCompareBtn" type="button">查看对比</button>
+              <button class="tiny" id="printShortlistBtn" type="button">打印短名单</button>
+            </div>
+          </div>
           <div class="result-list" id="resultList">
             <div class="empty">
               <span class="empty-seal">名</span>
               <h3>还没有生成名字</h3>
-              <p>填好姓氏与偏好，点“生成名字”。也可以先点“扫全库选优”，看看当前条件下分数最高的一批。</p>
+              <p>填好姓氏与偏好，点“生成名字”。也可以先点“扫全库选优”，看看当前条件下综合表现较好的一批。</p>
             </div>
           </div>
         </section>
@@ -232,10 +250,10 @@
         </div>
         <div class="field-head">
           <label class="field-label" for="idiomSort">排序方式</label>
-          <span class="micro">综合分含音韵律、寓意、字形、独特性与搭配；随机排序每次搜索会换一批</span>
+          <span class="micro">综合参考分含音韵律、寓意、字形、独特性与搭配；同分档会轮换展示，随机排序每次搜索会换一批</span>
         </div>
         <select id="idiomSort">
-          <option value="score">综合排序（默认）</option>
+          <option value="score">综合分档（默认，同档轮换）</option>
           <option value="sound">音律优先（按音韵分）</option>
           <option value="meaning">寓意优先（按寓意分）</option>
           <option value="pattern">取字位置自然优先</option>
@@ -317,7 +335,7 @@
           <div>
             <label class="field-label" for="poetrySort">排序方式</label>
             <select id="poetrySort">
-              <option value="score">综合排序（默认）</option>
+              <option value="score">综合分档（默认，同档轮换）</option>
               <option value="sound">音律优先（按音韵分）</option>
               <option value="meaning">寓意优先（按寓意分）</option>
               <option value="random">随机排序（每次搜索换一批）</option>
@@ -573,6 +591,7 @@
         <span class="count" id="favoriteCount">0 个</span>
       </div>
       <div class="row">
+        <button class="ghost" id="printShortlistBtn2" type="button">打印短名单</button>
         <button class="ghost" id="exportFavorites" type="button">导出收藏</button>
         <button class="ghost" id="importFavoritesBtn" type="button">导入收藏</button>
         <input id="importFavorites" type="file" accept="application/json,.json" hidden>

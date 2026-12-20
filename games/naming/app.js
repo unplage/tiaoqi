@@ -9,6 +9,13 @@
   var CustomLib = root.NamingCustomLib || null;
   var STORAGE_KEY = 'tiaoqi.naming.v1';
   var TABS = ['generate', 'idiom', 'poetry', 'char', 'test', 'library', 'custom', 'famous', 'favorites'];
+  var TAB_GROUPS = {
+    generate: ['generate'],
+    test: ['test'],
+    inspiration: ['idiom', 'poetry', 'char', 'library', 'famous'],
+    mine: ['favorites', 'custom']
+  };
+  var GROUP_LABELS = { generate: '找名字', test: '测已有名', inspiration: '找灵感', mine: '我的短名单' };
   var DIM_LABELS = { sound: '音韵', shape: '字形', meaning: '寓意', unique: '独特', pair: '搭配' };
   var GENDER_LABELS = { n: '中性', m: '偏男宝', f: '偏女宝' };
   var STYLE_LABELS = { any: '不限', loud: '响亮', soft: '柔和' };
@@ -31,6 +38,8 @@
     favorites: [],
     compare: [],
     history: [],
+    feedback: {},
+    resultFilter: 'all',
     testReadingChoices: {},
     scanning: false,
     scanCancel: null,
@@ -141,7 +150,7 @@
       avoidHomophone: true,
       allowRepeat: false,
       count: 12,
-      minScore: 76,
+      minScore: 68,
       maxScore: 100,
       seed: 0
     };
@@ -181,7 +190,7 @@
     p.count = clamp(parseInt(p.count, 10) || 12, 1, 60);
     var rawMinScore = parseInt(p.minScore, 10);
     var rawMaxScore = parseInt(p.maxScore, 10);
-    p.minScore = isNaN(rawMinScore) ? 76 : clamp(rawMinScore, 0, 100);
+    p.minScore = isNaN(rawMinScore) ? 68 : clamp(rawMinScore, 0, 100);
     p.maxScore = isNaN(rawMaxScore) ? 100 : clamp(rawMaxScore, 0, 100);
     if (p.minScore > p.maxScore) {
       var swapScore = p.minScore;
@@ -209,6 +218,7 @@
       badges: Array.isArray(item.badges) ? item.badges.slice(0, 3).map(function (text) { return String(text).slice(0, 12); }) : [],
       idiom: String(item.idiom || '').slice(0, 16),
       note: String(item.note || '').slice(0, 80),
+      status: ['pending', 'leaning', 'cut'].indexOf(item.status) >= 0 ? item.status : 'pending',
       savedAt: Number(item.savedAt) || Date.now()
     };
   }
@@ -275,10 +285,17 @@
     if (prefsRaw.prefsSchema !== 2 && prefsRaw.avoidFamous === true) {
       prefsRaw = Object.assign({}, prefsRaw, { avoidFamous: false });
     }
+    var feedback = {};
+    if (value.feedback && typeof value.feedback === 'object') {
+      Object.keys(value.feedback).forEach(function (name) {
+        if (['like', 'dislike'].indexOf(value.feedback[name]) >= 0) feedback[String(name).slice(0, 8)] = value.feedback[name];
+      });
+    }
     return {
       prefs: normalizePrefs(prefsRaw),
       favorites: normalizeFavorites(value.favorites),
-      history: normalizeHistory(value.history)
+      history: normalizeHistory(value.history),
+      feedback: feedback
     };
   }
 
@@ -309,6 +326,7 @@
       badges: badgesOf(result),
       idiom: idiom || '',
       note: '',
+      status: 'pending',
       savedAt: Date.now()
     };
   }
@@ -437,7 +455,8 @@
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
         prefs: state.prefs,
         favorites: state.favorites,
-        history: state.history
+        history: state.history,
+        feedback: state.feedback
       }));
     } catch (err) {
       /* 本地存储不可用时保持当前会话 */
@@ -538,12 +557,26 @@
     }
   }
 
+  function groupForTab(tab) {
+    var groups = Object.keys(TAB_GROUPS);
+    for (var i = 0; i < groups.length; i += 1) {
+      if (TAB_GROUPS[groups[i]].indexOf(tab) >= 0) return groups[i];
+    }
+    return 'generate';
+  }
+
   function switchTab(tab) {
     if (TABS.indexOf(tab) < 0) return;
-    if (tab === 'custom' && !CustomLib) return;
-    setActive('.tab', 'data-tab', tab);
+    if (tab === 'custom' && !CustomLib) tab = 'favorites';
+    var group = groupForTab(tab);
+    setActive('.primary-tab', 'data-group', group);
+    $$('.primary-tab').forEach(function (button) {
+      button.setAttribute('aria-pressed', button.getAttribute('data-group') === group ? 'true' : 'false');
+    });
     $$('.tab').forEach(function (button) {
       var selected = button.getAttribute('data-tab') === tab;
+      var visible = button.getAttribute('data-group') === group;
+      button.hidden = !visible;
       button.setAttribute('aria-selected', selected ? 'true' : 'false');
       button.tabIndex = selected ? 0 : -1;
     });
@@ -781,11 +814,18 @@
       els.resultsCount.textContent = '0 个';
       return;
     }
+    if (state.resultFilter === 'liked') {
+      els.resultsCount.textContent = visibleResults().length + ' 个喜欢 / ' + total + ' 个';
+      return;
+    }
     els.resultsCount.textContent = state.resultShown >= total ? total + ' 个' : state.resultShown + ' / ' + total + ' 个';
   }
 
   function applyGenerateResult(result) {
-    state.results = result.names;
+    var names = Array.isArray(result.names) ? result.names.slice() : [];
+    var filtered = names.filter(function (item) { return state.feedback[item.full] !== 'dislike'; });
+    state.results = filtered.length ? filtered : names;
+    state.resultFilter = 'all';
     state.resultShown = Math.min(state.results.length, Math.max(parseInt(state.prefs && state.prefs.count, 10) || 12, 1));
     if (els.generateMeta) {
       var note = result.sampled ? '（三字名采用抽样扫描）' : '';
@@ -794,11 +834,11 @@
           ? '；保留前 ' + result.names.length + ' 个，先展示 ' + state.resultShown + ' 个，可继续展开。'
           : '；展示前 ' + result.names.length + ' 个。';
         var scanRange = (result.minScore !== undefined ? result.minScore : state.prefs.minScore) + '–' + (result.maxScore !== undefined ? result.maxScore : state.prefs.maxScore);
-        els.generateMeta.textContent = '已扫描 ' + formatNumber(result.scanned) + ' 种组合' + note + '，展示分区间 ' + scanRange + '，用时 ' + (result.elapsed / 1000).toFixed(1) + ' 秒' + tail;
+        els.generateMeta.textContent = '已扫描 ' + formatNumber(result.scanned) + ' 种组合' + note + '，参考分区间 ' + scanRange + '，用时 ' + (result.elapsed / 1000).toFixed(1) + ' 秒' + tail;
       } else {
         var below = (result.names || []).filter(function (item) { return item.relaxedBelow; }).length;
         var scoreRange = (result.minScore !== undefined ? result.minScore : state.prefs.minScore) + '–' + (result.maxScore !== undefined ? result.maxScore : state.prefs.maxScore);
-        els.generateMeta.textContent = '候选字筛后 ' + result.poolSize + ' 个，共 ' + formatNumber(result.combos) + ' 种有效组合；展示分区间 ' + scoreRange + (result.relaxed ? '，区间内数量不足，已放宽下限展示' + (below ? '，其中 ' + below + ' 个低于区间下限已标注' : '') : '') + '。';
+        els.generateMeta.textContent = '候选字筛后 ' + result.poolSize + ' 个，共 ' + formatNumber(result.combos) + ' 种有效组合；参考分区间 ' + scoreRange + (result.relaxed ? '，区间内数量不足，已放宽下限展示' + (below ? '，其中 ' + below + ' 个低于区间下限已标注' : '') : '') + '。';
       }
     }
     updateResultsCount();
@@ -1583,14 +1623,26 @@
     }).join('');
   }
 
+  function favoriteOf(name) {
+    return state.favorites.find(function (item) { return item.full === name; }) || null;
+  }
+
+  function isCompared(name) {
+    return state.compare.indexOf(name) >= 0;
+  }
+
   function nameCard(result, index, context) {
-    var fav = state.favorites.some(function (item) { return item.full === result.full; });
+    var fav = !!favoriteOf(result.full);
+    var compared = isCompared(result.full);
+    var feedback = state.feedback[result.full] || '';
+    var status = feedback === 'like' ? '喜欢' : feedback === 'dislike' ? '已排除' : '';
     return '<article class="name-card" data-name-index="' + index + '" data-context="' + context + '">' +
       '<div class="name-card-top">' +
         '<div class="name-heading"><h3>' + esc(result.full) + '</h3><p>' + esc(result.pinyin) + '</p></div>' +
         '<div class="score-badge ' + gradeClass(result.grade) + '"><b>' + result.score + '</b><span>' + esc(result.grade) + '</span></div>' +
       '</div>' +
       '<div class="name-tags">' + (result.tags || []).slice(0, 4).map(function (tag) { return '<span>' + esc(tag) + '</span>'; }).join('') +
+        (status ? '<span class="feedback-tag">' + esc(status) + '</span>' : '') +
         (result.collision ? '<span class="risk ' + riskClass(result.collision) + '">' + esc(riskText(result)) + '</span>' : '') +
         (result.relaxedBelow ? '<span class="risk risk-mid">低于目标分</span>' : '') +
         ((result.chars || []).some(function (char) { return char.supplement; }) ? '<span class="supplement-tag">含补充字</span>' : '') +
@@ -1601,27 +1653,151 @@
       '<p class="review-line">' + esc(result.review ? result.review.summary : '') + '</p>' +
       '<div class="flags">' + flagsHtml(result) + '</div>' +
       '<div class="card-actions">' +
+        '<button class="tiny' + (feedback === 'like' ? ' on' : '') + '" data-action="like" type="button">喜欢</button>' +
+        '<button class="tiny' + (feedback === 'dislike' ? ' on' : '') + '" data-action="dislike" type="button">不喜欢</button>' +
         '<button class="tiny" data-action="favorite" type="button">' + (fav ? '已收藏' : '收藏') + '</button>' +
-        '<button class="tiny" data-action="copy" type="button">复制</button>' +
-        '<button class="tiny" data-action="share" type="button">分享</button>' +
-        '<button class="tiny" data-action="test" type="button">测名</button>' +
-        '<button class="tiny" data-action="char" data-char="' + esc(result.chars[0].c) + '" type="button">首字</button>' +
+        '<button class="tiny' + (compared ? ' on' : '') + '" data-action="compare" type="button">' + (compared ? '已选对比' : '对比') + '</button>' +
+        '<button class="tiny" data-action="detail" type="button">证据卡</button>' +
+        '<button class="tiny" data-action="speak" type="button">读一遍</button>' +
       '</div>' +
     '</article>';
+  }
+
+  function visibleResults() {
+    var list = state.results.map(function (result, index) { return { result: result, index: index }; });
+    if (state.resultFilter === 'liked') {
+      list = list.filter(function (entry) {
+        return state.feedback[entry.result.full] === 'like' || !!favoriteOf(entry.result.full);
+      });
+    }
+    return list;
   }
 
   function renderResults() {
     if (!els.resultList) return;
     if (!state.results.length) return;
     if (state.resultShown < 1) state.resultShown = state.results.length;
-    var html = state.results.slice(0, state.resultShown).map(function (result, index) {
-      return nameCard(result, index, 'results');
+    var list = visibleResults();
+    var shown = list.slice(0, state.resultShown);
+    var html = shown.map(function (entry) {
+      return nameCard(entry.result, entry.index, 'results');
     }).join('');
-    if (state.results.length > state.resultShown) {
-      html += '<button class="ghost more-results" id="moreResults" type="button">继续展开（还有 ' + (state.results.length - state.resultShown) + ' 个）</button>';
+    if (!shown.length) {
+      html = '<div class="empty small"><span class="empty-seal">筛</span><h3>当前筛选下没有候选</h3><p>切回“查看全部”，或先点几个“喜欢”。</p></div>';
+    } else if (list.length > state.resultShown) {
+      html += '<button class="ghost more-results" id="moreResults" type="button">继续展开（还有 ' + (list.length - state.resultShown) + ' 个）</button>';
     }
     els.resultList.innerHTML = html;
     updateResultsCount();
+    if (els.resultFilterBtn) els.resultFilterBtn.textContent = state.resultFilter === 'liked' ? '查看全部' : '只看喜欢';
+  }
+
+  function findAnyResult(name) {
+    if (!name) return null;
+    var pools = [state.results, state.favorites];
+    for (var i = 0; i < pools.length; i += 1) {
+      var hit = (pools[i] || []).find(function (item) { return item && item.full === name; });
+      if (hit && hit.dims) return hit;
+    }
+    if (state.testResult && state.testResult.full === name) return state.testResult;
+    var parsed = E.parseFullName(name);
+    return E.scoreName(parsed.surname, parsed.given, Object.assign({}, state.prefs, customOptions()));
+  }
+
+  function speakName(name) {
+    if (!name) return;
+    var synth = root.speechSynthesis;
+    var Utterance = root.SpeechSynthesisUtterance;
+    if (!synth || !Utterance) {
+      toast('当前浏览器不支持朗读，可先看拼音');
+      return;
+    }
+    try {
+      synth.cancel();
+      var utter = new Utterance(String(name));
+      utter.lang = 'zh-CN';
+      utter.rate = 0.82;
+      utter.pitch = 1;
+      synth.speak(utter);
+      toast('正在朗读：' + name);
+    } catch (err) {
+      toast('朗读失败，可先看拼音');
+    }
+  }
+
+  function statusLabel(status) {
+    return status === 'leaning' ? '倾向' : status === 'cut' ? '淘汰' : '待定';
+  }
+
+  function detailCharRows(result) {
+    return (result.chars || []).map(function (char) {
+      return '<li><b>' + esc(char.c) + '</b> ' + esc(char.p || char.py || '') + ' · ' + (char.s || '?') + ' 画 · ' + esc(char.st || '') +
+        (char.m ? ' · ' + esc(char.m) : '') + '</li>';
+    }).join('');
+  }
+
+  function openNameDetail(result) {
+    if (!result) return;
+    var risks = (result.collision && result.collision.factors ? result.collision.factors : []).filter(function (item) {
+      return item.level === 'bad' || item.level === 'warn' || item.level === 'good';
+    });
+    var strengths = result.review && result.review.strengths ? result.review.strengths : [];
+    var suggestions = result.review && result.review.suggestions ? result.review.suggestions : [];
+    var idiom = result.idiom || (result.idioms && result.idioms[0]);
+    var poem = result.poem || (result.poems && result.poems[0]);
+    var evidence = [];
+    if (idiom && idiom.word) evidence.push('成语：' + idiom.word + (idiom.explanation ? ' · ' + idiom.explanation : ''));
+    if (poem && poem.pair) evidence.push('诗文：' + (poem.book || '') + (poem.title ? '《' + poem.title + '》' : '') + ' “' + (poem.line || poem.pair) + '”');
+    (result.pair && result.pair.notes ? result.pair.notes : []).forEach(function (note) { evidence.push(note); });
+    var html = '<div class="detail-head"><p class="kicker">证据卡</p><div class="detail-name">' + esc(result.full) + '</div><div class="detail-pinyin">' + esc(result.pinyin) + ' · 参考匹配 ' + result.score + ' · ' + esc(result.grade) + ' 级</div></div>' +
+      '<div class="detail-grid">' +
+        '<div class="detail-block"><h4>先说人话</h4><p>' + esc(result.review ? result.review.summary : '这是一组按当前条件生成的候选，请结合家庭语感确认。') + '</p>' +
+          (strengths.length ? '<ul>' + strengths.slice(0, 4).map(function (item) { return '<li>' + esc(item) + '</li>'; }).join('') + '</ul>' : '') + '</div>' +
+        '<div class="detail-block"><h4>要确认的地方</h4>' +
+          (suggestions.length || risks.length ? '<ul>' + suggestions.concat(risks.map(function (item) { return item.text; })).slice(0, 6).map(function (item) { return '<li>' + esc(item) + '</li>'; }).join('') + '</ul>' : '<p>暂未命中内置风险表，仍建议用方言和真实场景读一遍。</p>') + '</div>' +
+        '<div class="detail-block"><h4>逐字证据</h4><ul>' + detailCharRows(result) + '</ul></div>' +
+        '<div class="detail-block"><h4>出处与搭配</h4>' + (evidence.length ? '<ul>' + evidence.slice(0, 6).map(function (item) { return '<li>' + esc(item) + '</li>'; }).join('') + '</ul>' : '<p>没有命中主包成语或诗文引用，不代表名字不好，只代表本库没有收录这组语源。</p>') + '</div>' +
+        '<div class="detail-block"><h4>读音与场景</h4><p>' + esc(result.pinyin) + '</p><ul class="checklist"><li>用普通话连读三遍，听声调是否顺口</li><li>用家乡话/方言读一遍，确认没有意外谐音</li><li>想象老师点名、同学叫小名、正式场合介绍</li><li>写下全名，看看笔画和结构是否好写</li><li>核对证件拼音、多音字读音和家谱避讳</li></ul>' +
+          '<div class="detail-actions"><button class="tiny" data-detail-action="speak" data-name="' + esc(result.full) + '" type="button">朗读姓名</button></div></div>' +
+        '<div class="detail-block"><h4>下一步</h4><p>喜欢就收藏并标记“倾向”；不喜欢就排除，下次生成不再出现。最后只把 2–4 个名字放进对比。</p>' +
+          '<div class="detail-actions">' +
+            '<button class="tiny" data-detail-action="like" data-name="' + esc(result.full) + '" type="button">喜欢</button>' +
+            '<button class="tiny" data-detail-action="dislike" data-name="' + esc(result.full) + '" type="button">排除</button>' +
+            '<button class="tiny" data-detail-action="favorite" data-name="' + esc(result.full) + '" type="button">收藏</button>' +
+            '<button class="tiny" data-detail-action="compare" data-name="' + esc(result.full) + '" type="button">加入对比</button>' +
+            '<button class="tiny" data-detail-action="test" data-name="' + esc(result.full) + '" type="button">完整测名</button>' +
+            '<button class="tiny" data-detail-action="copy" data-name="' + esc(result.full) + '" type="button">复制说明</button>' +
+          '</div></div>' +
+      '</div>';
+    openModal(html);
+  }
+
+  function printShortlist() {
+    if (!state.favorites.length) {
+      toast('短名单还是空的，先收藏几个名字');
+      return;
+    }
+    var items = state.favorites.slice().sort(function (a, b) {
+      var order = { leaning: 0, pending: 1, cut: 2 };
+      return (order[a.status] || 1) - (order[b.status] || 1) || b.score - a.score;
+    });
+    var rows = items.map(function (item) {
+      return '<tr><td><b>' + esc(item.full) + '</b><br><small>' + esc(item.pinyin) + '</small></td>' +
+        '<td>' + item.score + ' · ' + esc(item.grade) + '<br><small>' + esc(statusLabel(item.status)) + '</small></td>' +
+        '<td>' + esc((item.tags || []).join(' / ')) + '<br><small>' + esc((item.badges || []).join(' / ')) + '</small></td>' +
+        '<td>' + esc(item.note || '—') + '</td></tr>';
+    }).join('');
+    var sheet = document.createElement('section');
+    sheet.className = 'panel print-target print-sheet';
+    sheet.innerHTML = '<h1>字斟名酌 · 家庭起名短名单</h1><p>姓氏：' + esc(state.prefs.surname) + ' · 生成时间：' + formatDate(Date.now()) + '</p>' +
+      '<table><thead><tr><th>姓名</th><th>参考</th><th>意象/提示</th><th>家人备注</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+      '<h2>拍板前再读一遍</h2><p>普通话连读、方言读法、老师点名、同学叫法、证件拼音、多音字与家谱避讳。参考分只用于同批比较，不是客观排名。</p>';
+    document.body.appendChild(sheet);
+    try {
+      root.print();
+    } finally {
+      setTimeout(function () { sheet.remove(); }, 800);
+    }
   }
 
   function findResult(context, index) {
@@ -1651,6 +1827,38 @@
       renderIdiomResults();
       renderPoetryResults();
       toast(state.favorites.some(function (item) { return item.full === result.full; }) ? '已收藏' : '已取消收藏');
+    } else if (action === 'like' || action === 'dislike') {
+      var next = action;
+      state.feedback[result.full] = state.feedback[result.full] === next ? '' : next;
+      if (!state.feedback[result.full]) delete state.feedback[result.full];
+      if (next === 'like') {
+        if (!favoriteOf(result.full)) state.favorites = toggleFavorite(state.favorites, favoriteFromResult(result));
+        var likedItem = favoriteOf(result.full);
+        if (likedItem) likedItem.status = 'leaning';
+      }
+      persist();
+      renderResults();
+      renderFavorites();
+      toast(next === 'like' ? '已标记喜欢，下次生成会保留这类偏好' : '已排除，下次生成不再出现');
+    } else if (action === 'compare') {
+      if (!favoriteOf(result.full)) state.favorites = toggleFavorite(state.favorites, favoriteFromResult(result));
+      var pos = state.compare.indexOf(result.full);
+      if (pos >= 0) state.compare.splice(pos, 1);
+      else {
+        if (state.compare.length >= 4) {
+          toast('最多同时对比 4 个');
+          return;
+        }
+        state.compare.push(result.full);
+      }
+      persist();
+      renderResults();
+      renderFavorites();
+      toast(pos >= 0 ? '已移出对比' : '已加入对比，去“我的短名单”查看');
+    } else if (action === 'detail') {
+      openNameDetail(result);
+    } else if (action === 'speak') {
+      speakName(result.full);
     } else if (action === 'copy') {
       copyText(buildShareText(result));
     } else if (action === 'share') {
@@ -1894,6 +2102,7 @@
       return;
     }
     var rows = [
+      ['结论', function (item) { return statusLabel(item.status); }],
       ['综合', function (item) { return item.score + ' 分 · ' + item.grade; }],
       ['音韵', function (item) { return item.dims ? item.dims.sound : '—'; }],
       ['字形', function (item) { return item.dims ? item.dims.shape : '—'; }],
@@ -1922,11 +2131,16 @@
         var badges = (item.badges || []).map(function (badge) {
           return '<span class="flag ' + (badge === '正面联想' || badge === '成语化用' || badge === '诗文出处' ? 'good' : 'warn') + '">' + esc(badge) + '</span>';
         }).join('');
-        return '<div class="favorite-item"><div class="favorite-top"><div><b>' + esc(item.full) + '</b><span>' + esc(item.pinyin) + '</span></div><div class="score-badge small ' + gradeClass(item.grade) + '"><b>' + item.score + '</b><span>' + esc(item.grade) + '</span></div></div>' +
+        var status = item.status || 'pending';
+        var statusOptions = [['pending', '待定'], ['leaning', '倾向'], ['cut', '淘汰']].map(function (entry) {
+          return '<option value="' + entry[0] + '"' + (status === entry[0] ? ' selected' : '') + '>' + entry[1] + '</option>';
+        }).join('');
+        return '<div class="favorite-item status-' + esc(status) + '" data-fav-item="' + esc(item.full) + '"><div class="favorite-top"><div><b>' + esc(item.full) + '</b><span>' + esc(item.pinyin) + '</span></div><div class="score-badge small ' + gradeClass(item.grade) + '"><b>' + item.score + '</b><span>' + esc(item.grade) + '</span></div></div>' +
           '<div class="favorite-meta">' + esc((item.tags || []).join(' / ')) + ' · ' + formatDate(item.savedAt) + (item.idiom ? ' · 可化用：' + esc(item.idiom) : '') + '</div>' +
           (badges ? '<div class="flags">' + badges + '</div>' : '') +
+          '<label class="favorite-status">家庭结论 <select class="favorite-status-select" data-fav-status="' + esc(item.full) + '" aria-label="' + esc(item.full) + ' 的家庭结论">' + statusOptions + '</select></label>' +
           '<input class="fav-note" data-note-name="' + esc(item.full) + '" maxlength="80" placeholder="备注（可选）：为什么喜欢它" value="' + esc(item.note || '') + '" aria-label="' + esc(item.full) + ' 备注">' +
-          '<div class="card-actions"><button class="tiny" data-fav-action="test" data-name="' + esc(item.full) + '" type="button">测名</button><button class="tiny' + (selected ? ' on' : '') + '" data-fav-action="compare" data-name="' + esc(item.full) + '" type="button">' + (selected ? '已选对比' : '对比') + '</button><button class="tiny" data-fav-action="copy" data-name="' + esc(item.full) + '" type="button">复制</button><button class="tiny" data-fav-action="remove" data-name="' + esc(item.full) + '" type="button">移除</button></div></div>';
+          '<div class="card-actions"><button class="tiny" data-fav-action="detail" data-name="' + esc(item.full) + '" type="button">证据卡</button><button class="tiny" data-fav-action="test" data-name="' + esc(item.full) + '" type="button">测名</button><button class="tiny' + (selected ? ' on' : '') + '" data-fav-action="compare" data-name="' + esc(item.full) + '" type="button">' + (selected ? '已选对比' : '对比') + '</button><button class="tiny" data-fav-action="copy" data-name="' + esc(item.full) + '" type="button">复制</button><button class="tiny" data-fav-action="remove" data-name="' + esc(item.full) + '" type="button">移除</button></div></div>';
       }).join('') : '<div class="empty small"><p>还没有收藏。生成或测名后，点“收藏”就会留在这里。</p></div>';
     }
     if (els.historyList) {
@@ -2207,6 +2421,32 @@
   }
 
   function bindEvents() {
+    if (els.primaryTabs) {
+      els.primaryTabs.addEventListener('click', function (event) {
+        var button = event.target.closest('[data-group]');
+        if (!button) return;
+        var group = button.getAttribute('data-group');
+        var tabs = TAB_GROUPS[group] || [];
+        var target = tabs[0];
+        if (target === 'custom' && !CustomLib) target = 'favorites';
+        if (target) switchTab(target);
+      });
+    }
+    if (els.resultFilterBtn) {
+      els.resultFilterBtn.addEventListener('click', function () {
+        state.resultFilter = state.resultFilter === 'liked' ? 'all' : 'liked';
+        state.resultShown = Math.max(state.results.length, state.resultShown);
+        renderResults();
+      });
+    }
+    if (els.openCompareBtn) {
+      els.openCompareBtn.addEventListener('click', function () {
+        if (state.compare.length < 2) toast('先给 2–4 个候选点“对比”');
+        switchTab('favorites');
+      });
+    }
+    if (els.printShortlistBtn) els.printShortlistBtn.addEventListener('click', printShortlist);
+    if (els.printShortlistBtn2) els.printShortlistBtn2.addEventListener('click', printShortlist);
     if (els.tabs) {
       els.tabs.addEventListener('click', function (event) {
         var button = event.target.closest('[data-tab]');
@@ -2622,6 +2862,10 @@
         copyText(item.full + '  ' + item.pinyin + '\n' + item.score + ' 分 · ' + item.grade);
       } else if (action === 'test') {
         testName(name);
+      } else if (action === 'detail' && item) {
+        var found = findAnyResult(name);
+        if (found) openNameDetail(found);
+        else toast('该名字暂无可展示的评估');
       } else if (action === 'compare' && item) {
         var compareIndex = state.compare.indexOf(name);
         if (compareIndex >= 0) {
@@ -2637,6 +2881,17 @@
       }
     });
     if (els.favoriteList) els.favoriteList.addEventListener('change', function (event) {
+      var statusSelect = event.target.closest('[data-fav-status]');
+      if (statusSelect) {
+        var statusName = statusSelect.getAttribute('data-fav-status');
+        var statusItem = state.favorites.find(function (entry) { return entry.full === statusName; });
+        if (!statusItem) return;
+        statusItem.status = ['pending', 'leaning', 'cut'].indexOf(statusSelect.value) >= 0 ? statusSelect.value : 'pending';
+        persist();
+        renderFavorites();
+        toast('已标记为「' + statusLabel(statusItem.status) + '」');
+        return;
+      }
       var input = event.target.closest('[data-note-name]');
       if (!input) return;
       var noteName = input.getAttribute('data-note-name');
@@ -2723,6 +2978,56 @@
           openCharDetail(related.getAttribute('data-modal-char'));
           return;
         }
+        var detailButton = event.target.closest('[data-detail-action]');
+        if (detailButton) {
+          var detailAction = detailButton.getAttribute('data-detail-action');
+          var detailName = detailButton.getAttribute('data-name');
+          var detailResult = findAnyResult(detailName);
+          if (!detailResult) return;
+          if (detailAction === 'speak') {
+            speakName(detailName);
+          } else if (detailAction === 'copy') {
+            copyText(buildShareText(detailResult));
+          } else if (detailAction === 'test') {
+            closeModal();
+            testName(detailName);
+          } else if (detailAction === 'favorite') {
+            state.favorites = toggleFavorite(state.favorites, favoriteFromResult(detailResult));
+            persist();
+            closeModal();
+            renderResults();
+            renderTestResult();
+            renderFavorites();
+            renderIdiomResults();
+            renderPoetryResults();
+            toast(favoriteOf(detailName) ? '已收藏' : '已取消收藏');
+          } else if (detailAction === 'compare') {
+            if (!favoriteOf(detailName)) state.favorites = toggleFavorite(state.favorites, favoriteFromResult(detailResult));
+            var cp = state.compare.indexOf(detailName);
+            if (cp >= 0) state.compare.splice(cp, 1);
+            else if (state.compare.length < 4) state.compare.push(detailName);
+            else { toast('最多同时对比 4 个'); return; }
+            persist();
+            closeModal();
+            renderResults();
+            renderFavorites();
+            toast(cp >= 0 ? '已移出对比' : '已加入对比');
+          } else if (detailAction === 'like' || detailAction === 'dislike') {
+            state.feedback[detailName] = state.feedback[detailName] === detailAction ? '' : detailAction;
+            if (!state.feedback[detailName]) delete state.feedback[detailName];
+            if (detailAction === 'like') {
+              if (!favoriteOf(detailName)) state.favorites = toggleFavorite(state.favorites, favoriteFromResult(detailResult));
+              var likedDetail = favoriteOf(detailName);
+              if (likedDetail) likedDetail.status = 'leaning';
+            }
+            persist();
+            closeModal();
+            renderResults();
+            renderFavorites();
+            toast(detailAction === 'like' ? '已标记喜欢' : '已排除，下次生成不再出现');
+          }
+          return;
+        }
         var action = event.target.closest('[data-modal-action]');
         if (!action) return;
         var kind = action.getAttribute('data-modal-action');
@@ -2748,12 +3053,12 @@
 
   function cacheElements() {
     [
-      'statRow', 'tabs', 'surnameInput', 'surnameNote', 'surnameList', 'surnameProfilePanel', 'genderSeg', 'genderStrict', 'tagPicker', 'structurePicker',
+      'statRow', 'primaryTabs', 'tabs', 'surnameInput', 'surnameNote', 'surnameList', 'surnameProfilePanel', 'genderSeg', 'genderStrict', 'tagPicker', 'structurePicker',
       'posStructureFirst', 'posStructureSecond', 'posStructureThird',
       'styleSelect', 'toneSelect', 'nameLength', 'countSelect', 'strokeMinRange', 'strokeMaxVal', 'strokeRange', 'strokeVal',
       'strokeMinVal', 'minScoreRange', 'minScoreVal', 'maxScoreRange', 'maxScoreVal', 'scoreRangeVal', 'avoidInput', 'mustInput',
       'mustPosition', 'avoidFamous', 'avoidCommon', 'avoidHomophone', 'allowRepeat', 'generateBtn', 'scanBtn',
-      'generateMeta', 'resultsTitle', 'resultsCount', 'resultList', 'randomCharBtn', 'dailyCard',
+      'generateMeta', 'resultsTitle', 'resultsCount', 'resultList', 'decisionToolbar', 'resultFilterBtn', 'openCompareBtn', 'printShortlistBtn', 'randomCharBtn', 'dailyCard',
       'idiomSurname', 'idiomSearch', 'idiomPatterns', 'idiomStructures', 'idiomStructureFirst', 'idiomStructureSecond',
       'idiomStrokeMin', 'idiomStrokeMax', 'idiomStrokeVal', 'idiomStrokeMinVal', 'idiomStrokeMaxVal',
       'idiomAllowSupplement', 'idiomSort', 'idiomBtn', 'idiomMeta', 'idiomCount', 'idiomResults',
@@ -2768,7 +3073,7 @@
       'customMeaning', 'customUsage', 'customSaveBtn', 'customResetBtn', 'customFormNote',
       'customLookupNote', 'customList', 'exportCustomBtn', 'importCustomBtn', 'importCustom',
       'famousCount', 'famousSearch', 'famousCat',
-      'famousList', 'famousMoreBtn', 'favoriteCount', 'exportFavorites', 'importFavoritesBtn',
+      'famousList', 'famousMoreBtn', 'favoriteCount', 'printShortlistBtn2', 'exportFavorites', 'importFavoritesBtn',
       'importFavorites', 'clearFavorites', 'compareBox',
       'favoriteList', 'historyList', 'aboutBtn', 'modal', 'modalBody', 'modalClose', 'toast'
     ].forEach(function (id) {
@@ -2792,6 +3097,7 @@
     state.prefs = saved.prefs;
     state.favorites = saved.favorites;
     state.history = saved.history;
+    state.feedback = saved.feedback || {};
     if (CustomLib) {
       state.custom = CustomLib.load();
     } else {
@@ -2804,6 +3110,7 @@
     populate();
     applyPrefsToForm();
     bindEvents();
+    switchTab('generate');
     renderDaily();
     renderTestResult();
     renderFavorites();

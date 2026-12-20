@@ -162,6 +162,15 @@ def load_json(name):
     with open(os.path.join(SRC, name), encoding='utf-8') as fh:
         return json.load(fh)
 
+def read_engine_extra_chars():
+    path = os.path.join(ROOT, 'games', 'naming', 'engine.js')
+    with open(path, encoding='utf-8') as fh:
+        text = fh.read()
+    match = re.search(r"var EXTRA_DEFS = \[(.*?)\];", text, re.S)
+    if not match:
+        return set()
+    return set(re.findall(r"'([\u3400-\u9fff])\|", match.group(1)))
+
 
 def load_idioms():
     path = os.path.join(SRC, 'idioms.json.gz')
@@ -484,11 +493,12 @@ def main():
     good_given_raw = names.get('goodGiven') or []
     good_given = []
     seen_good = set()
+    good_char_set = read_engine_extra_chars() | char_set
     for item in good_given_raw:
         name = str(item).strip()
         if not name or name in seen_good:
             continue
-        if len(name) < 2 or len(name) > 3 or any(c not in char_set for c in name):
+        if len(name) < 2 or len(name) > 3 or any(c not in good_char_set for c in name):
             errors.append(f'佳名搭配参考不合规：{name}')
             continue
         seen_good.add(name)
