@@ -904,6 +904,7 @@
       if (!lite) continue;
       if (lite.given !== item.entry.pair) continue;
       if (lite.avoidHit || lite.bannedGiven) continue;
+      if (nopts.excludedNames.has(lite.full) || !candidateInPool(item.chars, nopts)) continue;
       if (lite.homophone) continue;
       if (lite.flags && lite.flags.some(function (flag) { return flag.level === 'bad'; })) continue;
       liteList.push({ entry: item.entry, chars: item.chars, quick: item.quick, lite: lite });
@@ -947,6 +948,7 @@
       var picked = liteList[k];
       var full = scoreNameCore(surname, picked.chars, fullOpts, false);
       if (!full) continue;
+      if (nopts.excludedNames.has(full.full) || !candidateInPool(picked.chars, nopts)) continue;
       var idiomInfo = idiomPublic(picked.entry);
       full.idiom = idiomInfo;
       full.pattern = picked.entry.pattern;
@@ -1407,6 +1409,7 @@
       if (!lite) continue;
       if (lite.given !== item.entry.pair) continue;
       if (lite.avoidHit || lite.bannedGiven) continue;
+      if (nopts.excludedNames.has(lite.full) || !candidateInPool(item.chars, nopts)) continue;
       if (lite.homophone) continue;
       if (lite.flags && lite.flags.some(function (flag) { return flag.level === 'bad'; })) continue;
       liteList.push({ entry: item.entry, chars: item.chars, quick: item.quick, rand: item.rand, lite: lite });
@@ -1446,6 +1449,7 @@
       var picked = liteList[k];
       var full = scoreNameCore(surname, picked.chars, fullOpts, false);
       if (!full) continue;
+      if (nopts.excludedNames.has(full.full) || !candidateInPool(picked.chars, nopts)) continue;
       var poem = poetryPublic(picked.entry, bookSet);
       if (!poem) continue;
       full.poem = poem;
@@ -3182,6 +3186,32 @@
     return result;
   }
 
+  function toNameSet(value) {
+    var result = new Set();
+    if (value instanceof Set) {
+      value.forEach(function (name) {
+        var key = String(name || '').replace(/\s+/g, '').slice(0, 8);
+        if (key) result.add(key);
+      });
+      return result;
+    }
+    var list = Array.isArray(value) ? value : String(value || '').split(/[\s,，、;；]+/);
+    list.forEach(function (name) {
+      var key = String(name || '').replace(/\s+/g, '').slice(0, 8);
+      if (key) result.add(key);
+    });
+    return result;
+  }
+
+  function candidateInPool(chars, opts) {
+    if (!opts || !opts.charPool || !opts.charPool.size) return true;
+    if (!chars || !chars.length) return false;
+    for (var i = 0; i < chars.length; i += 1) {
+      if (!opts.charPool.has(chars[i].c)) return false;
+    }
+    return true;
+  }
+
   function normalizeOptions(options) {
     var opts = Object.assign({}, options || {});
     opts.gender = ['m', 'f', 'n'].indexOf(opts.gender) >= 0 ? opts.gender : 'n';
@@ -3227,6 +3257,8 @@
     opts.mustPosition = ['any', 'first', 'second', 'third', 'last'].indexOf(opts.mustPosition) >= 0 ? opts.mustPosition : 'any';
     opts.bannedGiven = toCharSet(opts.bannedGiven || opts.excludeGiven);
     opts.excludeChars = Array.from(toCharSet(opts.excludeChars));
+    opts.charPool = toCharSet(opts.charPool || opts.onlyChars || opts.pool);
+    opts.excludedNames = toNameSet(opts.excludedNames || opts.excludeNames);
     opts.readings = opts.readings && typeof opts.readings === 'object' ? opts.readings : {};
     opts._hasReadings = Object.keys(opts.readings).length > 0;
     return opts;
@@ -3246,6 +3278,7 @@
       if (opts.tags.length && !opts.tags.some(function (tag) { return char.tags.indexOf(tag) >= 0; })) return false;
       if (opts.structures.length && opts.structures.indexOf(char.st) < 0) return false;
       if (opts.excludeChars.indexOf(char.c) >= 0) return false;
+      if (opts.charPool.size && !opts.charPool.has(char.c)) return false;
       if (opts.avoidInfo && opts.avoidInfo.chars.has(char.c)) return false;
       return true;
     });
@@ -3453,6 +3486,7 @@
   function fixedBlockReason(char, opts) {
     if (!char) return '固定字或必含字为空。';
     if (opts.bannedGiven.has(char.c)) return '固定字或必含字「' + char.c + '」在排除名单中。';
+    if (opts.charPool.size && !opts.charPool.has(char.c)) return '固定字或必含字「' + char.c + '」不在我的字池中。';
     if (opts.avoidInfo.chars.has(char.c)) return '固定字或必含字「' + char.c + '」在个人避讳字中。';
     if (opts.avoidInfo.pys.has(char.py)) return '固定字或必含字「' + char.c + '」与个人避讳字同音。';
     if (opts.excludeChars.indexOf(char.c) >= 0) return '固定字或必含字「' + char.c + '」在排除字中。';
@@ -3569,6 +3603,8 @@
 
   function passesCandidate(result, opts, requireScore) {
     if (!result) return false;
+    if (opts.excludedNames && opts.excludedNames.has(result.full)) return false;
+    if (!candidateInPool(result.chars, opts)) return false;
     if (opts.avoidFamous && result.famous) return false;
     if (opts.avoidHomophone !== false && result.homophone) return false;
     if (result.avoidHit) return false;

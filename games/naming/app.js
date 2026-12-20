@@ -8,12 +8,12 @@
   var E = root.NamingEngine;
   var CustomLib = root.NamingCustomLib || null;
   var STORAGE_KEY = 'tiaoqi.naming.v1';
-  var TABS = ['generate', 'idiom', 'poetry', 'char', 'test', 'library', 'custom', 'famous', 'favorites'];
+  var TABS = ['generate', 'idiom', 'poetry', 'char', 'test', 'library', 'custom', 'famous', 'favorites', 'charpool'];
   var TAB_GROUPS = {
     generate: ['generate'],
     test: ['test'],
     inspiration: ['idiom', 'poetry', 'char', 'library', 'famous'],
-    mine: ['favorites', 'custom']
+    mine: ['favorites', 'charpool', 'custom']
   };
   var GROUP_LABELS = { generate: '找名字', test: '测已有名', inspiration: '找灵感', mine: '我的短名单' };
   var DIM_LABELS = { sound: '音韵', shape: '字形', meaning: '寓意', unique: '独特', pair: '搭配' };
@@ -32,6 +32,8 @@
     results: [],
     resultShown: 0,
     custom: { enabled: true, chars: [] },
+    charPool: [],
+    charPoolOnly: false,
     customEditing: null,
     customFormTags: [],
     testResult: null,
@@ -264,9 +266,60 @@
     return customCharsAll().slice();
   }
 
+  function normalizeNameKey(name) {
+    return String(name || '').replace(/\s+/g, '').slice(0, 8);
+  }
+
+  function normalizeCharPool(list) {
+    var result = [];
+    var seen = new Set();
+    (Array.isArray(list) ? list : []).forEach(function (item) {
+      var c = String(item || '').trim();
+      if (!/^[\u3400-\u9fff]$/.test(c) || seen.has(c)) return;
+      seen.add(c);
+      result.push(c);
+    });
+    return result.slice(0, 1000);
+  }
+
+  function isDislikedName(name) {
+    var key = normalizeNameKey(name);
+    return !!key && state.feedback[key] === 'dislike';
+  }
+
+  function dislikedNames() {
+    return Object.keys(state.feedback || {}).filter(function (name) {
+      return state.feedback[name] === 'dislike';
+    }).map(normalizeNameKey).filter(function (name, index, arr) {
+      return name && arr.indexOf(name) === index;
+    });
+  }
+
+  function activeCharPool() {
+    return normalizeCharPool(state.charPool);
+  }
+
+  function charPoolBlockedMessage() {
+    if (!state.charPoolOnly) return '';
+    if (!activeCharPool().length) return '字池还是空的，请先在“字池”页添加钟意的字，或关闭“只用字池”开关。';
+    return '';
+  }
+
+  function charPoolOptions() {
+    if (!state.charPoolOnly) return {};
+    var pool = activeCharPool();
+    return pool.length ? { charPool: pool } : {};
+  }
+
   function customOptions() {
+    var opts = {};
     var chars = activeCustomChars();
-    return chars.length ? { customChars: chars } : {};
+    if (chars.length) opts.customChars = chars;
+    var excluded = dislikedNames();
+    if (excluded.length) opts.excludedNames = excluded;
+    var poolOpts = charPoolOptions();
+    if (poolOpts.charPool) opts.charPool = poolOpts.charPool;
+    return opts;
   }
 
   function mergedChars() {
@@ -288,14 +341,20 @@
     var feedback = {};
     if (value.feedback && typeof value.feedback === 'object') {
       Object.keys(value.feedback).forEach(function (name) {
-        if (['like', 'dislike'].indexOf(value.feedback[name]) >= 0) feedback[String(name).slice(0, 8)] = value.feedback[name];
+        var key = normalizeNameKey(name);
+        if (key && ['like', 'dislike'].indexOf(value.feedback[name]) >= 0) feedback[key] = value.feedback[name];
       });
     }
+    var disliked = new Set(Object.keys(feedback).filter(function (name) { return feedback[name] === 'dislike'; }));
+    var favorites = normalizeFavorites(value.favorites).filter(function (item) { return !disliked.has(normalizeNameKey(item.full)); });
+    var history = normalizeHistory(value.history).filter(function (item) { return !disliked.has(normalizeNameKey(item.full)); });
     return {
       prefs: normalizePrefs(prefsRaw),
-      favorites: normalizeFavorites(value.favorites),
-      history: normalizeHistory(value.history),
-      feedback: feedback
+      favorites: favorites,
+      history: history,
+      feedback: feedback,
+      charPool: normalizeCharPool(value.charPool),
+      charPoolOnly: value.charPoolOnly === true
     };
   }
 
@@ -348,6 +407,44 @@
       at: Date.now()
     };
     return [entry].concat(list.filter(function (item) { return item.full !== entry.full; })).slice(0, 30);
+  }
+
+  function cleanupExcludedFromState() {
+    state.favorites = state.favorites.filter(function (item) { return !isDislikedName(item.full); });
+    state.compare = state.compare.filter(function (name) { return !isDislikedName(name); });
+    state.history = state.history.filter(function (item) { return !isDislikedName(item.full); });
+    if (state.testResult && isDislikedName(state.testResult.full)) state.testResult = null;
+  }
+
+  function setFeedback(name, next) {
+    var key = normalizeNameKey(name);
+    if (!key) return '';
+    if (state.feedback[key] === next) {
+      delete state.feedback[key];
+      return '';
+    }
+    state.feedback[key] = next;
+    if (next === 'dislike') {
+      state.favorites = state.favorites.filter(function (item) { return normalizeNameKey(item.full) !== key; });
+      state.compare = state.compare.filter(function (item) { return normalizeNameKey(item) !== key; });
+      state.history = state.history.filter(function (item) { return normalizeNameKey(item.full) !== key; });
+      if (state.testResult && normalizeNameKey(state.testResult.full) === key) state.testResult = null;
+    }
+    return next;
+  }
+
+  function restoreExcludedName(name) {
+    var key = normalizeNameKey(name);
+    if (!key || state.feedback[key] !== 'dislike') return;
+    delete state.feedback[key];
+    persist();
+    renderResults();
+    renderFavorites();
+    renderTestResult();
+    renderIdiomResults();
+    renderPoetryResults();
+    renderDaily();
+    toast('已恢复「' + key + '」');
   }
 
   function buildShareText(result) {
@@ -456,7 +553,9 @@
         prefs: state.prefs,
         favorites: state.favorites,
         history: state.history,
-        feedback: state.feedback
+        feedback: state.feedback,
+        charPool: state.charPool,
+        charPoolOnly: state.charPoolOnly
       }));
     } catch (err) {
       /* 本地存储不可用时保持当前会话 */
@@ -587,6 +686,7 @@
     if (tab === 'poetry') ensurePoetryTab();
     if (tab === 'char') renderCharGrid();
     if (tab === 'library') renderLibrary();
+    if (tab === 'charpool') renderCharPool();
     if (tab === 'custom') renderCustom();
     if (tab === 'famous') renderFamous();
     if (tab === 'favorites') renderFavorites();
@@ -809,7 +909,7 @@
 
   function updateResultsCount() {
     if (!els.resultsCount) return;
-    var total = state.results.length;
+    var total = state.results.filter(function (item) { return !isDislikedName(item.full); }).length;
     if (!total) {
       els.resultsCount.textContent = '0 个';
       return;
@@ -823,8 +923,8 @@
 
   function applyGenerateResult(result) {
     var names = Array.isArray(result.names) ? result.names.slice() : [];
-    var filtered = names.filter(function (item) { return state.feedback[item.full] !== 'dislike'; });
-    state.results = filtered.length ? filtered : names;
+    var filtered = names.filter(function (item) { return !isDislikedName(item.full); });
+    state.results = filtered;
     state.resultFilter = 'all';
     state.resultShown = Math.min(state.results.length, Math.max(parseInt(state.prefs && state.prefs.count, 10) || 12, 1));
     if (els.generateMeta) {
@@ -844,7 +944,8 @@
     updateResultsCount();
     renderResults();
     if (!state.results.length && els.resultList) {
-      els.resultList.innerHTML = '<div class="empty"><span class="empty-seal">宽</span><h3>没有找到合适的组合</h3><p>' + esc(result.message || '试试放宽笔画、意境或避讳条件。') + '</p></div>';
+      var emptyMessage = result.message || (names.length ? '当前结果都已标记为不喜欢，可在“已排除名单”里恢复，或调整条件重新生成。' : '试试放宽笔画、意境或避讳条件。');
+      els.resultList.innerHTML = '<div class="empty"><span class="empty-seal">宽</span><h3>没有找到合适的组合</h3><p>' + esc(emptyMessage) + '</p></div>';
     }
   }
 
@@ -1142,11 +1243,12 @@
       els.idiomResults.innerHTML = '<div class="empty"><span class="empty-seal">语</span><h3>从成语里借一点意思</h3><p>选好取字位置和姓氏，点“找成语搭配”，就能看到带原成语与释义的两字名。</p></div>';
       return;
     }
-    if (!box.result.candidates.length) {
+    var idiomCandidates = (box.result.candidates || []).filter(function (result) { return !isDislikedName(result.full); });
+    if (!idiomCandidates.length) {
       els.idiomResults.innerHTML = '<div class="empty"><span class="empty-seal">空</span><h3>这组条件没有匹配</h3><p>可以换一个关键词、启用补充字，或至少保留一种取字方式。</p></div>';
       return;
     }
-    var html = box.result.candidates.map(function (result, index) {
+    var html = idiomCandidates.map(function (result, index) {
       return nameCard(result, index, 'idiom');
     }).join('');
     if (box.loading) {
@@ -1161,6 +1263,11 @@
 
   function runIdiomSearch(more) {
     if (!E || !els.idiomResults) return;
+    var poolBlock = charPoolBlockedMessage();
+    if (poolBlock) {
+      toast(poolBlock);
+      return;
+    }
     var expanding = more === true;
     if (state.idiom.loading) {
       state.idiom.queued = expanding ? 'more' : 'new';
@@ -1466,11 +1573,12 @@
       els.poetryResults.innerHTML = '<div class="empty"><span class="empty-seal">诗</span><h3>从诗文里借一点意境</h3><p>选好典籍和姓氏，点“找诗文搭配”，就能看到带原文出处的两字名。</p></div>';
       return;
     }
-    if (!box.result.candidates.length) {
+    var poetryCandidates = (box.result.candidates || []).filter(function (result) { return !isDislikedName(result.full); });
+    if (!poetryCandidates.length) {
       els.poetryResults.innerHTML = '<div class="empty"><span class="empty-seal">空</span><h3>这组条件没有匹配</h3><p>可以换一个关键词、典籍，启用补充字，或放宽结构/笔画筛选。</p></div>';
       return;
     }
-    var html = box.result.candidates.map(function (result, index) {
+    var html = poetryCandidates.map(function (result, index) {
       return nameCard(result, index, 'poetry');
     }).join('');
     if (box.loading) {
@@ -1485,6 +1593,11 @@
 
   function runPoetrySearch(more) {
     if (!E || !els.poetryResults) return;
+    var poolBlock = charPoolBlockedMessage();
+    if (poolBlock) {
+      toast(poolBlock);
+      return;
+    }
     var expanding = more === true;
     if (state.poetry.loading) {
       state.poetry.queued = expanding ? 'more' : 'new';
@@ -1567,6 +1680,12 @@
 
   function runGenerate(scan) {
     state.prefs = collectPrefs();
+    var poolBlock = charPoolBlockedMessage();
+    if (poolBlock) {
+      toast(poolBlock);
+      if (els.generateMeta) els.generateMeta.textContent = poolBlock;
+      return;
+    }
     if (!scan) state.prefs.seed = Date.now();
     persist();
     var title = state.prefs.surname + '姓 · ' + state.prefs.length + ' 字名';
@@ -1664,7 +1783,9 @@
   }
 
   function visibleResults() {
-    var list = state.results.map(function (result, index) { return { result: result, index: index }; });
+    var list = state.results.map(function (result, index) { return { result: result, index: index }; }).filter(function (entry) {
+      return !isDislikedName(entry.result.full);
+    });
     if (state.resultFilter === 'liked') {
       list = list.filter(function (entry) {
         return state.feedback[entry.result.full] === 'like' || !!favoriteOf(entry.result.full);
@@ -1683,7 +1804,11 @@
       return nameCard(entry.result, entry.index, 'results');
     }).join('');
     if (!shown.length) {
-      html = '<div class="empty small"><span class="empty-seal">筛</span><h3>当前筛选下没有候选</h3><p>切回“查看全部”，或先点几个“喜欢”。</p></div>';
+      if (!list.length && state.resultFilter !== 'liked' && state.results.every(function (item) { return isDislikedName(item.full); })) {
+        html = '<div class="empty small"><span class="empty-seal">筛</span><h3>当前候选都已标记为不喜欢</h3><p>可在“收藏 · 我的短名单”底部的“已排除名单”恢复，或调整条件重新生成。</p></div>';
+      } else {
+        html = '<div class="empty small"><span class="empty-seal">筛</span><h3>当前筛选下没有候选</h3><p>切回“查看全部”，或先点几个“喜欢”。</p></div>';
+      }
     } else if (list.length > state.resultShown) {
       html += '<button class="ghost more-results" id="moreResults" type="button">继续展开（还有 ' + (list.length - state.resultShown) + ' 个）</button>';
     }
@@ -1777,7 +1902,7 @@
       toast('短名单还是空的，先收藏几个名字');
       return;
     }
-    var items = state.favorites.slice().sort(function (a, b) {
+    var items = state.favorites.filter(function (item) { return !isDislikedName(item.full); }).sort(function (a, b) {
       var order = { leaning: 0, pending: 1, cut: 2 };
       return (order[a.status] || 1) - (order[b.status] || 1) || b.score - a.score;
     });
@@ -1803,8 +1928,8 @@
   function findResult(context, index) {
     if (context === 'results') return state.results[index];
     if (context === 'test') return state.testResult;
-    if (context === 'idiom') return state.idiom.result && state.idiom.result.candidates ? state.idiom.result.candidates[index] : null;
-    if (context === 'poetry') return state.poetry.result && state.poetry.result.candidates ? state.poetry.result.candidates[index] : null;
+    if (context === 'idiom') return state.idiom.result && state.idiom.result.candidates ? state.idiom.result.candidates.filter(function (item) { return !isDislikedName(item.full); })[index] : null;
+    if (context === 'poetry') return state.poetry.result && state.poetry.result.candidates ? state.poetry.result.candidates.filter(function (item) { return !isDislikedName(item.full); })[index] : null;
     return null;
   }
 
@@ -1828,10 +1953,8 @@
       renderPoetryResults();
       toast(state.favorites.some(function (item) { return item.full === result.full; }) ? '已收藏' : '已取消收藏');
     } else if (action === 'like' || action === 'dislike') {
-      var next = action;
-      state.feedback[result.full] = state.feedback[result.full] === next ? '' : next;
-      if (!state.feedback[result.full]) delete state.feedback[result.full];
-      if (next === 'like') {
+      var nextState = setFeedback(result.full, action);
+      if (nextState === 'like') {
         if (!favoriteOf(result.full)) state.favorites = toggleFavorite(state.favorites, favoriteFromResult(result));
         var likedItem = favoriteOf(result.full);
         if (likedItem) likedItem.status = 'leaning';
@@ -1839,7 +1962,11 @@
       persist();
       renderResults();
       renderFavorites();
-      toast(next === 'like' ? '已标记喜欢，下次生成会保留这类偏好' : '已排除，下次生成不再出现');
+      renderTestResult();
+      renderIdiomResults();
+      renderPoetryResults();
+      if (nextState === 'dislike') renderDaily();
+      toast(nextState === 'like' ? '已标记喜欢，下次生成会保留这类偏好' : nextState === 'dislike' ? '已排除，所有页面不再出现，可在“已排除名单”恢复' : '已取消标记');
     } else if (action === 'compare') {
       if (!favoriteOf(result.full)) state.favorites = toggleFavorite(state.favorites, favoriteFromResult(result));
       var pos = state.compare.indexOf(result.full);
@@ -1883,20 +2010,65 @@
   function renderDaily() {
     if (!els.dailyCard) return;
     var word = E.dailyWord();
-    var name = E.dailyName({ surname: state.prefs.surname });
+    var poolBlock = charPoolBlockedMessage();
+    var name = poolBlock ? null : E.dailyName(Object.assign({ surname: state.prefs.surname }, customOptions()));
     els.dailyCard.innerHTML = '<div class="daily-head"><div><p class="kicker">每日一字</p><h3>' + esc(word.c) + ' <small>' + esc(word.p) + '</small></h3></div><span class="daily-stroke">' + word.s + ' 画 · ' + esc(word.st) + '</span></div>' +
       '<p class="daily-meaning">' + esc(word.m) + '</p>' +
       '<p class="daily-use">' + esc(word.u) + '</p>' +
       '<div class="daily-tags">' + (word.tags || []).map(function (tag) { return '<span>' + esc(tag) + '</span>'; }).join('') + '</div>' +
       (name ? '<div class="daily-name"><span>今天可以看看</span><b>' + esc(name.full) + '</b><em>' + name.score + ' 分 · ' + esc(name.pinyin) + '</em></div>' : '') +
+      (poolBlock ? '<p class="micro">' + esc(poolBlock) + '</p>' : '') +
       '<div class="card-actions"><button class="tiny" data-daily-char="' + esc(word.c) + '" type="button">看这个字</button><button class="tiny" data-daily-name="' + esc(name ? name.full : '') + '" type="button">测今日名</button></div>';
+  }
+
+  function hasCharInPool(c) {
+    return (state.charPool || []).indexOf(c) >= 0;
+  }
+
+  function toggleCharPool(c) {
+    if (!charAny(c)) return;
+    var index = state.charPool.indexOf(c);
+    if (index >= 0) state.charPool.splice(index, 1);
+    else state.charPool.push(c);
+    state.charPool = normalizeCharPool(state.charPool);
+    persist();
+    renderCharPool();
+    renderCharGrid();
+    toast(index >= 0 ? '已移出字池' : '已加入字池');
+  }
+
+  function removeCharPool(c) {
+    var index = state.charPool.indexOf(c);
+    if (index < 0) return;
+    state.charPool.splice(index, 1);
+    state.charPool = normalizeCharPool(state.charPool);
+    persist();
+    renderCharPool();
+    renderCharGrid();
+    toast('已移出字池');
+  }
+
+  function renderCharPool() {
+    var pool = normalizeCharPool(state.charPool);
+    if (els.charPoolCount) els.charPoolCount.textContent = pool.length + ' 个';
+    if (els.charPoolOnly) els.charPoolOnly.checked = !!state.charPoolOnly;
+    if (!els.charPoolList) return;
+    if (!pool.length) {
+      els.charPoolList.innerHTML = '<div class="empty small"><span class="empty-seal">池</span><h3>还没有钟意的字</h3><p>去“单字”页点开任意一个字，选择“加入字池”，之后就能只从这些字里起名。</p></div>';
+      return;
+    }
+    els.charPoolList.innerHTML = pool.map(function (c) {
+      var char = charAny(c);
+      var pinyin = char ? (char.p || char.py || '') : '';
+      return '<div class="char-pool-chip"><button class="pool-char" data-pool-open="' + esc(c) + '" type="button"><b>' + esc(c) + '</b><small>' + esc(pinyin) + '</small></button><button class="tiny" data-pool-remove="' + esc(c) + '" type="button">移出</button></div>';
+    }).join('');
   }
 
   function charCard(char) {
     return '<button class="char-card" data-char="' + esc(char.c) + '" type="button">' +
       '<span class="char-glyph">' + esc(char.c) + '</span>' +
       '<span class="char-pinyin">' + esc(char.p) + '</span>' +
-      '<span class="char-meta">' + char.s + ' 画 · ' + esc(char.st) + (char.custom ? ' · 自定义' : '') + '</span>' +
+      '<span class="char-meta">' + char.s + ' 画 · ' + esc(char.st) + (char.custom ? ' · 自定义' : '') + (hasCharInPool(char.c) ? ' · 字池' : '') + '</span>' +
       '<span class="char-tags">' + (char.tags || []).slice(0, 2).map(function (tag) { return '<i>' + esc(tag) + '</i>'; }).join('') + '</span>' +
       '<span class="char-mean">' + esc(truncate(char.m, 30)) + '</span>' +
     '</button>';
@@ -1950,7 +2122,10 @@
       '<div class="modal-tags">' + (char.tags || []).map(function (tag) { return '<span>' + esc(tag) + '</span>'; }).join('') + '</div>' +
       '<h3>释义</h3><p>' + esc(char.m) + '</p>' +
       '<h3>入名参考</h3><p>' + esc(char.u) + '</p>' +
-      '<div class="modal-actions"><button class="primary small" data-modal-action="test-char" data-char="' + esc(char.c) + '" type="button">用这个字测名</button>' + (char.custom ? '<button class="ghost small" data-modal-action="edit-custom" data-char="' + esc(char.c) + '" type="button">编辑自定义字</button>' : '') + '<button class="ghost small" data-modal-action="copy-char" data-char="' + esc(char.c) + '" type="button">复制</button></div>' +
+      '<div class="modal-actions"><button class="primary small" data-modal-action="test-char" data-char="' + esc(char.c) + '" type="button">用这个字测名</button>' +
+        '<button class="ghost small" data-modal-action="pool-toggle" data-char="' + esc(char.c) + '" type="button">' + (hasCharInPool(char.c) ? '已在字池 · 移出' : '加入字池') + '</button>' +
+        (char.custom ? '<button class="ghost small" data-modal-action="edit-custom" data-char="' + esc(char.c) + '" type="button">编辑自定义字</button>' : '') +
+        '<button class="ghost small" data-modal-action="copy-char" data-char="' + esc(char.c) + '" type="button">复制</button></div>' +
       (related.length ? '<h3>意境相近</h3><div class="related-row">' + related.map(function (item) {
         return '<button class="related-chip" data-modal-char="' + esc(item.c) + '" type="button">' + esc(item.c) + ' <small>' + esc(item.p) + '</small></button>';
       }).join('') + '</div>' : '');
@@ -1965,7 +2140,7 @@
       return;
     }
     var collision = result.collision || E.collisionCheck(result.full, result.given, result.surnameInfo, result.chars);
-    var similar = result.similar || E.similarNames(result.full, result.given, result.surnameInfo, 5);
+    var similar = (result.similar || E.similarNames(result.full, result.given, result.surnameInfo, 5)).filter(function (item) { return !isDislikedName(item.name); });
     var chars = result.chars.map(function (char) {
       return '<div class="test-char"><b>' + esc(char.c) + '</b><span>' + esc(char.p) + '</span><em>' + char.s + ' 画 · ' + esc(char.st) + (char.supplement ? ' · 补充字' : '') + '</em><p>' + esc(char.m) + '</p><small>' + esc(char.u) + '</small></div>';
     }).join('');
@@ -2029,6 +2204,10 @@
       toast('至少输入姓和名两个字');
       return;
     }
+    if (isDislikedName(parsed.full)) {
+      toast('该名字已标记为不喜欢，请先在“我的短名单 → 已排除名单”中恢复');
+      return;
+    }
     var style = els.testStyle ? els.testStyle.value : 'any';
     if (!preserveReadings) state.testReadingChoices = {};
     var choices = {};
@@ -2072,7 +2251,7 @@
 
   function renderFamous() {
     if (!els.famousList) return;
-    var all = E.getFamous();
+    var all = E.getFamous().filter(function (item) { return !isDislikedName(item.n); });
     var q = state.famousFilters.query.toLowerCase();
     var cat = state.famousFilters.cat;
     var filtered = all.filter(function (item) {
@@ -2091,7 +2270,7 @@
   function renderCompare() {
     if (!els.compareBox) return;
     state.compare = state.compare.filter(function (name) {
-      return state.favorites.some(function (item) { return item.full === name; });
+      return !isDislikedName(name) && state.favorites.some(function (item) { return item.full === name; });
     });
     var items = state.compare.map(function (name) {
       return state.favorites.find(function (item) { return item.full === name; });
@@ -2122,11 +2301,22 @@
       }).join('') + '</tbody></table>';
   }
 
+  function renderExcluded() {
+    var names = dislikedNames();
+    if (els.excludedCount) els.excludedCount.textContent = names.length + ' 个';
+    if (!els.excludedList) return;
+    els.excludedList.innerHTML = names.length ? names.map(function (name) {
+      return '<div class="excluded-item"><span>' + esc(name) + '</span><button class="tiny" data-restore-name="' + esc(name) + '" type="button">恢复</button></div>';
+    }).join('') : '<p class="micro">还没有排除的名字。</p>';
+  }
+
   function renderFavorites() {
-    if (els.favoriteCount) els.favoriteCount.textContent = state.favorites.length + ' 个';
+    var visibleFavorites = state.favorites.filter(function (item) { return !isDislikedName(item.full); });
+    var visibleHistory = state.history.filter(function (item) { return !isDislikedName(item.full); });
+    if (els.favoriteCount) els.favoriteCount.textContent = visibleFavorites.length + ' 个';
     renderCompare();
     if (els.favoriteList) {
-      els.favoriteList.innerHTML = state.favorites.length ? state.favorites.map(function (item) {
+      els.favoriteList.innerHTML = visibleFavorites.length ? visibleFavorites.map(function (item) {
         var selected = state.compare.indexOf(item.full) >= 0;
         var badges = (item.badges || []).map(function (badge) {
           return '<span class="flag ' + (badge === '正面联想' || badge === '成语化用' || badge === '诗文出处' ? 'good' : 'warn') + '">' + esc(badge) + '</span>';
@@ -2144,10 +2334,11 @@
       }).join('') : '<div class="empty small"><p>还没有收藏。生成或测名后，点“收藏”就会留在这里。</p></div>';
     }
     if (els.historyList) {
-      els.historyList.innerHTML = state.history.length ? state.history.map(function (item) {
+      els.historyList.innerHTML = visibleHistory.length ? visibleHistory.map(function (item) {
         return '<button class="history-row" data-history-name="' + esc(item.full) + '" type="button"><span>' + esc(item.full) + '</span><em>' + item.score + ' 分 · ' + esc(item.grade) + '</em><small>' + formatDate(item.at) + '</small></button>';
       }).join('') : '<p class="micro">还没有测名记录。</p>';
     }
+    renderExcluded();
   }
 
   function testName(name) {
@@ -2206,7 +2397,7 @@
           return;
         }
         var before = state.favorites.length;
-        state.favorites = normalizeFavorites(state.favorites.concat(incoming));
+        state.favorites = normalizeFavorites(state.favorites.concat(incoming)).filter(function (item) { return !isDislikedName(item.full); });
         persist();
         renderFavorites();
         toast('已导入 ' + Math.max(0, state.favorites.length - before) + ' 个收藏');
@@ -2226,6 +2417,7 @@
       '<h3>五项评分</h3><ul><li><b>音韵 25%</b>：声调起伏、相邻声母/韵母是否重复、声母发音部位与方法、末字收尾；复姓会完整纳入。</li><li><b>寓意 27%</b>：人工整理的意象标签、字义强度、诗文意象与泛化字区分，气质只作轻度软匹配。</li><li><b>字形 15%</b>：笔画总量、字与字笔画差、结构变化与书写负担。</li><li><b>独特 17%</b>：名人撞名、内置常见名参考、高频起名字、叠字、避雷与谐音；与“重名风险”共用同一模型。</li><li><b>搭配 16%</b>：按二字顺序判断经典佳名搭配、成语/诗文语源、意象呼应、反向语感与不宜搭配提醒。两字及以上按以上权重；单字名为音韵 30%、寓意 32%、字形 20%、独特 18%。</li></ul>' +
       '<h3>数据与边界</h3><p>单字读音、部首、笔画、五行、繁体来自《通用规范汉字表》公开数据（Apache-2.0）；500 个常用字与 105 个诗意扩展字的释义、气质与标签由本项目人工整理，另有 6492 个一二级字用于测名补全与成语取字。多音字保留多个读音，名字场景的默认读音是人工约定，可在测名结果中切换；补充字没有人工气质字段，气质按“未知”处理，不会算作中性。</p><p>成语词条来自 chinese-xinhua（pwxcoo/chinese-xinhua，MIT），保留原成语、拼音与释义；取字位置、明显负面词过滤与释义截断由本项目处理。成语拼音只用于多音字语境取音，异常条目回退到补充字默认读音。含补充字时评分保守扣分并标注低置信度。</p><p>诗文原文来自 chinese-poetry（MIT），首批收录诗经、楚辞、论语、唐诗三百首、宋词三百首与千家诗；繁体篇目使用 OpenCC（Apache-2.0）转为简体，只保留原文、篇名与作者，不引入今译与赏析。取相邻二字搭配并过滤明显负面字、虚词和人工搭配风险词；诗文出处只作语源提示，不代表名字有典故或好坏。</p><p>名人库、常见名参考、谐音词与避雷示例都是项目人工整理的参考表，不是户籍统计或真实频率数据。重名风险只表示“在内置表里是否常见”，不能推断现实中的同龄重名率。数据置信度只表示字库字段完整度，不代表名字好坏。五行只作趣味参考，不作为命理依据。</p>' +
       '<h3>成语起名</h3><p>成语起名是从四字成语中取两字作为名字，并展示原成语、取字位置与释义。默认启用首两字、末两字、首三字、二四字、首尾字五种取法，“中两字”默认关闭；默认允许从一、二级字补充表取字。成语语义丰富，但字面与名字语境可能发生偏差，评分只作弱参考，请务必读原成语与释义后再判断。</p>' +
+      '<h3>喜欢、不喜欢与字池</h3><p>标记“不喜欢”的名字会从所有页面隐藏：生成、扫库、每日、成语、诗文和测名不再显示，收藏与历史中的同名也会移除。若误排除，可在“收藏 · 我的短名单”底部的“已排除名单”恢复。喜欢与不喜欢只保存在本机。</p><p>“字池”是单独收集钟意字的清单，在“单字”页点开任意字即可加入或移出。开启“只从字池取字”后，常规生成、扫库、每日、成语与诗文都只使用字池里的字；测名页仍可输入任意字。字池独立于自定义字库，不会修改内置字库。</p>' +
       '<h3>自定义字库</h3><p>自定义字库是可插拔的本机扩展：只能从内置一、二级字补充表中选择未进入内置字库的字，补充气质、结构、标签与释义后参与生成、扫库与测名；不会修改或覆盖内置 605 字。可随时停用、删除或导入导出，关闭后所有规则与原始内置字库一致。</p>' +
       '<p class="micro">向 YaoZeyuan/name-generator 的音韵规则与多音字取音思路、SiwuXue/chinese-naming-mcp-toolset 的重名检查框架致意；成语词条来自 pwxcoo/chinese-xinhua（MIT）。本项目未直接复制其代码，重名判断与成语取字以本地可解释规则实现。</p>');
   }
@@ -2972,6 +3164,34 @@
       else if (action === 'copy') copyText(c);
       else if (action === 'delete') deleteCustomChar(c);
     });
+    if (els.charPoolOnly) els.charPoolOnly.addEventListener('change', function () {
+      state.charPoolOnly = !!els.charPoolOnly.checked;
+      persist();
+      renderCharPool();
+      toast(state.charPoolOnly ? '生成将只使用字池里的字' : '已恢复使用全部字库');
+    });
+    if (els.charPoolClear) els.charPoolClear.addEventListener('click', function () {
+      if (!normalizeCharPool(state.charPool).length) return;
+      if (root.confirm && !root.confirm('确定清空字池吗？')) return;
+      state.charPool = [];
+      persist();
+      renderCharPool();
+      renderCharGrid();
+      toast('字池已清空');
+    });
+    if (els.charPoolList) els.charPoolList.addEventListener('click', function (event) {
+      var openBtn = event.target.closest('[data-pool-open]');
+      if (openBtn) {
+        openCharDetail(openBtn.getAttribute('data-pool-open'));
+        return;
+      }
+      var removeBtn = event.target.closest('[data-pool-remove]');
+      if (removeBtn) removeCharPool(removeBtn.getAttribute('data-pool-remove'));
+    });
+    if (els.excludedList) els.excludedList.addEventListener('click', function (event) {
+      var button = event.target.closest('[data-restore-name]');
+      if (button) restoreExcludedName(button.getAttribute('data-restore-name'));
+    });
     if (els.exportCustomBtn) els.exportCustomBtn.addEventListener('click', downloadCustomLib);
     if (els.importCustomBtn && els.importCustom) {
       els.importCustomBtn.addEventListener('click', function () { els.importCustom.click(); });
@@ -3027,9 +3247,8 @@
             renderFavorites();
             toast(cp >= 0 ? '已移出对比' : '已加入对比');
           } else if (detailAction === 'like' || detailAction === 'dislike') {
-            state.feedback[detailName] = state.feedback[detailName] === detailAction ? '' : detailAction;
-            if (!state.feedback[detailName]) delete state.feedback[detailName];
-            if (detailAction === 'like') {
+            var detailState = setFeedback(detailName, detailAction);
+            if (detailState === 'like') {
               if (!favoriteOf(detailName)) state.favorites = toggleFavorite(state.favorites, favoriteFromResult(detailResult));
               var likedDetail = favoriteOf(detailName);
               if (likedDetail) likedDetail.status = 'leaning';
@@ -3038,7 +3257,11 @@
             closeModal();
             renderResults();
             renderFavorites();
-            toast(detailAction === 'like' ? '已标记喜欢' : '已排除，下次生成不再出现');
+            renderTestResult();
+            renderIdiomResults();
+            renderPoetryResults();
+            if (detailState === 'dislike') renderDaily();
+            toast(detailState === 'like' ? '已标记喜欢' : detailState === 'dislike' ? '已排除，所有页面不再出现，可在“已排除名单”恢复' : '已取消标记');
           }
           return;
         }
@@ -3047,6 +3270,11 @@
         var kind = action.getAttribute('data-modal-action');
         var char = action.getAttribute('data-char');
         if (kind === 'copy-char') copyText(char);
+        if (kind === 'pool-toggle') {
+          toggleCharPool(char);
+          openCharDetail(char);
+          return;
+        }
         if (kind === 'edit-custom') {
           closeModal();
           editCustomChar(char);
@@ -3089,7 +3317,7 @@
       'famousCount', 'famousSearch', 'famousCat',
       'famousList', 'famousMoreBtn', 'favoriteCount', 'printShortlistBtn2', 'exportFavorites', 'importFavoritesBtn',
       'importFavorites', 'clearFavorites', 'compareBox',
-      'favoriteList', 'historyList', 'aboutBtn', 'modal', 'modalBody', 'modalClose', 'toast', 'backToTop'
+      'favoriteList', 'historyList', 'excludedCount', 'excludedList', 'charPoolCount', 'charPoolOnly', 'charPoolClear', 'charPoolList', 'aboutBtn', 'modal', 'modalBody', 'modalClose', 'toast', 'backToTop'
     ].forEach(function (id) {
       els[id] = document.getElementById(id);
     });
@@ -3112,6 +3340,9 @@
     state.favorites = saved.favorites;
     state.history = saved.history;
     state.feedback = saved.feedback || {};
+    state.charPool = saved.charPool || [];
+    state.charPoolOnly = !!saved.charPoolOnly;
+    cleanupExcludedFromState();
     if (CustomLib) {
       state.custom = CustomLib.load();
     } else {
@@ -3131,6 +3362,7 @@
     renderFavorites();
     renderLibrary();
     renderCharGrid();
+    renderCharPool();
     renderIdiomPatterns();
     renderIdiomMeta();
     renderIdiomResults();
@@ -3160,6 +3392,10 @@
     normalizeFavorite: normalizeFavorite,
     normalizeFavorites: normalizeFavorites,
     normalizeHistory: normalizeHistory,
+    normalizeCharPool: normalizeCharPool,
+    isDislikedName: isDislikedName,
+    dislikedNames: dislikedNames,
+    activeCharPool: activeCharPool,
     loadState: loadState,
     favoriteFromResult: favoriteFromResult,
     toggleFavorite: toggleFavorite,

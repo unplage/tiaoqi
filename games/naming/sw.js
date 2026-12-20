@@ -2,7 +2,7 @@
  * 字斟名酌 · 独立离线缓存
  * 修改本目录资源后请提升 CACHE 版本。
  */
-const CACHE = 'naming-v26';
+const CACHE = 'naming-v27';
 const ASSETS = [
   './',
   './index.html',

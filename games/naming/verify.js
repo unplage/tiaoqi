@@ -543,6 +543,24 @@ eq(A.defaultPrefs().avoidFamous, false, '默认应只提示名人同名，不排
 eq(A.defaultPrefs().prefsSchema, 2, '偏好存档应带新版本号');
 eq(A.loadState({ prefs: { avoidFamous: true } }).prefs.avoidFamous, false, '旧存档应迁移为只提示');
 eq(A.loadState({ prefs: { prefsSchema: 2, avoidFamous: true } }).prefs.avoidFamous, true, '新存档应保留用户选择');
+const savedNew = A.loadState({
+  prefs: { surname: '介' },
+  feedback: { '介明月': 'dislike' },
+  favorites: [{ full: '介明月' }, { full: '介清和' }],
+  history: [{ full: '介明月' }, { full: '介清和' }],
+  charPool: ['清', '和', '清', 'x'],
+  charPoolOnly: true
+});
+eq(savedNew.charPool.join(''), '清和', '字池存档应去重并只保留汉字');
+check(savedNew.charPoolOnly === true, '字池开关应可持久化');
+check(savedNew.favorites.length === 1 && savedNew.favorites[0].full === '介清和', '加载存档时应从收藏移除已排除姓名');
+check(savedNew.history.length === 1 && savedNew.history[0].full === '介清和', '加载存档时应从历史移除已排除姓名');
+check(A.loadState({}).charPool.length === 0 && A.loadState({}).charPoolOnly === false, '未设置字池时应有空字池与关闭状态');
+const oldFeedback = A.state.feedback;
+A.state.feedback = { '介明月': 'dislike', '介清和': 'like' };
+check(A.isDislikedName('介明月') && !A.isDislikedName('介清和'), '不喜欢判断应只匹配 dislike');
+check(A.dislikedNames().indexOf('介明月') >= 0 && A.dislikedNames().indexOf('介清和') < 0, '已排除名单应只收录 dislike 姓名');
+A.state.feedback = oldFeedback;
 eq(A.defaultPrefs().avoidHomophone, true, '默认应避开内置谐音表');
 eq(A.normalizePrefs({ length: 9 }).length, 3, '名字长度应钳制到 3');
 eq(A.normalizePrefs({ length: 3, mustPosition: 'third' }).mustPosition, 'third', '第三字位置应被接受');
@@ -589,6 +607,18 @@ check(customScanned.names.length > 0 && customScanned.names.every((item) => item
 const customFiltered = E.filterChars({ customChars: [customChar], tags: ['草木'] });
 check(customFiltered.some((char) => char.c === '栩'), '自定义字应参与标签筛选');
 const customAgain = E.generateNames({ surname: '李', count: 20, seed: 41, minScore: 0 });
+
+const exBase = E.generateNames({ surname: '介', count: 12, totalLimit: 60, seed: 1, minScore: 60 });
+const exName = exBase.names[0].full;
+const exGen = E.generateNames({ surname: '介', count: 12, totalLimit: 60, seed: 1, minScore: 60, excludedNames: [exName] });
+check(exGen.names.length > 0 && exGen.names.every((item) => item.full !== exName), '常规生成应排除已标记不喜欢的姓名');
+const exScan = E.scanTop({ surname: '介', must: '思', mustPosition: 'first', limit: 5, minScore: 40, excludedNames: ['介思远'] });
+check(exScan.names.every((item) => item.full !== '介思远'), '扫库应排除已标记不喜欢的姓名');
+const charPoolTest = ['清', '和', '月', '明'];
+const poolGen = E.generateNames({ surname: '介', count: 8, totalLimit: 8, seed: 2, minScore: 0, charPool: charPoolTest });
+check(poolGen.names.length > 0 && poolGen.names.every((item) => item.chars.every((char) => charPoolTest.indexOf(char.c) >= 0)), '字池模式生成的姓名应只使用字池中的字');
+const poolLockConflict = E.generateNames({ surname: '介', count: 4, seed: 2, minScore: 0, charPool: ['清', '和'], lockFirst: '思' });
+check(poolLockConflict.names.length === 0 && poolLockConflict.message.includes('字池'), '固定字不在字池时应给出明确错误');
 check(customAgain.poolSize === E.getStats().poolChars && !customAgain.names.some((item) => item.chars.some((char) => char.c === '栩')), '不传自定义字时生成逻辑不应被自定义字污染');
 
 const fakeStore = (() => {
@@ -684,6 +714,12 @@ check(!mainIdioms.idioms.some((item) => item[0] === '劳思逸淫' || item[0] ==
 check(!sandbox.NAMING_IDIOM_DATA && typeof E.getIdiomStats().loaded === 'boolean', '完整成语数据应在按需脚本中');
 check(E.findIdiomForPair('月明') && E.findIdiomForPair('月明').word, '500 字库内的成语出处应可查询');
 const mainIdiomResult = E.idiomCandidates({ surname: '李', count: 8 });
+const idiomExcludedName = mainIdiomResult.candidates[0] ? mainIdiomResult.candidates[0].full : '';
+const idiomExcluded = idiomExcludedName ? E.idiomCandidates({ surname: '李', count: 8, excludedNames: [idiomExcludedName] }) : { candidates: [] };
+check(!idiomExcluded.candidates.some((item) => item.full === idiomExcludedName), '成语候选应排除已标记不喜欢的姓名');
+const idiomPool = mainIdiomResult.candidates[0] ? Array.from(mainIdiomResult.candidates[0].given) : [];
+const idiomPooled = idiomPool.length ? E.idiomCandidates({ surname: '李', count: 8, charPool: idiomPool }) : { candidates: [] };
+check(idiomPooled.candidates.every((item) => item.chars.every((char) => idiomPool.indexOf(char.c) >= 0)), '成语候选应遵守字池限制');
 check(mainIdiomResult.loaded && mainIdiomResult.candidates.length > 0, '成语起名应能在主包内给出候选');
 check(mainIdiomResult.candidates.every((item) => item.pattern !== 5), '默认取法不应包含“中两字”');
 check(mainIdiomResult.candidates.every((item) => item.idiom && item.idiom.word && item.idiom.explanation), '成语候选应带原成语与释义');
@@ -768,6 +804,9 @@ check(poetryMainStats.available === true && poetryMainStats.loaded === true, '�
 const poetryBooks = E.getPoetryBooks();
 check(poetryBooks.length === 6 && E.getPoetryStats().loaded === true, '调用 getPoetryBooks 应激活主包诗文数据');
 const mainPoetry = E.poetryCandidates({ surname: '李', count: 12 });
+const poetryExcludedName = mainPoetry.candidates[0] ? mainPoetry.candidates[0].full : '';
+const poetryExcluded = poetryExcludedName ? E.poetryCandidates({ surname: '李', count: 12, excludedNames: [poetryExcludedName] }) : { candidates: [] };
+check(!poetryExcluded.candidates.some((item) => item.full === poetryExcludedName), '诗文候选应排除已标记不喜欢的姓名');
 check(mainPoetry.loaded === true && mainPoetry.total === 1856, '主包诗文候选数应等于主包搭配数');
 check(mainPoetry.candidates.length === 12 && mainPoetry.limit === 12, '主包诗文候选应遵守数量限制');
 check(mainPoetry.candidates.every((item) => item.poem && item.poem.pair === item.given && item.poems.length >= 1), '主包诗文候选应附带首个出处与出处数组');
@@ -855,9 +894,15 @@ const scanPoolMatch = appSource.match(/limit:\s*Math\.max\(state\.prefs\.count,\
 check(scanPoolMatch && Number(scanPoolMatch[1]) > 36, '扫库保留池应大于展示数量上限 36');
 check(!html.includes('有出处'), '页面不应再声称名字有出处');
 check(!manifest.description.includes('有出处'), 'manifest 不应再声称名字有出处');
-check(A.TABS.join(',') === 'generate,idiom,poetry,char,test,library,custom,famous,favorites', '导航页签错误');
+check(A.TABS.join(',') === 'generate,idiom,poetry,char,test,library,custom,famous,favorites,charpool', '导航页签错误');
 check(html.includes('id="primaryTabs"') && html.includes('data-group="generate"') && html.includes('data-group="inspiration"') && html.includes('data-group="mine"'), 'index.html 缺少四组主流程导航');
 check(appSource.includes('TAB_GROUPS') && appSource.includes('groupForTab') && appSource.includes("setActive('.primary-tab'"), '应用应把子页签映射到四组主流程');
+check(html.includes('id="tab-charpool"') && html.includes('id="panel-charpool"') && html.includes('id="charPoolList"'), 'index.html 应提供独立字池页');
+check(html.includes('id="excludedList"') && html.includes('id="excludedCount"'), 'index.html 应提供已排除名单管理');
+check(html.includes('data-modal-action="pool-toggle"') === false && appSource.includes('pool-toggle') && appSource.includes('加入字池'), '单字详情应提供加入/移出字池按钮');
+check(appSource.includes('function isDislikedName') && appSource.includes('function dislikedNames') && appSource.includes('excludedNames'), '应用应统一识别并传递已排除姓名');
+check(appSource.includes('excludedNames') && appSource.includes('charPoolOnly') && appSource.includes('renderCharPool'), '应用应接入字池与排除选项');
+check(appSource.includes('data-restore-name') && appSource.includes('function renderExcluded'), '已排除名单应支持恢复');
 check(appSource.includes('button.hidden = !visible') && appSource.includes("switchTab('generate')"), '启动与切换主流程时应只显示当前组子页签');
 check(appSource.includes('id="decisionToolbar"') === false && html.includes('id="decisionToolbar"') && html.includes('id="resultFilterBtn"') && html.includes('id="openCompareBtn"') && html.includes('id="printShortlistBtn"'), '起名结果应提供决策工具栏');
 check(html.includes('<details class="advanced-filters">') && html.indexOf('advanced-filters') < html.indexOf('id="structurePicker"'), '高级筛选应折叠收纳低频选项');
@@ -876,7 +921,7 @@ check(manifest.background_color === '#f4efe2', 'manifest 背景色应为宣纸�
 check(rootHtml.includes("openGame('naming')"), '根页面缺少命名应用入口');
 check(rootHtml.includes('宝宝起名'), '根页面缺少命名应用文案');
 check(rootSw.includes('v132'), '根 Service Worker 版本应升级到 v132');
-check(localSw.includes("const CACHE = 'naming-v26'"), '缺少独立命名应用缓存版本');
+check(localSw.includes("const CACHE = 'naming-v27'"), '缺少独立命名应用缓存版本');
 check(html.includes('id="tab-idiom"') && html.includes('id="panel-idiom"') && html.includes('id="idiomPatterns"'), 'index.html 缺少成语起名界面');
 check(html.includes('id="idiomAllowSupplement"') && html.includes('id="idiomResults"'), '成语界面缺少补充字开关或结果容器');
 check(html.includes('id="idiomSort"') && html.includes('value="sound"') && html.includes('value="meaning"') && html.includes('value="pattern"') && html.includes('value="random"'), '成语界面缺少排序选项');

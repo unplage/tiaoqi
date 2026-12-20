@@ -43,6 +43,7 @@
     <button class="tab" id="tab-library" data-tab="library" data-group="inspiration" type="button" role="tab" aria-controls="panel-library" aria-selected="false" tabindex="-1" hidden><span>典</span>字库</button>
     <button class="tab" id="tab-famous" data-tab="famous" data-group="inspiration" type="button" role="tab" aria-controls="panel-famous" aria-selected="false" tabindex="-1" hidden><span>贤</span>名人</button>
     <button class="tab" id="tab-favorites" data-tab="favorites" data-group="mine" type="button" role="tab" aria-controls="panel-favorites" aria-selected="false" tabindex="-1" hidden><span>藏</span>短名单</button>
+    <button class="tab" id="tab-charpool" data-tab="charpool" data-group="mine" type="button" role="tab" aria-controls="panel-charpool" aria-selected="false" tabindex="-1" hidden><span>池</span>字池</button>
     <button class="tab" id="tab-custom" data-tab="custom" data-group="mine" type="button" role="tab" aria-controls="panel-custom" aria-selected="false" tabindex="-1" hidden><span>增</span>自定义字</button>
   </nav>
 
@@ -564,6 +565,25 @@
       </div>
     </section>
 
+    <section class="panel" id="panel-charpool" data-panel="charpool" role="tabpanel" aria-labelledby="tab-charpool" tabindex="0">
+      <div class="section-head">
+        <div>
+          <p class="kicker">我的钟意字</p>
+          <h2>字池</h2>
+        </div>
+        <span class="count" id="charPoolCount">0 个</span>
+      </div>
+      <div class="library-note">
+        <p>在“单字”页点开任意一个字，选择“加入字池”，就能把钟意的字收在这里。开启“只从字池取字”后，常规生成、扫库、成语、诗文与每日推荐都只使用字池里的字；测名页仍可输入任意字。</p>
+        <p class="micro">字池独立于“自定义字库”：字池只记录你喜欢的字，不新增或修改字库数据；自定义字库用于补充字库外的字。字池和开关都保存在本机。</p>
+      </div>
+      <label class="toggle custom-enabled"><input id="charPoolOnly" type="checkbox"> 生成时只从我的字池取字</label>
+      <div class="row">
+        <button class="warn" id="charPoolClear" type="button">清空字池</button>
+      </div>
+      <div class="char-pool-list" id="charPoolList"></div>
+    </section>
+
     <section class="panel" id="panel-famous" data-panel="famous" role="tabpanel" aria-labelledby="tab-famous" tabindex="0">
       <div class="section-head">
         <div>
@@ -602,6 +622,11 @@
       <div id="favoriteList" class="favorite-list"></div>
       <h3 class="history-title">最近测名</h3>
       <div id="historyList" class="history-list"></div>
+      <details class="excluded-box">
+        <summary>已排除名单 <span id="excludedCount">0 个</span></summary>
+        <p class="micro">标记为“不喜欢”的名字不会出现在生成、扫库、推荐、名人、测名、收藏与历史中。误排除时可在这里恢复。</p>
+        <div id="excludedList" class="excluded-list"></div>
+      </details>
     </section>
   </main>
 
