@@ -303,14 +303,24 @@ check(yunYu.pair.tier === 'caution' && yunYu.flags.some((flag) => flag.level ===
 const classicGen = E.generateNames({ surname: '李', length: 2, count: 8, seed: 7, minScore: 0 });
 check(classicGen.names.some((item) => item.pair && item.pair.tier === 'classic'), '两字名快速生成应稳定覆盖经典搭配');
 check(classicGen.names.every((item) => item.pair && item.pair.pairs.length === 1 && item.pair.pairs[0].score === item.pair.score), '生成结果应带有成对搭配详情且与总分一致');
-const hotClassic = E.scoreName('李', ['睿', '思']);
-const naturalClassic = E.scoreName('李', ['月', '明']);
+const hotClassic = E.scoreName('介', ['睿', '思']);
+const naturalClassic = E.scoreName('介', ['月', '明']);
 check(hotClassic.pair.score < naturalClassic.pair.score, '高频字堆叠的经典搭配应低于自然经典搭配：' + hotClassic.pair.score + ' vs ' + naturalClassic.pair.score);
 check(hotClassic.score < naturalClassic.score, '高频字堆叠的经典搭配综合分应低于自然经典搭配：' + hotClassic.score + ' vs ' + naturalClassic.score);
-const orderedGen = E.generateNames({ surname: '李', count: 12, totalLimit: 60, seed: 5, minScore: 0 });
-for (let i = 1; i < orderedGen.names.length; i += 1) {
-  check(orderedGen.names[i - 1].score >= orderedGen.names[i].score, '常规生成结果应按综合分精确降序：' + orderedGen.names[i - 1].full + ' / ' + orderedGen.names[i].full);
-}
+const diverseGen = E.generateNames({ surname: '介', count: 12, totalLimit: 60, seed: 1, minScore: 60 });
+check(diverseGen.ordering === 'diverse', '常规生成应标记为多样性编排');
+check(diverseGen.names.length === 60, '常规生成应返回完整候选池');
+const diverseTop = diverseGen.names.slice(0, 12);
+check(diverseTop.length === 12, '常规生成应返回完整 12 个首屏候选');
+check(diverseTop.every((item, index) => item.full === diverseGen.names[index].full), '首屏候选应保持多样性编排顺序');
+check(diverseTop.some((item, index) => index > 0 && diverseTop[index - 1].score < item.score), '首屏展示不应按参考分严格降序');
+check(diverseTop.some((item) => item.pair && item.pair.tier !== 'classic'), '多样性编排应混入非经典搭配');
+check(diverseTop.every((item) => item.pinyin.indexOf('jiè ') === 0 && item.tonePattern.length === 3), '首屏结果应展示完整姓名读音与声调');
+const diverseCharFreq = {};
+diverseTop.forEach((item) => Array.from(item.given).forEach((c) => { diverseCharFreq[c] = (diverseCharFreq[c] || 0) + 1; }));
+check(Math.max(...Object.values(diverseCharFreq)) <= 2, '首屏结果不应过度重复同一用字');
+const repeatDiverse = E.generateNames({ surname: '介', count: 12, totalLimit: 60, seed: 1, minScore: 60 });
+eq(repeatDiverse.names.map((item) => item.full).join(','), diverseGen.names.map((item) => item.full).join(','), '多样性编排在相同种子下应可复现');
 
 /* 5. 生成与筛选 */
 const generated = E.generateNames({ surname: '李', gender: 'f', genderStrict: true, tags: ['草木'], maxStrokes: 12, count: 8, seed: 20240101 });
@@ -437,31 +447,25 @@ const threeShapes = new Set(genThree.names.map((item) => Array.from(item.given).
 check(threeShapes.size === genThree.names.length, '三字结果不应包含同字异序的重复组合');
 
 /* 5. 全库扫描 */
-const scannedMust = E.scanTop({ surname: '李', must: '思', mustPosition: 'first', limit: 5, minScore: 70 });
+const scannedMust = E.scanTop({ surname: '介', must: '思', mustPosition: 'first', limit: 5, minScore: 70 });
 check(scannedMust.names.length > 0 && scannedMust.names.every((item) => item.given.charAt(0) === '思'), '扫库未执行辈分字首位约束');
 eq(scannedMust.scanned, scannedMust.total, '锁定首位时扫描数量应等于有效组合');
 eq(scannedMust.total, E.getStats().poolChars - 1, '锁定首位后组合数计算错误');
-const scannedWide = E.scanTop({ surname: '李', must: '思', mustPosition: 'first', limit: 500, minScore: 40 });
+const scannedWide = E.scanTop({ surname: '介', must: '思', mustPosition: 'first', limit: 500, minScore: 40 });
 check(scannedWide.names.length > 100, '扫库 limit 应突破 100 上限，实际 ' + scannedWide.names.length);
 check(scannedWide.names.length <= 500, '扫库 limit 不应超过 500');
-for (let i = 1; i < scannedWide.names.length; i += 1) {
-  check(Math.floor(scannedWide.names[i - 1].score / 3) >= Math.floor(scannedWide.names[i].score / 3), '大 limit 扫描结果应按参考分档降序');
-}
-const scannedThree = E.scanTop({ surname: '李', length: 3, limit: 5, minScore: 74, sampleSize: 5000, seed: 18 });
+check(scannedWide.ordering === 'diverse', '大 limit 扫描结果应标记为多样性编排');
+check(scannedWide.names.some((item, index) => index > 0 && scannedWide.names[index - 1].score < item.score), '大 limit 扫描结果不应严格按伪分数降序');
+const scannedThree = E.scanTop({ surname: '介', length: 3, limit: 5, minScore: 74, sampleSize: 5000, seed: 18 });
 check(scannedThree.sampled === true, '三字名扫库应标记为抽样');
 check(scannedThree.scanned === 5000, '三字名抽样数量错误');
 check(scannedThree.names.length > 0 && scannedThree.names.every((item) => item.given.length === 3), '三字名扫库结果长度错误');
-const scanned = E.scanTop({ surname: '李', limit: 8, minScore: 76 });
+const scanned = E.scanTop({ surname: '介', limit: 8, minScore: 76 });
 eq(scanned.scanned, scanned.total, '扫描数量应等于全部组合');
 check(scanned.total > 70000, '扫描组合数应超过 7 万');
 check(scanned.elapsed > 0 && scanned.elapsed < 120000, '全库扫描耗时异常：' + scanned.elapsed + 'ms');
 check(scanned.names.length > 0 && scanned.names.length <= 8, '扫描结果数量错误');
-for (let i = 1; i < scanned.names.length; i += 1) {
-  check(Math.floor(scanned.names[i - 1].score / 3) >= Math.floor(scanned.names[i].score / 3), '扫描结果应按参考分档降序');
-}
-for (let i = 1; i < scanned.names.length; i += 1) {
-  check(scanned.names[i - 1].score >= scanned.names[i].score, '扫描结果应按综合分精确降序');
-}
+check(scanned.ordering === 'diverse', '全库扫描结果应标记为多样性编排');
 scanned.names.forEach((item) => {
   check(item.score >= 76, '扫描结果分数低于门槛：' + item.full);
   check(!item.homophone && !item.avoidHit, '扫描结果含谐音或避讳项：' + item.full);
@@ -872,7 +876,7 @@ check(manifest.background_color === '#f4efe2', 'manifest 背景色应为宣纸�
 check(rootHtml.includes("openGame('naming')"), '根页面缺少命名应用入口');
 check(rootHtml.includes('宝宝起名'), '根页面缺少命名应用文案');
 check(rootSw.includes('v132'), '根 Service Worker 版本应升级到 v132');
-check(localSw.includes("const CACHE = 'naming-v25'"), '缺少独立命名应用缓存版本');
+check(localSw.includes("const CACHE = 'naming-v26'"), '缺少独立命名应用缓存版本');
 check(html.includes('id="tab-idiom"') && html.includes('id="panel-idiom"') && html.includes('id="idiomPatterns"'), 'index.html 缺少成语起名界面');
 check(html.includes('id="idiomAllowSupplement"') && html.includes('id="idiomResults"'), '成语界面缺少补充字开关或结果容器');
 check(html.includes('id="idiomSort"') && html.includes('value="sound"') && html.includes('value="meaning"') && html.includes('value="pattern"') && html.includes('value="random"'), '成语界面缺少排序选项');

@@ -834,11 +834,11 @@
           ? '；保留前 ' + result.names.length + ' 个，先展示 ' + state.resultShown + ' 个，可继续展开。'
           : '；展示前 ' + result.names.length + ' 个。';
         var scanRange = (result.minScore !== undefined ? result.minScore : state.prefs.minScore) + '–' + (result.maxScore !== undefined ? result.maxScore : state.prefs.maxScore);
-        els.generateMeta.textContent = '已扫描 ' + formatNumber(result.scanned) + ' 种组合' + note + '，参考分区间 ' + scanRange + '，用时 ' + (result.elapsed / 1000).toFixed(1) + ' 秒' + tail;
+        els.generateMeta.textContent = '已扫描 ' + formatNumber(result.scanned) + ' 种组合' + note + '，参考分区间 ' + scanRange + '，用时 ' + (result.elapsed / 1000).toFixed(1) + ' 秒' + tail + '已按风格、用字与全名读音多样性混排；参考分仅作相对比较。';
       } else {
         var below = (result.names || []).filter(function (item) { return item.relaxedBelow; }).length;
         var scoreRange = (result.minScore !== undefined ? result.minScore : state.prefs.minScore) + '–' + (result.maxScore !== undefined ? result.maxScore : state.prefs.maxScore);
-        els.generateMeta.textContent = '候选字筛后 ' + result.poolSize + ' 个，共 ' + formatNumber(result.combos) + ' 种有效组合；参考分区间 ' + scoreRange + (result.relaxed ? '，区间内数量不足，已放宽下限展示' + (below ? '，其中 ' + below + ' 个低于区间下限已标注' : '') : '') + '。';
+        els.generateMeta.textContent = '候选字筛后 ' + result.poolSize + ' 个，共 ' + formatNumber(result.combos) + ' 种有效组合；参考分区间 ' + scoreRange + (result.relaxed ? '，区间内数量不足，已放宽下限展示' + (below ? '，其中 ' + below + ' 个低于区间下限已标注' : '') : '') + '。已按风格、用字与全名读音多样性混排；参考分仅作相对比较。';
       }
     }
     updateResultsCount();
@@ -1638,8 +1638,8 @@
     var status = feedback === 'like' ? '喜欢' : feedback === 'dislike' ? '已排除' : '';
     return '<article class="name-card" data-name-index="' + index + '" data-context="' + context + '">' +
       '<div class="name-card-top">' +
-        '<div class="name-heading"><h3>' + esc(result.full) + '</h3><p>' + esc(result.pinyin) + '</p></div>' +
-        '<div class="score-badge ' + gradeClass(result.grade) + '"><b>' + result.score + '</b><span>' + esc(result.grade) + '</span></div>' +
+        '<div class="name-heading"><h3>' + esc(result.full) + '</h3><p>' + esc(result.pinyin) + (result.tonePattern ? ' · 声调 ' + esc(result.tonePattern) : '') + '</p></div>' +
+        '<div class="score-badge reference" title="参考分仅用于相对比较，不代表名字好坏"><b>' + result.score + '</b><span>参考</span></div>' +
       '</div>' +
       '<div class="name-tags">' + (result.tags || []).slice(0, 4).map(function (tag) { return '<span>' + esc(tag) + '</span>'; }).join('') +
         (status ? '<span class="feedback-tag">' + esc(status) + '</span>' : '') +

@@ -3269,158 +3269,177 @@
     if (list.length > limit) list.pop();
   }
 
+  function styleLaneOf(item) {
+    var chars = item.chars || [];
+    var hasExtra = false;
+    var hotOrCommon = !!(item.common && (item.common.full || item.common.given));
+    for (var i = 0; i < chars.length; i += 1) {
+      if (chars[i].extra) hasExtra = true;
+      if (HOT.has(chars[i].c)) hotOrCommon = true;
+      if (PLAIN_SET && PLAIN_SET.has(chars[i].c)) hotOrCommon = true;
+    }
+    var tier = item.pair && item.pair.tier;
+    if (hasExtra || tier === 'poetry' || tier === 'idiom') return 'poetic';
+    if (tier === 'classic' && !hotOrCommon) return 'classic';
+    return 'plain';
+  }
+
+  function candidateOrderKey(item) {
+    var chars = item.chars || [];
+    var key = '';
+    for (var i = 0; i < chars.length; i += 1) key += chars[i].c;
+    return key || item.full || '';
+  }
+
+  function shapeKeyOf(item) {
+    var chars = (item && item.chars) || [];
+    return chars.map(function (char) { return char.c; }).sort().join('');
+  }
+
   function diversify(list, count, opts, locks, rng) {
     if (!list || !list.length || count <= 0) return [];
+    var target = Math.min(count, list.length);
     var random = typeof rng === 'function' ? rng : mulberry32(1);
-    var lockList = locks || [];
-    var perPosCap = 2;
-    var globalCap = 3;
-    var counts = [];
-    var globalCounts = {};
+    var seen = new Set();
+    var entries = [];
+    for (var i = 0; i < list.length; i += 1) {
+      var item = list[i];
+      if (!item || !item.chars) continue;
+      var key = candidateOrderKey(item);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      entries.push({
+        item: item,
+        key: key,
+        shape: shapeKeyOf(item),
+        lane: styleLaneOf(item)
+      });
+    }
+    if (!entries.length) return [];
+    var laneNames = ['classic', 'poetic', 'plain'];
+    var lanes = { classic: [], poetic: [], plain: [] };
+    var highest = 0;
+    entries.forEach(function (entry) {
+      if (entry.item.score > highest) highest = entry.item.score;
+      lanes[entry.lane].push(entry);
+    });
+    var floorScore = Math.max(typeof opts.minScore === 'number' ? opts.minScore : 0, highest - 5);
+    var qualifiedCount = entries.filter(function (entry) { return entry.item.score >= floorScore; }).length;
+    var leadTarget = Math.min(target, qualifiedCount);
+    laneNames.forEach(function (lane) {
+      lanes[lane].sort(function (a, b) {
+        if (b.item.score !== a.item.score) return b.item.score - a.item.score;
+        var ta = typeof a.item._tie === 'number' ? a.item._tie : 0;
+        var tb = typeof b.item._tie === 'number' ? b.item._tie : 0;
+        if (ta !== tb) return ta - tb;
+        return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
+      });
+    });
+    var globalChar = {};
+    var posChar = [];
+    var tagCount = {};
+    var tonePatternCount = {};
+    var endToneCount = {};
+    var initialCount = {};
+    var laneCount = { classic: 0, poetic: 0, plain: 0 };
     var shapeUsed = new Set();
-    var used = new Set();
-    var selected = [];
+    var selectedEntries = [];
+    var selectedKeys = new Set();
 
-    function keyOf(item) {
+    function register(entry) {
+      var item = entry.item;
       var chars = item.chars || [];
-      var key = '';
-      for (var i = 0; i < chars.length; i += 1) key += chars[i].c;
-      return key || item.full || '';
-    }
-
-    function isLockedPos(index) {
-      return !!(lockList[index] && lockList[index].c);
-    }
-
-    function shapeKeyOf(item) {
-      var chars = (item && item.chars) || [];
-      return chars.map(function (char) { return char.c; }).sort().join('');
-    }
-
-    function capsAllow(item, relaxed) {
-      if (!item || !item.chars) return true;
-      if (relaxed) return true;
-      var chars = item.chars;
-      if (shapeUsed.has(shapeKeyOf(item))) return false;
-      for (var i = 0; i < chars.length; i += 1) {
-        if (isLockedPos(i)) continue;
-        var posMap = counts[i] || {};
-        if ((posMap[chars[i].c] || 0) >= perPosCap) return false;
-        if ((globalCounts[chars[i].c] || 0) >= globalCap) return false;
+      for (var ci = 0; ci < chars.length; ci += 1) {
+        var c = chars[ci].c;
+        globalChar[c] = (globalChar[c] || 0) + 1;
+        posChar[ci] = posChar[ci] || {};
+        posChar[ci][c] = (posChar[ci][c] || 0) + 1;
       }
+      (item.tags || []).forEach(function (tag) { tagCount[tag] = (tagCount[tag] || 0) + 1; });
+      var toneKey = item.tonePattern || '';
+      if (toneKey) tonePatternCount[toneKey] = (tonePatternCount[toneKey] || 0) + 1;
+      if (chars.length) {
+        var lastTone = chars[chars.length - 1].t || 0;
+        endToneCount[lastTone] = (endToneCount[lastTone] || 0) + 1;
+        var firstIni = chars[0].ini || '';
+        if (firstIni) initialCount[firstIni] = (initialCount[firstIni] || 0) + 1;
+      }
+      laneCount[entry.lane] = (laneCount[entry.lane] || 0) + 1;
+    }
+
+    function utility(entry) {
+      var item = entry.item;
+      var chars = item.chars || [];
+      var penalty = 0;
+      for (var ci = 0; ci < chars.length; ci += 1) {
+        var c = chars[ci].c;
+        var globalUse = globalChar[c] || 0;
+        var posUse = (posChar[ci] && posChar[ci][c]) || 0;
+        penalty += globalUse * 4.5 + posUse * 6;
+        if (globalUse >= 2) penalty += 4;
+      }
+      var toneKey = item.tonePattern || '';
+      if (toneKey) penalty += (tonePatternCount[toneKey] || 0) * 1.1;
+      if (chars.length) {
+        var lastTone = chars[chars.length - 1].t || 0;
+        penalty += (endToneCount[lastTone] || 0) * 1.4;
+        var firstIni = chars[0].ini || '';
+        if (firstIni) penalty += (initialCount[firstIni] || 0) * 0.9;
+      }
+      var repeatedTags = 0;
+      (item.tags || []).forEach(function (tag) {
+        if (tagCount[tag]) repeatedTags += 1;
+      });
+      penalty += Math.min(3, repeatedTags) * 0.8;
+      penalty += (laneCount[entry.lane] || 0) * 0.7;
+      var soundBoost = item.dims && typeof item.dims.sound === 'number' ? (item.dims.sound - 80) * 0.3 : 0;
+      var jitter = typeof item._tie === 'number' ? ((item._tie % 1000) / 1000) * 4.8 : random() * 4.8;
+      return item.score + soundBoost - penalty + jitter;
+    }
+
+    function take(lane) {
+      var arr = lanes[lane];
+      var best = null;
+      var bestValue = -Infinity;
+      var checked = 0;
+      var holdFloor = selectedEntries.length < leadTarget;
+      for (var i = 0; i < arr.length && checked < 160; i += 1) {
+        var entry = arr[i];
+        if (holdFloor && entry.item.score < floorScore) break;
+        if (selectedKeys.has(entry.key)) continue;
+        if (shapeUsed.has(entry.shape)) continue;
+        checked += 1;
+        var value = utility(entry);
+        if (value > bestValue) {
+          bestValue = value;
+          best = entry;
+        }
+      }
+      if (!best) return false;
+      selectedEntries.push(best);
+      selectedKeys.add(best.key);
+      shapeUsed.add(best.shape);
+      register(best);
       return true;
     }
 
-    function add(item) {
-      selected.push(item);
-      var key = keyOf(item);
-      used.add(key);
-      shapeUsed.add(shapeKeyOf(item));
-      var chars = item.chars || [];
-      for (var i = 0; i < chars.length; i += 1) {
-        if (isLockedPos(i)) continue;
-        counts[i] = counts[i] || {};
-        counts[i][chars[i].c] = (counts[i][chars[i].c] || 0) + 1;
-        globalCounts[chars[i].c] = (globalCounts[chars[i].c] || 0) + 1;
+    var activeLanes = laneNames.filter(function (lane) { return lanes[lane].length > 0; });
+    while (selectedEntries.length < target) {
+      var progressed = false;
+      for (var li = 0; li < activeLanes.length && selectedEntries.length < target; li += 1) {
+        if (take(activeLanes[li])) progressed = true;
+      }
+      if (!progressed) break;
+    }
+    if (selectedEntries.length < target) {
+      for (var fi = 0; fi < entries.length && selectedEntries.length < target; fi += 1) {
+        var fallback = entries[fi];
+        if (selectedKeys.has(fallback.key)) continue;
+        selectedEntries.push(fallback);
+        selectedKeys.add(fallback.key);
       }
     }
-
-    var safeList = list.slice().sort(function (a, b) {
-      if (b.score !== a.score) return b.score - a.score;
-      var ta = typeof a._tie === 'number' ? a._tie : 0;
-      var tb = typeof b._tie === 'number' ? b._tie : 0;
-      if (ta !== tb) return ta - tb;
-      return keyOf(a) < keyOf(b) ? -1 : keyOf(a) > keyOf(b) ? 1 : 0;
-    });
-
-    while (selected.length < count) {
-      var firstKey = null;
-      var bestScore = null;
-      for (var i = 0; i < safeList.length; i += 1) {
-        var item = safeList[i];
-        var k = keyOf(item);
-        if (used.has(k)) continue;
-        if (!capsAllow(item, false)) continue;
-        if (bestScore === null || item.score > bestScore) {
-          bestScore = item.score;
-          firstKey = i;
-        }
-      }
-      if (bestScore === null) break;
-      var band = [];
-      for (var j = 0; j < safeList.length; j += 1) {
-        var cand = safeList[j];
-        if (used.has(keyOf(cand))) continue;
-        if (!capsAllow(cand, false)) continue;
-        if (cand.score === bestScore) band.push(cand);
-      }
-      if (!band.length) break;
-      var chosen = null;
-      if (selected.length === 1 && count >= 3 && !selected.some(function (item) {
-        var cs = item.chars || [];
-        return cs.length === 2 && PAIR_POSITIVE.has(cs[0].c + cs[1].c);
-      })) {
-        for (var ci = 0; ci < safeList.length; ci += 1) {
-          var maybe = safeList[ci];
-          var mcs = maybe.chars || [];
-          if (mcs.length !== 2 || !PAIR_POSITIVE.has(mcs[0].c + mcs[1].c)) continue;
-          if (used.has(keyOf(maybe)) || !capsAllow(maybe, false)) continue;
-          chosen = maybe;
-          break;
-        }
-      }
-      if (!chosen && selected.length >= 1 && selected.length < 3 && count >= 4 && !selected.some(function (item) {
-        return (item.chars || []).some(function (char) { return char.extra; });
-      })) {
-        var extraPool = [];
-        for (var exi = 0; exi < safeList.length && extraPool.length < 12; exi += 1) {
-          var exCand = safeList[exi];
-          if (used.has(keyOf(exCand)) || !capsAllow(exCand, false)) continue;
-          if (!(exCand.chars || []).some(function (char) { return char.extra; })) continue;
-          if (exCand.score < opts.minScore) continue;
-          extraPool.push(exCand);
-        }
-        if (extraPool.length) {
-          extraPool.sort(function (a, b) { return b.score - a.score; });
-          var extraTop = extraPool.filter(function (item) { return item.score >= extraPool[0].score; }).slice(0, 6);
-          chosen = extraTop[Math.floor(random() * extraTop.length)];
-        }
-      }
-      if (!chosen && selected.length >= 1 && selected.length < 4 && count >= 6 && !selected.some(function (item) {
-        return item.given && !GOOD_GIVEN.has(item.given);
-      })) {
-        var discoverPool = [];
-        for (var dsi = 0; dsi < safeList.length && discoverPool.length < 12; dsi += 1) {
-          var dsCand = safeList[dsi];
-          if (used.has(keyOf(dsCand)) || !capsAllow(dsCand, false)) continue;
-          if (!dsCand.given || GOOD_GIVEN.has(dsCand.given)) continue;
-          if (dsCand.score < opts.minScore) continue;
-          discoverPool.push(dsCand);
-        }
-        if (discoverPool.length) {
-          discoverPool.sort(function (a, b) { return b.score - a.score; });
-          var discoverTop = discoverPool.filter(function (item) { return item.score >= discoverPool[0].score; }).slice(0, 6);
-          chosen = discoverTop[Math.floor(random() * discoverTop.length)];
-        }
-      }
-      if (!chosen) chosen = band[Math.floor(random() * band.length)];
-      add(chosen);
-    }
-    if (selected.length < count) {
-      for (var r = 0; r < safeList.length && selected.length < count; r += 1) {
-        var rest = safeList[r];
-        if (used.has(keyOf(rest))) continue;
-        add(rest);
-      }
-    }
-    if (selected.length < count) {
-      for (var q = 0; q < list.length && selected.length < count; q += 1) {
-        var extra = list[q];
-        if (used.has(keyOf(extra))) continue;
-        add(extra);
-      }
-    }
-    return selected.slice(0, count);
+    return selectedEntries.slice(0, target).map(function (entry) { return entry.item; });
   }
 
   function charForInput(c, customMap) {
@@ -3741,7 +3760,20 @@
     return copy.slice(0, count);
   }
 
-  function rankedPairCandidates(pool, opts, rng, limit, positionPools) {
+  function syllableLinkPenalty(left, right) {
+    if (!left || !right) return 0;
+    var penalty = 0;
+    if (left.t && right.t && left.t === right.t) penalty += 5;
+    if (left.py && right.py && left.py === right.py) penalty += 22;
+    else if (left.ini && right.ini && left.ini === right.ini) penalty += 8;
+    else if (nearInitial(left.ini, right.ini)) penalty += 4;
+    if (left.fin && right.fin && left.fin === right.fin) penalty += 8;
+    else if (rhymeGroup(left.fin) && rhymeGroup(left.fin) === rhymeGroup(right.fin)) penalty += 5;
+    else if (nearRhyme(left.fin, right.fin)) penalty += 2;
+    return penalty;
+  }
+
+  function rankedPairCandidates(pool, opts, rng, limit, positionPools, surname) {
     var poolA = (positionPools && positionPools[0]) || pool;
     var poolB = (positionPools && positionPools[1]) || pool;
     var sizeA = poolA.length;
@@ -3752,6 +3784,8 @@
     var size = sizeA * sizeB;
     var total = 0;
     var buckets = {};
+    var surnameSyllablesList = surnameSyllables(surname);
+    var surnameTail = surnameSyllablesList.length ? surnameSyllablesList[surnameSyllablesList.length - 1] : null;
     var scores = [];
     for (var i = 0; i < sizeA; i += 1) {
       var a = poolA[i];
@@ -3782,6 +3816,8 @@
         if (target) rough += gA;
         if (target) rough += b.g === target ? 2 : b.g === opposite ? -2 : 0;
         if (ta && b.t) rough += ta !== b.t ? 3 : -2;
+        if (surnameTail) rough -= syllableLinkPenalty(surnameTail, a) * 0.9;
+        rough -= syllableLinkPenalty(a, b) * 0.7;
         if (a.st && b.st && a.st !== b.st) rough += 1;
         if (COMMON_GIVEN.has(a.c + b.c)) rough -= 8;
         rough += rng() * 2;
@@ -4023,7 +4059,7 @@
       result._tie = hashString(String(opts.seed) + '|' + key);
       if (!passesCandidate(result, opts, false)) return;
       if (result.score > opts.maxScore) return;
-      insertTop(candidates, result, Math.max(400, totalLimit));
+      insertTop(candidates, result, Math.max(1200, totalLimit * 3));
     }
 
     if (freeSlots === 0 || combos <= exactLimit) {
@@ -4048,7 +4084,7 @@
         }
       } else {
         var pairLimit = clamp(opts.count * 700, 8000, 30000);
-        var pairs = rankedPairCandidates(pool, opts, rng, pairLimit, prepared.positionPools);
+        var pairs = rankedPairCandidates(pool, opts, rng, pairLimit, prepared.positionPools, surname);
         for (var pairIndex = 0; pairIndex < pairs.length; pairIndex += 1) {
           consider(pairs[pairIndex]);
         }
@@ -4076,15 +4112,9 @@
       if (scored.score < opts.minScore) scored.relaxedBelow = true;
       return scored;
     }).filter(function (item) { return item.score >= 0 && item.score <= opts.maxScore; });
-    selected.sort(function (a, b) {
-      if (b.score !== a.score) return b.score - a.score;
-      var ta = typeof a._tie === 'number' ? a._tie : 0;
-      var tb = typeof b._tie === 'number' ? b._tie : 0;
-      if (ta !== tb) return ta - tb;
-      return a.full < b.full ? -1 : a.full > b.full ? 1 : 0;
-    });
     return {
       names: selected,
+      ordering: 'diverse',
       poolSize: pool.length,
       combos: combos,
       relaxed: relaxed,
@@ -4115,6 +4145,7 @@
     var total = sampled ? sampleSize : effectiveTotal(pool, locks, opts, prepared.positionPools);
     var lastReported = 0;
     var liteOpts = Object.assign({}, opts, { lite: true, _fastLite: true });
+    var rng = mulberry32(hashString(String(opts.seed) + '|scan'));
 
     function reportProgress(force) {
       if (typeof onProgress !== 'function') return;
@@ -4135,13 +4166,12 @@
       result._tie = hashString(String(opts.seed) + '|' + key);
       reportProgress(false);
       if (!passesCandidate(result, opts, true)) return;
-      insertTop(best, result, limit);
+      insertTop(best, result, Math.max(limit * 3, 800));
     }
 
     if (!sampled) {
       eachCombination(pool, locks, opts, consider, prepared.positionPools);
     } else {
-      var rng = mulberry32(hashString(String(opts.seed) + '|scan'));
       var beamLimit = Math.min(sampleSize, 800);
       beamCandidates(pool, locks, opts, rng, function (chars) {
         if (scanned < sampleSize) consider(chars);
@@ -4156,23 +4186,19 @@
     }
     reportProgress(true);
 
-    var full = best.map(function (item) {
+    var within = best.filter(function (item) {
+      return item.score >= opts.minScore && item.score <= opts.maxScore;
+    });
+    var curated = diversify(within, limit, opts, locks, rng);
+    var full = curated.map(function (item) {
       var tie = item._tie;
       var scored = scoreNameCore(surname, item.chars, opts, false);
       scored._tie = tie;
       return scored;
-    }).filter(function (item) {
-      return item.score >= opts.minScore && item.score <= opts.maxScore;
-    });
-    full.sort(function (a, b) {
-      if (b.score !== a.score) return b.score - a.score;
-      var ta = typeof a._tie === 'number' ? a._tie : 0;
-      var tb = typeof b._tie === 'number' ? b._tie : 0;
-      if (ta !== tb) return ta - tb;
-      return a.full < b.full ? -1 : a.full > b.full ? 1 : 0;
     });
     return {
       names: full,
+      ordering: 'diverse',
       poolSize: pool.length,
       scanned: scanned,
       total: total,

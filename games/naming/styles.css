@@ -789,6 +789,8 @@ body.modal-open { overflow: hidden; }
 .decision-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 
 .name-card .score-badge { opacity: 0.9; }
+.name-card .score-badge.reference { opacity: 0.72; min-width: 46px; padding: 5px 8px; }
+.name-card .score-badge.reference b { font-family: inherit; font-size: 0.96rem; font-weight: 700; color: var(--ink-soft); }
 .name-card .name-heading h3 { font-size: clamp(1.4rem, 4vw, 1.8rem); }
 .name-card .name-tags .feedback-tag { color: var(--cinnabar); border-color: rgba(168, 58, 47, 0.25); }
 .name-card .review-line { color: var(--ink-soft); }
