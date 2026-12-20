@@ -178,7 +178,7 @@
     p.maxStrokes = clamp(parseInt(p.maxStrokes, 10) || 15, 1, 18);
     if (p.minStrokes > p.maxStrokes) p.minStrokes = p.maxStrokes;
     p.length = clamp(parseInt(p.length, 10) || 2, 1, 3);
-    p.avoid = String(p.avoid || '').slice(0, 24);
+    p.avoid = String(p.avoid || '');
     p.must = Array.from(String(p.must || '')).filter(function (ch) { return /[\u3400-\u9fff]/.test(ch); }).join('').slice(0, 1);
     p.mustPosition = ['any', 'first', 'second', 'third', 'last'].indexOf(p.mustPosition) >= 0 ? p.mustPosition : 'any';
     if (p.length < 2 && p.mustPosition === 'second') p.mustPosition = 'any';
@@ -1573,7 +1573,7 @@
     if (state.prefs.tags.length) title += ' · ' + state.prefs.tags.slice(0, 2).join(' / ');
     if (els.resultsTitle) els.resultsTitle.textContent = title;
     if (!scan) {
-      applyGenerateResult(E.generateNames(Object.assign({}, state.prefs, { count: state.prefs.count, totalLimit: 200 }, customOptions())));
+      applyGenerateResult(E.generateNames(Object.assign({}, state.prefs, { count: state.prefs.count, totalLimit: 500 }, customOptions())));
       return;
     }
     state.scanning = true;
@@ -1582,7 +1582,7 @@
     if (els.resultList) {
       els.resultList.innerHTML = '<div class="empty"><span class="empty-seal">扫</span><h3>正在扫库</h3><p>扫描在后台进行，页面仍可滚动；点“取消扫描”可随时停止。</p></div>';
     }
-    scanAsync(Object.assign({}, state.prefs, { limit: Math.max(state.prefs.count, 200) }, customOptions()), function (progress) {
+    scanAsync(Object.assign({}, state.prefs, { limit: Math.max(state.prefs.count, 500) }, customOptions()), function (progress) {
       if (!els.generateMeta) return;
       var percent = progress.total > 0 ? Math.max(1, Math.min(99, Math.round(progress.scanned / progress.total * 100))) : 0;
       els.generateMeta.textContent = '正在扫描 ' + formatNumber(progress.scanned) + ' / ' + formatNumber(progress.total) + (percent ? '（' + percent + '%）' : '') + '…';
@@ -1598,7 +1598,7 @@
       }
       applyGenerateResult(result);
     }).catch(function () {
-      applyGenerateResult(E.scanTop(Object.assign({}, state.prefs, { limit: Math.max(state.prefs.count, 200) }, customOptions())));
+      applyGenerateResult(E.scanTop(Object.assign({}, state.prefs, { limit: Math.max(state.prefs.count, 500) }, customOptions())));
     }).finally(function () {
       state.scanning = false;
       state.scanCancel = null;
@@ -2162,7 +2162,7 @@
     if (!els.avoidInput) return;
     var existing = els.avoidInput.value.trim();
     var value = (existing ? existing + '、' : '') + name;
-    els.avoidInput.value = value.slice(0, 24);
+    els.avoidInput.value = value;
     state.prefs.avoid = els.avoidInput.value;
     persist();
     switchTab('generate');
@@ -2420,7 +2420,21 @@
     reader.readAsText(file, 'utf-8');
   }
 
+  function updateBackToTop() {
+    if (!els.backToTop) return;
+    var y = root.scrollY || root.pageYOffset || document.documentElement.scrollTop || 0;
+    els.backToTop.hidden = y < 480;
+  }
+
+  function scrollPageToTop() {
+    var reduce = root.matchMedia && root.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (root.scrollTo) root.scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' });
+    else root.scrollTop = 0;
+  }
+
   function bindEvents() {
+    if (els.backToTop) els.backToTop.addEventListener('click', scrollPageToTop);
+    root.addEventListener('scroll', updateBackToTop, { passive: true });
     if (els.primaryTabs) {
       els.primaryTabs.addEventListener('click', function (event) {
         var button = event.target.closest('[data-group]');
@@ -3075,7 +3089,7 @@
       'famousCount', 'famousSearch', 'famousCat',
       'famousList', 'famousMoreBtn', 'favoriteCount', 'printShortlistBtn2', 'exportFavorites', 'importFavoritesBtn',
       'importFavorites', 'clearFavorites', 'compareBox',
-      'favoriteList', 'historyList', 'aboutBtn', 'modal', 'modalBody', 'modalClose', 'toast'
+      'favoriteList', 'historyList', 'aboutBtn', 'modal', 'modalBody', 'modalClose', 'toast', 'backToTop'
     ].forEach(function (id) {
       els[id] = document.getElementById(id);
     });
@@ -3110,6 +3124,7 @@
     populate();
     applyPrefsToForm();
     bindEvents();
+    updateBackToTop();
     switchTab('generate');
     renderDaily();
     renderTestResult();

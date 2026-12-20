@@ -345,31 +345,60 @@
   }
 
 
+  function pairFitAdjust(value, a, b, classic) {
+    var key = a.c + b.c;
+    var hotCount = (HOT.has(a.c) ? 1 : 0) + (HOT.has(b.c) ? 1 : 0);
+    var plainCount = PLAIN_SET ? ((PLAIN_SET.has(a.c) ? 1 : 0) + (PLAIN_SET.has(b.c) ? 1 : 0)) : 0;
+    var common = !!(COMMON_GIVEN && COMMON_GIVEN.has(key));
+    var adjusted = value;
+    if (classic) {
+      if (common) adjusted -= 6;
+      if (hotCount >= 2) adjusted -= 8;
+      else if (hotCount === 1) adjusted -= 3;
+      if (plainCount >= 2) adjusted -= 6;
+      else if (plainCount === 1) adjusted -= 2;
+    } else {
+      if (common) adjusted -= 4;
+      if (hotCount >= 2) adjusted -= 6;
+      else if (hotCount === 1) adjusted -= 2;
+      if (plainCount >= 2) adjusted -= 4;
+      else if (plainCount === 1) adjusted -= 2;
+    }
+    return clamp(Math.round(adjusted), 0, 88);
+  }
+
+  function classicPairScore(a, b) {
+    return pairFitAdjust(88, a, b, true);
+  }
+
   function pairMatrixValue(a, b, positive, avoidLevel) {
     if (avoidLevel) return avoidLevel;
     var ta = a.tags || [];
     var tb = b.tags || [];
-    if (!ta.length || !tb.length) return positive ? 88 : 60;
-    var shared = 0;
-    for (var i = 0; i < ta.length; i += 1) {
-      if (tb.indexOf(ta[i]) >= 0) shared += 1;
-    }
-    var ca = tagClusters(ta);
-    var cb = tagClusters(tb);
-    var compatible = false;
-    ca.forEach(function (cluster) { if (cb.has(cluster)) compatible = true; });
     var value;
-    if (shared >= 2) value = 70;
-    else if (shared === 1) value = 66;
-    else value = compatible ? 62 : 58;
-    var litA = LIT_SET && LIT_SET.has(a.c);
-    var litB = LIT_SET && LIT_SET.has(b.c);
-    if (litA && litB) value += 2;
-    if (shared && shared === ta.length && shared === tb.length) value -= 5;
-    value = clamp(Math.round(value), 0, 88);
-    if (positive) return 88;
-    if (positive === false) return Math.min(82, value + 4);
-    return value;
+    if (!ta.length || !tb.length) {
+      value = positive ? 88 : 60;
+    } else {
+      var shared = 0;
+      for (var i = 0; i < ta.length; i += 1) {
+        if (tb.indexOf(ta[i]) >= 0) shared += 1;
+      }
+      var ca = tagClusters(ta);
+      var cb = tagClusters(tb);
+      var compatible = false;
+      ca.forEach(function (cluster) { if (cb.has(cluster)) compatible = true; });
+      if (shared >= 2) value = 70;
+      else if (shared === 1) value = 66;
+      else value = compatible ? 62 : 58;
+      var litA = LIT_SET && LIT_SET.has(a.c);
+      var litB = LIT_SET && LIT_SET.has(b.c);
+      if (litA && litB) value += 2;
+      if (shared && shared === ta.length && shared === tb.length) value -= 5;
+      value = clamp(Math.round(value), 0, 88);
+    }
+    if (positive) return classicPairScore(a, b);
+    if (positive === false) return pairFitAdjust(Math.min(82, value + 4), a, b, false);
+    return pairFitAdjust(value, a, b, false);
   }
 
   function ensurePairData() {
@@ -484,8 +513,9 @@
             if (shared && shared === la && shared === tagCount[bi]) value -= 5;
             value = clamp(Math.round(value), 0, 88);
           }
-          if (positiveCodes.has(code)) value = 88;
-          else if (positiveCodes.has(bi * count + ai)) value = Math.min(82, value + 4);
+          if (positiveCodes.has(code)) value = classicPairScore(pool[ai], pool[bi]);
+          else if (positiveCodes.has(bi * count + ai)) value = pairFitAdjust(Math.min(82, value + 4), pool[ai], pool[bi], false);
+          else value = pairFitAdjust(value, pool[ai], pool[bi], false);
         }
         PAIR_MATRIX[code] = value;
       }
@@ -2529,9 +2559,9 @@
     if (common.fullHit) add(0, 'warn', 'common-full', '命中常见全名人工参考表；仅作常见度提示，不计入分数。');
     else if (common.topSurname && common.givenHit) add(0, 'warn', 'common-surname-given', '常见姓氏与常见名参考叠加；仅作常见度提示，非统计。');
     else if (common.givenHit) add(0, 'warn', 'common-given', '名字本身在常见名参考表中较常见；仅作常见度提示，不计入分数。');
-    if (common.givenHit) add(-4, 'info', 'common-penalty', '常见名参考命中，按常见度适度扣分（非统计）。');
-    if (hotCount >= 2) add(-18, 'warn', 'hot-two', '两字均为高频起名用字');
-    else if (hotCount === 1) add(-6, 'warn', 'hot-one', '含一个高频起名用字');
+    if (common.givenHit) add(-8, 'info', 'common-penalty', '常见名参考命中，按常见度适度扣分（非统计）。');
+    if (hotCount >= 2) add(-24, 'warn', 'hot-two', '两字均为高频起名用字');
+    else if (hotCount === 1) add(-8, 'warn', 'hot-one', '含一个高频起名用字');
     if (chars.length >= 2 && chars[0].c === chars[chars.length - 1].c) add(-12, 'warn', 'repeat', '含叠字，重名概率相对较高');
     if (homophone) add(-26, 'bad', 'homophone', '谐音提醒：' + homophone.text + '（' + homophone.note + '）');
     if (profileCaution && !homophone) add(0, 'warn', 'surname-word-caution', '姓氏同音词提示：' + profileCaution.text + '（' + profileCaution.note + '）');
@@ -3056,7 +3086,7 @@
     if (chars.length >= 2) {
       score = Math.round(
         dims.sound * 0.22 + dims.meaning * 0.22 + dims.shape * 0.12 +
-        dims.unique * 0.14 + pair.score * 0.30
+        dims.unique * 0.18 + pair.score * 0.26
       );
     } else {
       score = Math.round(dims.sound * 0.30 + dims.meaning * 0.34 + dims.shape * 0.20 + dims.unique * 0.16);
@@ -3296,13 +3326,10 @@
     }
 
     var safeList = list.slice().sort(function (a, b) {
-      var ba = scoreBucket(a.score);
-      var bb = scoreBucket(b.score);
-      if (bb !== ba) return bb - ba;
+      if (b.score !== a.score) return b.score - a.score;
       var ta = typeof a._tie === 'number' ? a._tie : 0;
       var tb = typeof b._tie === 'number' ? b._tie : 0;
       if (ta !== tb) return ta - tb;
-      if (b.score !== a.score) return b.score - a.score;
       return keyOf(a) < keyOf(b) ? -1 : keyOf(a) > keyOf(b) ? 1 : 0;
     });
 
@@ -3325,7 +3352,7 @@
         var cand = safeList[j];
         if (used.has(keyOf(cand))) continue;
         if (!capsAllow(cand, false)) continue;
-        if (cand.score >= bestScore - 3) band.push(cand);
+        if (cand.score === bestScore) band.push(cand);
       }
       if (!band.length) break;
       var chosen = null;
@@ -3355,7 +3382,7 @@
         }
         if (extraPool.length) {
           extraPool.sort(function (a, b) { return b.score - a.score; });
-          var extraTop = extraPool.filter(function (item) { return item.score >= extraPool[0].score - 2; }).slice(0, 6);
+          var extraTop = extraPool.filter(function (item) { return item.score >= extraPool[0].score; }).slice(0, 6);
           chosen = extraTop[Math.floor(random() * extraTop.length)];
         }
       }
@@ -3372,7 +3399,7 @@
         }
         if (discoverPool.length) {
           discoverPool.sort(function (a, b) { return b.score - a.score; });
-          var discoverTop = discoverPool.filter(function (item) { return item.score >= discoverPool[0].score - 2; }).slice(0, 6);
+          var discoverTop = discoverPool.filter(function (item) { return item.score >= discoverPool[0].score; }).slice(0, 6);
           chosen = discoverTop[Math.floor(random() * discoverTop.length)];
         }
       }
@@ -4050,13 +4077,10 @@
       return scored;
     }).filter(function (item) { return item.score >= 0 && item.score <= opts.maxScore; });
     selected.sort(function (a, b) {
-      var ba = scoreBucket(a.score);
-      var bb = scoreBucket(b.score);
-      if (bb !== ba) return bb - ba;
+      if (b.score !== a.score) return b.score - a.score;
       var ta = typeof a._tie === 'number' ? a._tie : 0;
       var tb = typeof b._tie === 'number' ? b._tie : 0;
       if (ta !== tb) return ta - tb;
-      if (b.score !== a.score) return b.score - a.score;
       return a.full < b.full ? -1 : a.full > b.full ? 1 : 0;
     });
     return {
@@ -4141,13 +4165,10 @@
       return item.score >= opts.minScore && item.score <= opts.maxScore;
     });
     full.sort(function (a, b) {
-      var ba = scoreBucket(a.score);
-      var bb = scoreBucket(b.score);
-      if (bb !== ba) return bb - ba;
+      if (b.score !== a.score) return b.score - a.score;
       var ta = typeof a._tie === 'number' ? a._tie : 0;
       var tb = typeof b._tie === 'number' ? b._tie : 0;
       if (ta !== tb) return ta - tb;
-      if (b.score !== a.score) return b.score - a.score;
       return a.full < b.full ? -1 : a.full > b.full ? 1 : 0;
     });
     return {

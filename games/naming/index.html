@@ -169,7 +169,8 @@
           <div class="grid2">
             <div>
               <label class="field-label" for="avoidInput">避讳字 / 长辈名</label>
-              <input id="avoidInput" type="text" maxlength="24" placeholder="多字按整名避开，单字按字避开" autocomplete="off">
+              <input id="avoidInput" type="text" placeholder="逗号分隔，可连续输入多个单字或整名，数量不限" autocomplete="off">
+              <p class="micro">单字按字避开，多字按整名避开；可用逗号、顿号或空格分隔。</p>
             </div>
             <div>
               <label class="field-label" for="mustInput">辈分字</label>
@@ -616,6 +617,7 @@
   </div>
 </div>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
+<button class="back-to-top" id="backToTop" type="button" aria-label="返回顶部" hidden>↑ 顶部</button>
 
 <script src="./data.js"></script>
 <script src="./engine.js"></script>

@@ -303,6 +303,14 @@ check(yunYu.pair.tier === 'caution' && yunYu.flags.some((flag) => flag.level ===
 const classicGen = E.generateNames({ surname: '李', length: 2, count: 8, seed: 7, minScore: 0 });
 check(classicGen.names.some((item) => item.pair && item.pair.tier === 'classic'), '两字名快速生成应稳定覆盖经典搭配');
 check(classicGen.names.every((item) => item.pair && item.pair.pairs.length === 1 && item.pair.pairs[0].score === item.pair.score), '生成结果应带有成对搭配详情且与总分一致');
+const hotClassic = E.scoreName('李', ['睿', '思']);
+const naturalClassic = E.scoreName('李', ['月', '明']);
+check(hotClassic.pair.score < naturalClassic.pair.score, '高频字堆叠的经典搭配应低于自然经典搭配：' + hotClassic.pair.score + ' vs ' + naturalClassic.pair.score);
+check(hotClassic.score < naturalClassic.score, '高频字堆叠的经典搭配综合分应低于自然经典搭配：' + hotClassic.score + ' vs ' + naturalClassic.score);
+const orderedGen = E.generateNames({ surname: '李', count: 12, totalLimit: 60, seed: 5, minScore: 0 });
+for (let i = 1; i < orderedGen.names.length; i += 1) {
+  check(orderedGen.names[i - 1].score >= orderedGen.names[i].score, '常规生成结果应按综合分精确降序：' + orderedGen.names[i - 1].full + ' / ' + orderedGen.names[i].full);
+}
 
 /* 5. 生成与筛选 */
 const generated = E.generateNames({ surname: '李', gender: 'f', genderStrict: true, tags: ['草木'], maxStrokes: 12, count: 8, seed: 20240101 });
@@ -451,6 +459,9 @@ check(scanned.names.length > 0 && scanned.names.length <= 8, '扫描结果数量
 for (let i = 1; i < scanned.names.length; i += 1) {
   check(Math.floor(scanned.names[i - 1].score / 3) >= Math.floor(scanned.names[i].score / 3), '扫描结果应按参考分档降序');
 }
+for (let i = 1; i < scanned.names.length; i += 1) {
+  check(scanned.names[i - 1].score >= scanned.names[i].score, '扫描结果应按综合分精确降序');
+}
 scanned.names.forEach((item) => {
   check(item.score >= 76, '扫描结果分数低于门槛：' + item.full);
   check(!item.homophone && !item.avoidHit, '扫描结果含谐音或避讳项：' + item.full);
@@ -488,7 +499,11 @@ eq(prefs.maxStrokes, 18, '笔画上限应钳制');
 eq(A.normalizePrefs({ minStrokes: 12, maxStrokes: 8 }).minStrokes, 8, '笔画下限超过上限时应回退到上限');
 check(html.includes('id="strokeMinRange"') && html.includes('id="strokeRange"') && html.includes('id="charStrokeMin"') && html.includes('id="charStroke"'), '名字与单字筛选应提供笔画区间控件');
 check(!css.includes('rotate(-3deg)') && !css.includes('rotate(-2deg)'), '印章与空状态框不应倾斜');
-eq(prefs.avoid.length, 24, '避讳输入应截断');
+eq(prefs.avoid.length, 80, '避讳输入不应截断');
+const longAvoid = Array.from({ length: 60 }, (_, i) => String.fromCharCode(0x4e00 + i)).join('，');
+eq(A.normalizePrefs({ avoid: longAvoid }).avoid, longAvoid, '避讳输入应支持连续输入以逗号分隔的多个单字');
+check(!/id="avoidInput"[^>]*maxlength/.test(html), '避讳输入框不应设置长度上限');
+check(html.includes('id="backToTop"') && appSource.includes('function updateBackToTop') && css.includes('.back-to-top'), '页面应提供一键返回顶部按钮');
 eq(prefs.mustPosition, 'any', '非法辈分位置应回退');
 eq(prefs.count, 60, '数量应钳制');
 
@@ -831,7 +846,7 @@ check(appSource.includes('data-note-name'), '收藏应提供备注输入');
 check(appSource.includes('relaxedBelow'), '应用应展示低于目标分标注');
 check(appSource.includes('继续展开') && appSource.includes('moreResults'), '结果列表末尾应提供继续展开入口');
 check(appSource.includes('resultShown') && appSource.includes('updateResultsCount'), '应用应记录并展示已展开数量');
-check(appSource.includes('totalLimit: 200'), '常规生成应通过 totalLimit 保留继续展开候选');
+check(appSource.includes('totalLimit: 500'), '常规生成应通过 totalLimit 保留继续展开候选');
 const scanPoolMatch = appSource.match(/limit:\s*Math\.max\(state\.prefs\.count,\s*(\d+)\)/);
 check(scanPoolMatch && Number(scanPoolMatch[1]) > 36, '扫库保留池应大于展示数量上限 36');
 check(!html.includes('有出处'), '页面不应再声称名字有出处');
@@ -856,8 +871,8 @@ check(Array.isArray(manifest.icons) && manifest.icons.length >= 4, 'manifest 图
 check(manifest.background_color === '#f4efe2', 'manifest 背景色应为宣纸色');
 check(rootHtml.includes("openGame('naming')"), '根页面缺少命名应用入口');
 check(rootHtml.includes('宝宝起名'), '根页面缺少命名应用文案');
-check(rootSw.includes('v131'), '根 Service Worker 版本应升级到 v131');
-check(localSw.includes("const CACHE = 'naming-v24'"), '缺少独立命名应用缓存版本');
+check(rootSw.includes('v132'), '根 Service Worker 版本应升级到 v132');
+check(localSw.includes("const CACHE = 'naming-v25'"), '缺少独立命名应用缓存版本');
 check(html.includes('id="tab-idiom"') && html.includes('id="panel-idiom"') && html.includes('id="idiomPatterns"'), 'index.html 缺少成语起名界面');
 check(html.includes('id="idiomAllowSupplement"') && html.includes('id="idiomResults"'), '成语界面缺少补充字开关或结果容器');
 check(html.includes('id="idiomSort"') && html.includes('value="sound"') && html.includes('value="meaning"') && html.includes('value="pattern"') && html.includes('value="random"'), '成语界面缺少排序选项');
