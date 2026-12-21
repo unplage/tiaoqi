@@ -197,11 +197,12 @@
 
           </details>
 
+          <div class="lock-bar" id="lockBar"></div>
           <div class="form-actions">
             <button class="primary" id="generateBtn" type="button">生成名字</button>
-            <button class="ghost" id="scanBtn" type="button">扫全库选优</button>
+            <button class="ghost" id="scanBtn" type="button">扫库选优</button>
           </div>
-          <p class="micro" id="generateMeta">会在候选字中组合、过滤，并按风格、用字与全名读音的多样性混排展示；分数只作相对参考，并给出撞名与谐音提示。</p>
+          <p class="micro" id="generateMeta">两字名会枚举当前条件下的组合，三字名采用随机抽样评估；生成在后台进行，并按风格、用字、全名读音与曝光次数混排。分数只作相对参考，并给出撞名与谐音提示。</p>
         </aside>
 
         <section class="results-card" aria-live="polite">
@@ -218,13 +219,16 @@
               <button class="tiny" id="resultFilterBtn" type="button">只看喜欢</button>
               <button class="tiny" id="openCompareBtn" type="button">查看对比</button>
               <button class="tiny" id="printShortlistBtn" type="button">打印短名单</button>
+              <button class="tiny" id="freshBatchBtn" type="button">不重复再来一批</button>
+              <button class="tiny" id="clearPreferenceBtn" type="button">清空偏好</button>
             </div>
           </div>
+          <div class="preference-hint" id="preferenceHint" hidden></div>
           <div class="result-list" id="resultList">
             <div class="empty">
               <span class="empty-seal">名</span>
               <h3>还没有生成名字</h3>
-              <p>填好姓氏与偏好，点“生成名字”。也可以先点“扫全库选优”，看看当前条件下综合表现较好的一批。</p>
+              <p>填好姓氏与偏好，点“生成名字”。也可以先点“扫库选优”，看看当前条件下综合表现较好的一批。</p>
             </div>
           </div>
         </section>

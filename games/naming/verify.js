@@ -446,6 +446,50 @@ check(genThree.names.length === 8 && genThree.names.some((item) => item.chars.so
 const threeShapes = new Set(genThree.names.map((item) => Array.from(item.given).sort().join('')));
 check(threeShapes.size === genThree.names.length, '三字结果不应包含同字异序的重复组合');
 
+const scoreWeights = E.getScoreWeights();
+const multiWeightSum = scoreWeights.multi.sound + scoreWeights.multi.meaning + scoreWeights.multi.shape + scoreWeights.multi.unique + scoreWeights.multi.pair;
+const singleWeightSum = scoreWeights.single.sound + scoreWeights.single.meaning + scoreWeights.single.shape + scoreWeights.single.unique;
+check(Math.abs(multiWeightSum - 1) < 1e-9 && Math.abs(singleWeightSum - 1) < 1e-9, '评分权重应按名字长度归一化');
+check(appSource.includes('E.getScoreWeights()') && appSource.includes('两字及以上按以上权重'), '关于页应动态展示当前评分权重');
+const partialEnrich = E.generateNames({ surname: '李', count: 12, seed: 1, minScore: 70, enrichCount: 2 });
+check(partialEnrich.names.slice(0, 2).every((item) => !item._lazy) && partialEnrich.names.slice(2).every((item) => item._lazy), '常规生成应只为前 N 条计算完整解读');
+const lazyItem = partialEnrich.names.find((item) => item._lazy);
+check(lazyItem && !lazyItem.review, '懒加载结果不应提前计算完整解读');
+lazyItem._exposed = true;
+const enrichedItem = E.enrichNameResult(lazyItem, {});
+check(enrichedItem !== lazyItem && !enrichedItem._lazy && !!enrichedItem.review && enrichedItem._exposed, '展开结果时应补全解读并保留曝光标记');
+check(lazyItem._lazy === true && !lazyItem.review, '补全解读不应修改原始懒加载对象');
+const friendPref = { likedTags: ['草木'], dislikedTags: ['声音'], likedChars: ['清'], dislikedChars: ['伟'], likedReasons: ['meaning'], dislikedReasons: ['common'] };
+const prefLike = E.preferenceAdjustment({ tags: ['草木'], chars: [{ c: '清' }], dims: { meaning: 90 }, reason: 'meaning', pair: { score: 85 } }, friendPref);
+const prefDislike = E.preferenceAdjustment({ tags: ['声音'], chars: [{ c: '伟' }], dims: { meaning: 60 }, reason: 'common', common: { full: true }, pair: { score: 70 } }, friendPref);
+check(prefLike > 0 && prefDislike < 0, '偏好画像应温和提升喜欢特征并降低不喜欢特征');
+const seenNames = genSeedA.names.map((item) => item.full);
+const seenRegen = E.generateNames({ surname: '李', count: 12, seed: 1, minScore: 70, seenNames: seenNames });
+const seenOverlap = seenRegen.names.filter((item) => seenNames.includes(item.full)).length;
+check(seenOverlap <= 4, '已展示名单应降低再次命中的概率，实际重叠 ' + seenOverlap);
+const lockPrefs = A.normalizePrefs({ length: 3, lockFirst: '清x', lockSecond: '', lockThird: '远9' });
+eq(lockPrefs.lockFirst, '清', '锁字偏好应只保留首个汉字');
+eq(lockPrefs.lockThird, '远', '第三位锁字偏好应保留');
+const loadedPrefs = A.loadState({
+  prefs: { prefsSchema: 2, lockFirst: '清' },
+  feedback: { '李思远': 'like' },
+  feedbackMeta: { '李思远': { verdict: 'like', reason: 'meaning', tags: ['草木'], chars: ['思', '远'] } },
+  seenNames: ['李思远', ' 李思远 ', '李明月'],
+  exposure: { '李思远': 3, '李明月': 0 }
+});
+eq(loadedPrefs.prefs.lockFirst, '清', '锁字偏好应随本地状态恢复');
+check(loadedPrefs.preference.likedTags.includes('草木') && loadedPrefs.preference.likedChances === undefined, '偏好画像应由反馈元数据重建');
+check(loadedPrefs.preference.likedReasons.includes('meaning') && loadedPrefs.seenNames.length === 2 && loadedPrefs.exposure['李思远'] === 3 && loadedPrefs.exposure['李明月'] === undefined, '本地状态应持久化原因、已展示名单与曝光次数');
+const builtProfile = A.buildPreferenceProfile(loadedPrefs.feedback, loadedPrefs.feedbackMeta);
+check(builtProfile.likedChars.includes('思') && builtProfile.likedChars.includes('远'), '偏好画像应汇总喜欢原因中的用字');
+check(html.includes('id="lockBar"') && html.includes('id="freshBatchBtn"') && html.includes('id="clearPreferenceBtn"') && html.includes('id="preferenceHint"'), '页面应提供锁字条、新批次、清空偏好与偏好提示');
+check(appSource.includes('function renderLockBar') && appSource.includes('function setLockAt') && appSource.includes('data-action="lock"') && appSource.includes('function swapResultChar') && appSource.includes('function sameStyleGenerate'), '应用应接入锁字、换字与同风格换名');
+check(appSource.includes('function generateAsync') && appSource.includes('generateSeq') && appSource.includes('function applyGenerateResult'), '常规生成应通过 Worker 异步执行并防止旧结果覆盖');
+check(appSource.includes('function recordResultExposure') && appSource.includes('function enrichListedResults') && appSource.includes('seenNames') && appSource.includes('exposure'), '结果展示应记录曝光、已展示名单并补全当前条目');
+check(appSource.includes('function openFeedbackReason') && appSource.includes('function applyFeedbackReason') && appSource.includes('function recomputePreference') && appSource.includes('sameStyleGenerate'), '喜欢/不喜欢应支持原因反馈并驱动偏好与同风格操作');
+check(workerSource.includes("data.type !== 'generate'") && workerSource.includes("data.type === 'generate'") && workerSource.includes('generateNames(data.options'), '扫库 Worker 应支持异步常规生成');
+check(css.includes('.lock-bar') && css.includes('.reason-pick') && css.includes('.preference-hint') && css.includes('.lock-chip'), '样式应覆盖锁字条、反馈原因与偏好提示');
+
 /* 5. 全库扫描 */
 const scannedMust = E.scanTop({ surname: '介', must: '思', mustPosition: 'first', limit: 5, minScore: 70 });
 check(scannedMust.names.length > 0 && scannedMust.names.every((item) => item.given.charAt(0) === '思'), '扫库未执行辈分字首位约束');
@@ -947,8 +991,8 @@ check(Array.isArray(manifest.icons) && manifest.icons.length >= 4, 'manifest 图
 check(manifest.background_color === '#f4efe2', 'manifest 背景色应为宣纸色');
 check(rootHtml.includes("openGame('naming')"), '根页面缺少命名应用入口');
 check(rootHtml.includes('宝宝起名'), '根页面缺少命名应用文案');
-check(rootSw.includes('v132'), '根 Service Worker 版本应升级到 v132');
-check(localSw.includes("const CACHE = 'naming-v28'"), '缺少独立命名应用缓存版本');
+check(rootSw.includes('v133'), '根 Service Worker 版本应升级到 v133');
+check(localSw.includes("const CACHE = 'naming-v29'"), '缺少独立命名应用缓存版本');
 check(html.includes('id="tab-idiom"') && html.includes('id="panel-idiom"') && html.includes('id="idiomPatterns"'), 'index.html 缺少成语起名界面');
 check(html.includes('id="idiomAllowSupplement"') && html.includes('id="idiomResults"'), '成语界面缺少补充字开关或结果容器');
 check(html.includes('id="idiomSort"') && html.includes('value="sound"') && html.includes('value="meaning"') && html.includes('value="pattern"') && html.includes('value="random"'), '成语界面缺少排序选项');

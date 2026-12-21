@@ -760,7 +760,7 @@ def main():
         'poetrySourceWorks': sum(len(book.get('works') or []) for book in poetry_source['books']),
     }
     data = {
-        'version': '1.3.0',
+        'version': '1.4.0',
         'source': {
             'name': '通用规范汉字表',
             'repo': 'ben-hua/general_standard_chinese',

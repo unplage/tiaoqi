@@ -7,6 +7,25 @@
 
   var TONE_TEXT = { 1: '阴平', 2: '阳平', 3: '上声', 4: '去声' };
   var TONE_MARK = { 1: 'ˉ', 2: 'ˊ', 3: 'ˇ', 4: 'ˋ' };
+  var SCORE_WEIGHTS = {
+    multi: { sound: 0.22, meaning: 0.22, shape: 0.12, unique: 0.18, pair: 0.26 },
+    single: { sound: 0.30, meaning: 0.34, shape: 0.20, unique: 0.16 }
+  };
+
+  function getScoreWeights() {
+    return {
+      multi: Object.assign({}, SCORE_WEIGHTS.multi),
+      single: Object.assign({}, SCORE_WEIGHTS.single)
+    };
+  }
+
+  function weightedScore(dims, pair, length) {
+    var weights = length >= 2 ? SCORE_WEIGHTS.multi : SCORE_WEIGHTS.single;
+    var total = dims.sound * weights.sound + dims.meaning * weights.meaning +
+      dims.shape * weights.shape + dims.unique * weights.unique;
+    if (length >= 2) total += (pair && typeof pair.score === 'number' ? pair.score : 0) * weights.pair;
+    return Math.round(total);
+  }
   var HOT = new Set(['梓', '涵', '轩', '萱', '怡', '诺', '一', '子', '浩', '宇', '欣', '雨', '诗', '梦', '琪', '悦', '佳', '嘉', '瑞', '泽', '博', '文', '昊', '睿', '彤', '妍', '依', '宸', '沐', '辰', '语', '桐', '然', '安', '宁', '可', '心', '乐', '童', '瑶', '艺', '思', '芷', '汐', '奕', '芮', '茗', '珞', '婉', '玥', '珩', '煜', '若', '柔']);
   var EXTRA_DEFS = [
     '疏|左右|n|4|山水,自然,文采|疏朗清逸，取疏淡开阔之意。',
@@ -3097,15 +3116,7 @@
       unique: unique.score
     };
     var pair = scorePair(chars);
-    var score;
-    if (chars.length >= 2) {
-      score = Math.round(
-        dims.sound * 0.22 + dims.meaning * 0.22 + dims.shape * 0.12 +
-        dims.unique * 0.18 + pair.score * 0.26
-      );
-    } else {
-      score = Math.round(dims.sound * 0.30 + dims.meaning * 0.34 + dims.shape * 0.20 + dims.unique * 0.16);
-    }
+    var score = weightedScore(dims, pair, chars.length);
     if (unique.homophone) score = Math.min(score, 60);
     if (avoidCheck.exact) score = Math.min(score, 48);
     if (pair.flags.some(function (flag) { return flag.level === 'bad'; })) score = Math.min(score, 40);
@@ -3167,6 +3178,23 @@
     return scoreNameCore(surname, chars, opts, normalized.truncated);
   }
 
+  function enrichNameResult(result, options) {
+    ensure();
+    if (!result || !result.full || !result.chars) return result;
+    if (result.review && result.review.summary && !result._lazy) return result;
+    var opts = normalizeOptions(options || {});
+    var surname = result.surnameInfo || findSurname(result.surname || opts.surname || '');
+    var scored = scoreNameCore(surname, result.chars, Object.assign({}, opts, {
+      _fastLite: false,
+      lite: false,
+      _skipPoems: false
+    }), false);
+    if (typeof result._tie === 'number') scored._tie = result._tie;
+    if (result.relaxedBelow) scored.relaxedBelow = true;
+    if (result._exposed) scored._exposed = true;
+    return scored;
+  }
+
   function gradeOf(score) {
     if (score >= 88) return 'S';
     if (score >= 82) return 'A';
@@ -3212,6 +3240,77 @@
       if (key) result.add(key);
     });
     return result;
+  }
+
+  function normalizeExposure(value) {
+    var result = new Map();
+    if (!value) return result;
+    var source = value instanceof Map ? value : (typeof value === 'object' ? value : null);
+    if (!source) return result;
+    var keys = source instanceof Map ? Array.from(source.keys()) : Object.keys(source);
+    keys.forEach(function (key) {
+      var n = source instanceof Map ? source.get(key) : source[key];
+      var count = parseInt(n, 10);
+      if (key && !isNaN(count) && count > 0) result.set(String(key), Math.min(count, 99));
+    });
+    return result;
+  }
+
+  function normalizePreference(value) {
+    var src = (value && typeof value === 'object') ? value : {};
+    function strings(list, limit) {
+      var arr = Array.isArray(list) ? list : [];
+      var out = [];
+      arr.forEach(function (item) {
+        var s = String(item || '');
+        if (s && out.indexOf(s) < 0 && out.length < limit) out.push(s);
+      });
+      return out;
+    }
+    return {
+      likedTags: strings(src.likedTags, 24),
+      dislikedTags: strings(src.dislikedTags, 24),
+      likedChars: strings(src.likedChars, 24),
+      dislikedChars: strings(src.dislikedChars, 24),
+      likedReasons: strings(src.likedReasons, 24),
+      dislikedReasons: strings(src.dislikedReasons, 24)
+    };
+  }
+
+  function preferenceAdjustment(item, preference) {
+    if (!preference || !item) return 0;
+    var adjust = 0;
+    var tags = item.tags || (item.pair && item.pair.tags) || [];
+    var chars = item.chars || [];
+    var reason = item.reason || (item.rankMeta && item.rankMeta.reason) || '';
+    var dims = item.dims || {};
+    function has(list, value) { return Array.isArray(list) && list.indexOf(value) >= 0; }
+    tags.forEach(function (tag) {
+      if (has(preference.likedTags, tag)) adjust += 2.2;
+      if (has(preference.dislikedTags, tag)) adjust -= 2.2;
+    });
+    chars.forEach(function (ch) {
+      var c = ch && ch.c ? ch.c : ch;
+      if (has(preference.likedChars, c)) adjust += 1.2;
+      if (has(preference.dislikedChars, c)) adjust -= 1.2;
+    });
+    if (reason) {
+      if (has(preference.likedReasons, reason)) adjust += 1.6;
+      if (has(preference.dislikedReasons, reason)) adjust -= 1.6;
+    }
+    if (has(preference.likedReasons, 'sound') && dims.sound >= 82) adjust += 1.2;
+    if (has(preference.dislikedReasons, 'sound') && dims.sound < 76) adjust -= 1.2;
+    if (has(preference.likedReasons, 'meaning') && dims.meaning >= 82) adjust += 1.2;
+    if (has(preference.dislikedReasons, 'meaning') && dims.meaning < 76) adjust -= 1.2;
+    if (has(preference.likedReasons, 'shape') && dims.shape >= 82) adjust += 0.8;
+    if (has(preference.dislikedReasons, 'shape') && dims.shape < 76) adjust -= 0.8;
+    if (has(preference.likedReasons, 'unique') && dims.unique >= 82) adjust += 1.2;
+    if (has(preference.dislikedReasons, 'unique') && dims.unique < 76) adjust -= 1.2;
+    if (has(preference.dislikedReasons, 'common') && item.common && (item.common.full || item.common.given)) adjust -= 1.6;
+    if (has(preference.dislikedReasons, 'rare') && (item.chars || []).some(function (ch) { return ch && (ch.extra || ch.supplement); })) adjust -= 1.6;
+    if (has(preference.likedReasons, 'pair') && item.pair && item.pair.score >= 82) adjust += 1.2;
+    if (has(preference.dislikedReasons, 'pair') && item.pair && item.pair.score < 72) adjust -= 1.2;
+    return adjust;
   }
 
   function candidateInPool(chars, opts) {
@@ -3270,6 +3369,9 @@
     opts.excludeChars = Array.from(toCharSet(opts.excludeChars));
     opts.charPool = toCharSet(opts.charPool || opts.onlyChars || opts.pool);
     opts.excludedNames = toNameSet(opts.excludedNames || opts.excludeNames);
+    opts.seenNames = toNameSet(opts.seenNames);
+    opts.exposure = normalizeExposure(opts.exposure);
+    opts.preference = normalizePreference(opts.preference);
     opts.readings = opts.readings && typeof opts.readings === 'object' ? opts.readings : {};
     opts._hasReadings = Object.keys(opts.readings).length > 0;
     return opts;
@@ -3354,6 +3456,22 @@
     return chars.map(function (char) { return char.c; }).sort().join('');
   }
 
+  function fullPronunciationKey(item, withTone) {
+    var surname = item && item.surnameInfo;
+    var parts = [];
+    if (surname) {
+      surnameSyllables(surname).forEach(function (s) {
+        var py = String(s.py || s.p || '').toLowerCase();
+        if (py) parts.push(withTone && s.t ? py + s.t : py);
+      });
+    }
+    ((item && item.chars) || []).forEach(function (char) {
+      var py = String(char.py || '').toLowerCase();
+      if (py) parts.push(withTone && char.t ? py + char.t : py);
+    });
+    return parts.join(' ');
+  }
+
   function diversify(list, count, opts, locks, rng) {
     if (!list || !list.length || count <= 0) return [];
     var target = Math.min(count, list.length);
@@ -3370,7 +3488,10 @@
         item: item,
         key: key,
         shape: shapeKeyOf(item),
-        lane: styleLaneOf(item)
+        lane: styleLaneOf(item),
+        toneKey: fullPronunciationKey(item, true),
+        plainKey: fullPronunciationKey(item, false),
+        clusters: Array.from(tagClusters(item.tags || []))
       });
     }
     if (!entries.length) return [];
@@ -3403,10 +3524,19 @@
     var shapeUsed = new Set();
     var selectedEntries = [];
     var selectedKeys = new Set();
+    var selectedToneKeys = new Set();
+    var clusterCount = {};
+    var plainCount = {};
+    var clusterLimit = target <= 8 ? 2 : target <= 24 ? 3 : 4;
 
     function register(entry) {
       var item = entry.item;
       var chars = item.chars || [];
+      selectedToneKeys.add(entry.toneKey);
+      if (entry.plainKey) plainCount[entry.plainKey] = (plainCount[entry.plainKey] || 0) + 1;
+      entry.clusters.forEach(function (cluster) {
+        clusterCount[cluster] = (clusterCount[cluster] || 0) + 1;
+      });
       for (var ci = 0; ci < chars.length; ci += 1) {
         var c = chars[ci].c;
         globalChar[c] = (globalChar[c] || 0) + 1;
@@ -3444,18 +3574,24 @@
         var firstIni = chars[0].ini || '';
         if (firstIni) penalty += (initialCount[firstIni] || 0) * 0.9;
       }
+      entry.clusters.forEach(function (cluster) {
+        penalty += (clusterCount[cluster] || 0) * 2.8;
+      });
+      if (entry.plainKey) penalty += (plainCount[entry.plainKey] || 0) * 7;
       var repeatedTags = 0;
       (item.tags || []).forEach(function (tag) {
         if (tagCount[tag]) repeatedTags += 1;
       });
       penalty += Math.min(3, repeatedTags) * 0.8;
       penalty += (laneCount[entry.lane] || 0) * 0.7;
+      if (opts.seenNames && opts.seenNames.has(item.full)) penalty += 12;
+      if (opts.exposure && opts.exposure.size) penalty += (opts.exposure.get(item.full) || 0) * 4;
       var soundBoost = item.dims && typeof item.dims.sound === 'number' ? (item.dims.sound - 80) * 0.3 : 0;
       var jitter = typeof item._tie === 'number' ? ((item._tie % 1000) / 1000) * 4.8 : random() * 4.8;
-      return item.score + soundBoost - penalty + jitter;
+      return item.score + soundBoost - penalty + jitter + preferenceAdjustment(item, opts.preference);
     }
 
-    function take(lane) {
+    function take(lane, relax) {
       var arr = lanes[lane];
       var best = null;
       var bestValue = -Infinity;
@@ -3466,6 +3602,13 @@
         if (holdFloor && entry.item.score < floorScore) break;
         if (selectedKeys.has(entry.key)) continue;
         if (shapeUsed.has(entry.shape)) continue;
+        if (!relax) {
+          if (selectedToneKeys.has(entry.toneKey)) continue;
+          var clusterFull = entry.clusters.some(function (cluster) {
+            return (clusterCount[cluster] || 0) >= clusterLimit;
+          });
+          if (clusterFull) continue;
+        }
         checked += 1;
         var value = utility(entry);
         if (value > bestValue) {
@@ -3485,9 +3628,16 @@
     while (selectedEntries.length < target) {
       var progressed = false;
       for (var li = 0; li < activeLanes.length && selectedEntries.length < target; li += 1) {
-        if (take(activeLanes[li])) progressed = true;
+        if (take(activeLanes[li], false)) progressed = true;
       }
       if (!progressed) break;
+    }
+    while (selectedEntries.length < target) {
+      var relaxedProgress = false;
+      for (var rli = 0; rli < activeLanes.length && selectedEntries.length < target; rli += 1) {
+        if (take(activeLanes[rli], true)) relaxedProgress = true;
+      }
+      if (!relaxedProgress) break;
     }
     if (selectedEntries.length < target) {
       for (var fi = 0; fi < entries.length && selectedEntries.length < target; fi += 1) {
@@ -3495,6 +3645,7 @@
         if (selectedKeys.has(fallback.key)) continue;
         selectedEntries.push(fallback);
         selectedKeys.add(fallback.key);
+        selectedToneKeys.add(fallback.toneKey);
       }
     }
     return selectedEntries.slice(0, target).map(function (entry) { return entry.item; });
@@ -3847,22 +3998,45 @@
     var buckets = {};
     var surnameSyllablesList = surnameSyllables(surname);
     var surnameTail = surnameSyllablesList.length ? surnameSyllablesList[surnameSyllablesList.length - 1] : null;
+    var mustIndex = opts.mustChars.size && opts.mustPosition !== 'any'
+      ? ({ first: 0, second: 1, last: 1 }[opts.mustPosition])
+      : -1;
+    var allowedA = [];
+    var allowedB = [];
+    var boundaryA = new Map();
+    for (var ai = 0; ai < sizeA; ai += 1) {
+      var ca = poolA[ai];
+      if (!ca || opts.bannedGiven.has(ca.c)) continue;
+      if (opts.positionStructures && opts.positionStructures[0] && ca.st !== opts.positionStructures[0]) continue;
+      if (opts.avoidInfo && opts.avoidInfo.chars && opts.avoidInfo.chars.has(ca.c)) continue;
+      if (mustIndex === 0 && opts.mustChars.size && !opts.mustChars.has(ca.c)) continue;
+      allowedA.push(ai);
+      if (surnameTail) boundaryA.set(ai, syllableLinkPenalty(surnameTail, ca));
+    }
+    for (var bi = 0; bi < sizeB; bi += 1) {
+      var cb = poolB[bi];
+      if (!cb || opts.bannedGiven.has(cb.c)) continue;
+      if (opts.positionStructures && opts.positionStructures[1] && cb.st !== opts.positionStructures[1]) continue;
+      if (opts.avoidInfo && opts.avoidInfo.chars && opts.avoidInfo.chars.has(cb.c)) continue;
+      if (mustIndex === 1 && opts.mustChars.size && !opts.mustChars.has(cb.c)) continue;
+      allowedB.push(bi);
+    }
+    if (!allowedA.length || !allowedB.length) return [];
     var scores = [];
-    for (var i = 0; i < sizeA; i += 1) {
+    for (var av = 0; av < allowedA.length; av += 1) {
+      var i = allowedA[av];
       var a = poolA[i];
-      if (opts.bannedGiven.has(a.c)) continue;
       var ta = a.t !== undefined ? a.t : 0;
       var sa = typeof a.sc === 'number' ? a.sc : 3;
       var litA = LIT_SET && LIT_SET.has(a.c) ? 1 : 0;
       var hotA = HOT.has(a.c) ? 1 : 0;
       var plainA = PLAIN_SET && PLAIN_SET.has(a.c) ? 1 : 0;
       var gA = target ? (a.g === target ? 2 : a.g === opposite ? -2 : 0) : 0;
-      for (var j = 0; j < sizeB; j += 1) {
+      var boundaryCost = boundaryA.has(i) ? boundaryA.get(i) * 0.9 : 0;
+      for (var bv = 0; bv < allowedB.length; bv += 1) {
+        var j = allowedB[bv];
         var b = poolB[j];
         if (!opts.allowRepeat && a.c === b.c) continue;
-        if (opts.bannedGiven.has(b.c)) continue;
-        if (opts.positionStructures && opts.positionStructures[0] && a.st !== opts.positionStructures[0]) continue;
-        if (opts.positionStructures && opts.positionStructures[1] && b.st !== opts.positionStructures[1]) continue;
         var pairScore = pairScoreFor(a, b);
         var sb = typeof b.sc === 'number' ? b.sc : 3;
         var rough = pairScore * 1.2 + (sa + sb) * 5;
@@ -3877,7 +4051,7 @@
         if (target) rough += gA;
         if (target) rough += b.g === target ? 2 : b.g === opposite ? -2 : 0;
         if (ta && b.t) rough += ta !== b.t ? 3 : -2;
-        if (surnameTail) rough -= syllableLinkPenalty(surnameTail, a) * 0.9;
+        rough -= boundaryCost;
         rough -= syllableLinkPenalty(a, b) * 0.7;
         if (a.st && b.st && a.st !== b.st) rough += 1;
         if (COMMON_GIVEN.has(a.c + b.c)) rough -= 8;
@@ -3984,7 +4158,7 @@
     }
   }
 
-  function beamCandidates(pool, locks, opts, rng, onCandidate, maxFinal, beamWidth, positionPools) {
+  function beamCandidates(pool, locks, opts, rng, onCandidate, maxFinal, beamWidth, positionPools, surname) {
     var length = opts.length;
     var base = new Array(length);
     var baseFixed = new Array(length);
@@ -3992,9 +4166,23 @@
       base[i] = locks[i] || null;
       baseFixed[i] = !!locks[i];
     }
+    var surnameList = surnameSyllables(surname);
+    var surnameTail = surnameList.length ? surnameList[surnameList.length - 1] : null;
+    var surnameFirstFixed = !!baseFixed[0];
+    var mustIndex = opts.mustChars.size && opts.mustPosition !== 'any'
+      ? ({ first: 0, second: 1, third: 2, last: length - 1 }[opts.mustPosition])
+      : -1;
     var positionOrders = [];
     for (var oi = 0; oi < length; oi += 1) {
-      positionOrders.push(shuffleCopy((positionPools && positionPools[oi]) || pool, rng));
+      var slotPool = (positionPools && positionPools[oi]) || pool;
+      var allowed = slotPool.filter(function (char) {
+        if (!char || opts.bannedGiven.has(char.c)) return false;
+        if (!positionFits(char, opts, oi)) return false;
+        if (opts.avoidInfo && opts.avoidInfo.chars && opts.avoidInfo.chars.has(char.c)) return false;
+        if (oi === mustIndex && !opts.mustChars.has(char.c)) return false;
+        return true;
+      });
+      positionOrders.push(shuffleCopy(allowed, rng));
     }
     var runs = [];
     var mustAny = opts.mustPosition === 'any' && opts.mustChars.size > 0;
@@ -4033,6 +4221,7 @@
           for (var fi = 0; fi < states.length; fi += 1) {
             var fixedChar = states[fi].chars[pos];
             var fixedScore = charBeamScore(fixedChar, opts);
+            if (pos === 0 && surnameTail) fixedScore -= syllableLinkPenalty(surnameTail, fixedChar) * 0.45;
             if (pos > 0) fixedScore += pairScoreFor(states[fi].chars[pos - 1], fixedChar);
             states[fi].score += fixedScore;
           }
@@ -4061,7 +4250,8 @@
             }
             var chars = state.chars.slice();
             chars[pos] = candidate;
-            var value = state.score + charBeamScore(candidate, opts) + (prevChar ? pairScoreFor(prevChar, candidate) : 0);
+            var boundaryScore = (pos === 0 && surnameTail) ? syllableLinkPenalty(surnameTail, candidate) * 0.45 : 0;
+            var value = state.score + charBeamScore(candidate, opts) + (prevChar ? pairScoreFor(prevChar, candidate) : 0) - boundaryScore;
             heapPush(heap, { chars: chars, score: value }, cap);
           }
         }
@@ -4084,6 +4274,13 @@
         emitted += 1;
       }
     }
+  }
+
+  function parseEnrichCount(opts, fallback, max) {
+    if (!opts || opts.enrichCount === undefined || opts.enrichCount === null || opts.enrichCount === '') return Math.min(fallback, max);
+    var parsed = parseInt(opts.enrichCount, 10);
+    if (isNaN(parsed)) return Math.min(fallback, max);
+    return clamp(parsed, 0, max);
   }
 
   function generateNames(options) {
@@ -4152,7 +4349,7 @@
       }
     } else {
       var beamWidth = Math.max(600, Math.min(1200, opts.count * 60));
-      beamCandidates(pool, locks, opts, rng, consider, 4000, beamWidth, prepared.positionPools);
+      beamCandidates(pool, locks, opts, rng, consider, 4000, beamWidth, prepared.positionPools, surname);
       if (opts.minScore < 70 || opts.maxScore < 95) {
         var spreadSamples = Math.max(5000, Math.min(15000, opts.count * 600));
         for (var spreadIndex = 0; spreadIndex < spreadSamples; spreadIndex += 1) {
@@ -4166,7 +4363,13 @@
     var filtered = withinMax.filter(function (item) { return item.score >= opts.minScore; });
     var relaxed = filtered.length < totalLimit && withinMax.length > filtered.length;
     var selected = diversify(filtered.length >= totalLimit ? filtered : withinMax, totalLimit, opts, locks, rng);
-    selected = selected.map(function (item) {
+    var enrichCount = parseEnrichCount(opts, totalLimit, selected.length);
+    selected = selected.map(function (item, index) {
+      if (index >= enrichCount) {
+        item._lazy = true;
+        if (item.score < opts.minScore) item.relaxedBelow = true;
+        return item;
+      }
       var tie = item._tie;
       var scored = scoreNameCore(surname, item.chars, opts, false);
       scored._tie = tie;
@@ -4236,7 +4439,7 @@
       var beamLimit = Math.min(sampleSize, 800);
       beamCandidates(pool, locks, opts, rng, function (chars) {
         if (scanned < sampleSize) consider(chars);
-      }, beamLimit, Math.max(120, Math.min(300, opts.count * 30)), prepared.positionPools);
+      }, beamLimit, Math.max(120, Math.min(300, opts.count * 30)), prepared.positionPools, surname);
       var sampleAttempts = 0;
       var maxSampleAttempts = sampleSize * 12;
       while (scanned < sampleSize && sampleAttempts < maxSampleAttempts) {
@@ -4251,7 +4454,12 @@
       return item.score >= opts.minScore && item.score <= opts.maxScore;
     });
     var curated = diversify(within, limit, opts, locks, rng);
-    var full = curated.map(function (item) {
+    var enrichCount = parseEnrichCount(opts, curated.length, curated.length);
+    var full = curated.map(function (item, index) {
+      if (index >= enrichCount) {
+        item._lazy = true;
+        return item;
+      }
       var tie = item._tie;
       var scored = scoreNameCore(surname, item.chars, opts, false);
       scored._tie = tie;
@@ -4361,6 +4569,9 @@
     findSurname: findSurname,
     parseFullName: parseFullName,
     scoreName: scoreName,
+    getScoreWeights: getScoreWeights,
+    enrichNameResult: enrichNameResult,
+    preferenceAdjustment: preferenceAdjustment,
     filterChars: filterChars,
     generateNames: generateNames,
     scanTop: scanTop,

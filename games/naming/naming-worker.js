@@ -23,8 +23,13 @@ function ensurePoetryLoaded() {
 
 self.onmessage = function (event) {
   var data = event.data || {};
-  if (data.type !== 'scan' && data.type !== 'idiom' && data.type !== 'poetry') return;
+  if (data.type !== 'scan' && data.type !== 'idiom' && data.type !== 'poetry' && data.type !== 'generate') return;
   try {
+    if (data.type === 'generate') {
+      var generateResult = self.NamingEngine.generateNames(data.options || {});
+      self.postMessage({ id: data.id, result: generateResult });
+      return;
+    }
     if (data.type === 'idiom') {
       ensureIdiomLoaded();
       var idiomResult = self.NamingEngine.idiomCandidates(data.options || {});

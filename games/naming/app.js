@@ -41,6 +41,12 @@
     compare: [],
     history: [],
     feedback: {},
+    feedbackMeta: {},
+    preference: { likedTags: [], dislikedTags: [], likedChars: [], dislikedChars: [], likedReasons: [], dislikedReasons: [] },
+    seenNames: [],
+    exposure: {},
+    generating: false,
+    generateSeq: 0,
     resultFilter: 'all',
     testReadingChoices: {},
     scanning: false,
@@ -158,6 +164,9 @@
       count: 12,
       minScore: 68,
       maxScore: 100,
+      lockFirst: '',
+      lockSecond: '',
+      lockThird: '',
       seed: 0
     };
   }
@@ -203,8 +212,59 @@
       p.minScore = p.maxScore;
       p.maxScore = swapScore;
     }
+    p.lockFirst = firstHanChar(p.lockFirst);
+    p.lockSecond = firstHanChar(p.lockSecond);
+    p.lockThird = firstHanChar(p.lockThird);
     p.seed = Number.isFinite(Number(p.seed)) && Number(p.seed) > 0 ? Number(p.seed) : Date.now();
     return p;
+  }
+
+  function firstHanChar(value) {
+    return Array.from(String(value || '')).filter(function (ch) { return /[\u3400-\u9fff]/.test(ch); })[0] || '';
+  }
+
+  function normalizeFeedbackMeta(raw, feedback) {
+    var result = {};
+    if (!raw || typeof raw !== 'object') return result;
+    Object.keys(raw).forEach(function (name) {
+      var key = normalizeNameKey(name);
+      var item = raw[name];
+      if (!key || !item || typeof item !== 'object') return;
+      var verdict = item.verdict || (feedback && feedback[key]) || '';
+      if (['like', 'dislike'].indexOf(verdict) < 0) return;
+      result[key] = {
+        verdict: verdict,
+        reason: String(item.reason || '').slice(0, 24),
+        tags: Array.isArray(item.tags) ? item.tags.slice(0, 6).map(String) : [],
+        chars: Array.isArray(item.chars) ? item.chars.slice(0, 3).map(String) : [],
+        tonePattern: String(item.tonePattern || '').slice(0, 16),
+        gender: ['m', 'f', 'n'].indexOf(item.gender) >= 0 ? item.gender : 'n'
+      };
+    });
+    return result;
+  }
+
+  function normalizeSeenNames(value) {
+    var result = [];
+    var seen = new Set();
+    (Array.isArray(value) ? value : []).forEach(function (name) {
+      var key = normalizeNameKey(name);
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      result.push(key);
+    });
+    return result.slice(-500);
+  }
+
+  function normalizeExposureState(value) {
+    var result = {};
+    if (!value || typeof value !== 'object') return result;
+    Object.keys(value).forEach(function (name) {
+      var key = normalizeNameKey(name);
+      var count = parseInt(value[name], 10);
+      if (key && !isNaN(count) && count > 0) result[key] = Math.min(count, 99);
+    });
+    return result;
   }
 
   function normalizeFavorite(item) {
@@ -319,6 +379,53 @@
     return pool.length ? { charPool: pool } : {};
   }
 
+  function topPreferenceKeys(counts, limit) {
+    return Object.keys(counts).sort(function (a, b) {
+      if (counts[b] !== counts[a]) return counts[b] - counts[a];
+      return a.localeCompare(b, 'zh');
+    }).slice(0, limit);
+  }
+
+  function buildPreferenceProfile(feedback, feedbackMeta) {
+    var likedTags = {};
+    var dislikedTags = {};
+    var likedChars = {};
+    var dislikedChars = {};
+    var likedReasons = {};
+    var dislikedReasons = {};
+    var meta = feedbackMeta || state.feedbackMeta || {};
+    var fb = feedback || state.feedback || {};
+    Object.keys(meta).forEach(function (name) {
+      var item = meta[name];
+      if (!item) return;
+      var verdict = fb[name] || item.verdict || '';
+      if (verdict !== 'like' && verdict !== 'dislike') return;
+      var tagTarget = verdict === 'like' ? likedTags : dislikedTags;
+      var charTarget = verdict === 'like' ? likedChars : dislikedChars;
+      var reasonTarget = verdict === 'like' ? likedReasons : dislikedReasons;
+      (item.tags || []).forEach(function (tag) {
+        if (tag) tagTarget[tag] = (tagTarget[tag] || 0) + 1;
+      });
+      (item.chars || []).forEach(function (ch) {
+        if (ch) charTarget[ch] = (charTarget[ch] || 0) + 1;
+      });
+      if (item.reason) reasonTarget[item.reason] = (reasonTarget[item.reason] || 0) + 1;
+    });
+    return {
+      likedTags: topPreferenceKeys(likedTags, 24),
+      dislikedTags: topPreferenceKeys(dislikedTags, 24),
+      likedChars: topPreferenceKeys(likedChars, 24),
+      dislikedChars: topPreferenceKeys(dislikedChars, 24),
+      likedReasons: topPreferenceKeys(likedReasons, 16),
+      dislikedReasons: topPreferenceKeys(dislikedReasons, 16)
+    };
+  }
+
+  function recomputePreference() {
+    state.preference = buildPreferenceProfile(state.feedback, state.feedbackMeta);
+    return state.preference;
+  }
+
   function customOptions() {
     var opts = {};
     var chars = activeCustomChars();
@@ -327,6 +434,13 @@
     if (excluded.length) opts.excludedNames = excluded;
     var poolOpts = charPoolOptions();
     if (poolOpts.charPool) opts.charPool = poolOpts.charPool;
+    if (state.seenNames && state.seenNames.length) opts.seenNames = state.seenNames.slice(-500);
+    if (state.exposure && Object.keys(state.exposure).length) opts.exposure = state.exposure;
+    var pref = state.preference;
+    if (pref && (pref.likedTags.length || pref.dislikedTags.length || pref.likedChars.length ||
+        pref.dislikedChars.length || pref.likedReasons.length || pref.dislikedReasons.length)) {
+      opts.preference = pref;
+    }
     return opts;
   }
 
@@ -356,11 +470,20 @@
     var disliked = new Set(Object.keys(feedback).filter(function (name) { return feedback[name] === 'dislike'; }));
     var favorites = normalizeFavorites(value.favorites).filter(function (item) { return !disliked.has(normalizeNameKey(item.full)); });
     var history = normalizeHistory(value.history).filter(function (item) { return !disliked.has(normalizeNameKey(item.full)); });
+    var feedbackMeta = normalizeFeedbackMeta(value.feedbackMeta, feedback);
+    Object.keys(feedbackMeta).forEach(function (name) {
+      if (!feedback[name]) delete feedbackMeta[name];
+    });
+    var profile = buildPreferenceProfile(feedback, feedbackMeta);
     return {
       prefs: normalizePrefs(prefsRaw),
       favorites: favorites,
       history: history,
       feedback: feedback,
+      feedbackMeta: feedbackMeta,
+      preference: profile,
+      seenNames: normalizeSeenNames(value.seenNames),
+      exposure: normalizeExposureState(value.exposure),
       charPool: normalizeCharPool(value.charPool),
       charPoolOnly: value.charPoolOnly === true
     };
@@ -424,20 +547,32 @@
     if (state.testResult && isDislikedName(state.testResult.full)) state.testResult = null;
   }
 
-  function setFeedback(name, next) {
+  function setFeedback(name, next, meta) {
     var key = normalizeNameKey(name);
     if (!key) return '';
     if (state.feedback[key] === next) {
       delete state.feedback[key];
+      delete state.feedbackMeta[key];
+      recomputePreference();
       return '';
     }
     state.feedback[key] = next;
+    var previous = state.feedbackMeta[key] || {};
+    state.feedbackMeta[key] = Object.assign({
+      verdict: next,
+      reason: previous.reason || '',
+      tags: previous.tags || [],
+      chars: previous.chars || [],
+      tonePattern: previous.tonePattern || '',
+      gender: previous.gender || 'n'
+    }, meta || {}, { verdict: next });
     if (next === 'dislike') {
       state.favorites = state.favorites.filter(function (item) { return normalizeNameKey(item.full) !== key; });
       state.compare = state.compare.filter(function (item) { return normalizeNameKey(item) !== key; });
       state.history = state.history.filter(function (item) { return normalizeNameKey(item.full) !== key; });
       if (state.testResult && normalizeNameKey(state.testResult.full) === key) state.testResult = null;
     }
+    recomputePreference();
     return next;
   }
 
@@ -445,6 +580,8 @@
     var key = normalizeNameKey(name);
     if (!key || state.feedback[key] !== 'dislike') return;
     delete state.feedback[key];
+    delete state.feedbackMeta[key];
+    recomputePreference();
     persist();
     renderResults();
     renderFavorites();
@@ -453,6 +590,123 @@
     renderPoetryResults();
     renderDaily();
     toast('已恢复「' + key + '」');
+  }
+
+  var FEEDBACK_REASONS = {
+    like: [
+      ['sound', '音韵好听'],
+      ['meaning', '寓意喜欢'],
+      ['shape', '字形好看'],
+      ['unique', '独特不撞名'],
+      ['pair', '搭配自然'],
+      ['other', '其他']
+    ],
+    dislike: [
+      ['common', '太常见'],
+      ['rare', '生僻或补充字'],
+      ['homophone', '谐音或近音'],
+      ['style', '风格不喜欢'],
+      ['pair', '搭配生硬'],
+      ['shape', '字形不喜欢'],
+      ['meaning', '寓意不喜欢'],
+      ['other', '其他']
+    ]
+  };
+
+  function feedbackMetaFromResult(result) {
+    return {
+      tags: ((result && result.tags) || []).slice(0, 6).map(String),
+      chars: ((result && result.chars) || []).map(function (char) { return char.c; }).slice(0, 3),
+      tonePattern: String((result && result.tonePattern) || ''),
+      gender: result && result.gender ? result.gender : 'n'
+    };
+  }
+
+  function openFeedbackReason(result, verdict) {
+    if (!result || !result.full || ['like', 'dislike'].indexOf(verdict) < 0) return;
+    var name = normalizeNameKey(result.full);
+    state.feedbackReasonTarget = { name: name, verdict: verdict };
+    var options = FEEDBACK_REASONS[verdict] || [];
+    openModal('<h2 id="modalTitle" class="modal-title">' + (verdict === 'like' ? '喜欢哪里？' : '为什么不喜欢？') + ' <small>' + esc(name) + '</small></h2>' +
+      '<p class="micro">可选原因只保存在本机，用来轻微调整后续混排，不改变参考分，也不会公开。</p>' +
+      '<div class="reason-grid">' + options.map(function (item) {
+        return '<button class="reason-pick" data-reason-pick="' + esc(item[0]) + '" type="button"><b>' + esc(item[1]) + '</b></button>';
+      }).join('') + '</div>' +
+      '<div class="modal-actions"><button class="ghost small" data-reason-skip="1" type="button">暂不说明</button></div>');
+  }
+
+  function applyFeedbackReason(reason) {
+    var target = state.feedbackReasonTarget;
+    if (!target) return;
+    var key = normalizeNameKey(target.name);
+    var verdict = state.feedback[key] || target.verdict;
+    if (!key || ['like', 'dislike'].indexOf(verdict) < 0) {
+      state.feedbackReasonTarget = null;
+      closeModal();
+      return;
+    }
+    var meta = state.feedbackMeta[key] || { verdict: verdict, tags: [], chars: [] };
+    meta.verdict = verdict;
+    meta.reason = reason || '';
+    state.feedbackMeta[key] = meta;
+    recomputePreference();
+    persist();
+    state.feedbackReasonTarget = null;
+    closeModal();
+    renderResults();
+    renderFavorites();
+    renderTestResult();
+    renderIdiomResults();
+    renderPoetryResults();
+    if (verdict === 'dislike') renderDaily();
+    renderPreferenceHint();
+    toast(reason ? '已记录原因，后续混排会轻微参考' : '已记录反馈');
+  }
+
+  function sameStyleGenerate(result) {
+    if (!result || !result.full) return;
+    var allowedTags = E && E.getTags ? E.getTags() : TASTE_TAGS;
+    var tags = ((result.tags || []).filter(function (tag) { return allowedTags.indexOf(tag) >= 0; })).slice(0, 3);
+    if (!tags.length) {
+      toast('当前结果没有可用于同风格筛选的意境标签');
+      return;
+    }
+    runGenerate(false, { tags: tags, excludedNames: [result.full] });
+  }
+
+  function openSwapModal(result) {
+    if (!result || !result.chars || !result.chars.length) return;
+    var givenChars = result.chars.map(function (char) { return char.c; });
+    var buttons = givenChars.map(function (ch, pos) {
+      var keep = givenChars.filter(function (_, index) { return index !== pos; }).join('、') || '其余位置';
+      return '<button class="reason-pick" data-swap-pos="' + pos + '" data-swap-name="' + esc(result.full) + '" type="button"><b>换第' + (pos + 1) + '字</b><span>保留「' + esc(keep) + '」，替换「' + esc(ch) + '」</span></button>';
+    }).join('');
+    openModal('<h2 id="modalTitle" class="modal-title">换一个字 <small>' + esc(result.full) + '</small></h2>' +
+      '<p class="micro">会保留其余位置为锁字，只替换选中的位置，并排除当前整名。</p>' +
+      '<div class="reason-grid">' + buttons + '</div>');
+  }
+
+  function swapResultChar(name, pos) {
+    var full = normalizeNameKey(name);
+    var parsed = E.parseFullName(full);
+    var givenChars = Array.from(parsed.given || '');
+    if (givenChars.length < 2 || givenChars.length > 3) {
+      toast('该名字暂不支持按位置替换');
+      return;
+    }
+    if (pos < 0 || pos >= givenChars.length) return;
+    state.prefs = collectPrefs();
+    state.prefs.length = givenChars.length;
+    if (els.nameLength) els.nameLength.value = String(givenChars.length);
+    syncPositionStructureControls();
+    syncMustPositionOptions();
+    for (var i = 0; i < 3; i += 1) {
+      var key = lockKeyFor(i);
+      state.prefs[key] = (i < givenChars.length && i !== pos) ? givenChars[i] : '';
+    }
+    renderLockBar();
+    closeModal();
+    runGenerate(false, { excludedNames: [full] });
   }
 
   function buildShareText(result) {
@@ -562,6 +816,10 @@
         favorites: state.favorites,
         history: state.history,
         feedback: state.feedback,
+        feedbackMeta: state.feedbackMeta,
+        preference: state.preference,
+        seenNames: state.seenNames,
+        exposure: state.exposure,
         charPool: state.charPool,
         charPoolOnly: state.charPoolOnly
       }));
@@ -782,6 +1040,7 @@
     if (els.avoidHomophone) els.avoidHomophone.checked = p.avoidHomophone;
     if (els.allowRepeat) els.allowRepeat.checked = p.allowRepeat;
     if (els.genderStrict) els.genderStrict.checked = p.genderStrict;
+    renderLockBar();
     setActive('#genderSeg button', 'data-gender', p.gender);
     $$('#tagPicker .tag').forEach(function (button) {
       button.classList.toggle('active', p.tags.indexOf(button.getAttribute('data-tag')) >= 0);
@@ -792,6 +1051,70 @@
       button.setAttribute('aria-pressed', active ? 'true' : 'false');
     });
     updateSurnameNote();
+  }
+
+  function lockKeyFor(pos) {
+    return ['lockFirst', 'lockSecond', 'lockThird'][pos] || '';
+  }
+
+  function renderLockBar() {
+    if (!els.lockBar) return;
+    var p = state.prefs || defaultPrefs();
+    var locks = [p.lockFirst, p.lockSecond, p.lockThird];
+    var active = [];
+    locks.forEach(function (ch, index) {
+      if (ch) active.push('<button class="lock-chip" data-unlock-pos="' + index + '" type="button" title="点击解锁">第' + (index + 1) + '字 · ' + esc(ch) + ' ×</button>');
+    });
+    els.lockBar.innerHTML = '<span class="lock-label">已锁字：</span>' +
+      (active.length ? active.join('') + '<button class="tiny" id="clearLocksBtn" type="button">清除锁字</button>' : '<span class="micro">未锁字；点候选卡上的“锁第N字”可固定该位置。</span>');
+  }
+
+  function setLockAt(pos, char) {
+    var key = lockKeyFor(pos);
+    if (!key) return;
+    state.prefs[key] = char ? firstHanChar(char) : '';
+    renderLockBar();
+  }
+
+  function renderTagPickerSelection() {
+    if (!document.querySelectorAll) return;
+    $$('#tagPicker .tag').forEach(function (button) {
+      var active = state.prefs.tags.indexOf(button.getAttribute('data-tag')) >= 0;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+  }
+
+  function renderPreferenceHint() {
+    if (!els.preferenceHint) return;
+    var meta = state.feedbackMeta || {};
+    var liked = 0;
+    var disliked = 0;
+    Object.keys(meta).forEach(function (name) {
+      var verdict = (state.feedback && state.feedback[name]) || (meta[name] && meta[name].verdict);
+      if (verdict === 'like') liked += 1;
+      else if (verdict === 'dislike') disliked += 1;
+    });
+    var p = state.preference || {};
+    var reasonBits = [];
+    if (p.likedReasons && p.likedReasons.length) reasonBits.push('喜欢原因：' + p.likedReasons.slice(0, 3).join('、'));
+    if (p.dislikedReasons && p.dislikedReasons.length) reasonBits.push('回避原因：' + p.dislikedReasons.slice(0, 3).join('、'));
+    els.preferenceHint.hidden = false;
+    els.preferenceHint.innerHTML = (liked || disliked || reasonBits.length)
+      ? '<b>本地偏好</b><span>已参考 ' + liked + ' 个保持项与 ' + disliked + ' 个排除项微调排序' +
+        (reasonBits.length ? '；' + esc(reasonBits.join('；')) : '') + '。只影响混排顺序，不改参考分。</span>'
+      : '<b>本地偏好</b><span>给名字点“喜欢/不喜欢”并选原因后，会据此微调后续混排；不改变参考分。</span>';
+  }
+
+  function clearPreferenceData() {
+    state.feedbackMeta = {};
+    state.seenNames = [];
+    state.exposure = {};
+    recomputePreference();
+    persist();
+    renderPreferenceHint();
+    renderResults();
+    toast('已清空偏好与曝光记录，已排除名单仍保留');
   }
 
   function collectPrefs() {
@@ -903,11 +1226,16 @@
     }
   }
 
-  function setBusy(busy) {
-    if (els.generateBtn) els.generateBtn.disabled = busy;
+  function setBusy(busy, mode) {
+    var scanning = busy && mode === 'scan';
+    var generating = busy && mode === 'generate';
+    if (els.generateBtn) {
+      els.generateBtn.disabled = !!busy;
+      els.generateBtn.textContent = generating ? '生成中…' : '生成名字';
+    }
     if (els.scanBtn) {
-      els.scanBtn.disabled = false;
-      els.scanBtn.textContent = busy ? '取消扫描' : '扫全库选优';
+      els.scanBtn.disabled = !!generating;
+      els.scanBtn.textContent = scanning ? '取消扫描' : '扫全库选优';
     }
   }
 
@@ -935,18 +1263,27 @@
     state.results = filtered;
     state.resultFilter = 'all';
     state.resultShown = Math.min(state.results.length, Math.max(parseInt(state.prefs && state.prefs.count, 10) || 12, 1));
+    var enrichOptions = Object.assign({}, state.prefs, { count: state.prefs.count, totalLimit: 500 }, customOptions());
+    for (var ei = 0; ei < state.resultShown && ei < state.results.length; ei += 1) {
+      var current = state.results[ei];
+      if (current && (current._lazy || !current.review)) {
+        var enriched = E.enrichNameResult(current, enrichOptions);
+        if (current._exposed) enriched._exposed = true;
+        state.results[ei] = enriched;
+      }
+    }
     if (els.generateMeta) {
-      var note = result.sampled ? '（三字名采用抽样扫描）' : '';
+      var note = result.sampled ? '（三字名从组合中抽样评估，不是逐条扫完）' : '（当前条件下逐条扫描）';
       if (result.scanned !== undefined) {
         var tail = result.names.length > state.resultShown
           ? '；保留前 ' + result.names.length + ' 个，先展示 ' + state.resultShown + ' 个，可继续展开。'
           : '；展示前 ' + result.names.length + ' 个。';
         var scanRange = (result.minScore !== undefined ? result.minScore : state.prefs.minScore) + '–' + (result.maxScore !== undefined ? result.maxScore : state.prefs.maxScore);
-        els.generateMeta.textContent = '已扫描 ' + formatNumber(result.scanned) + ' 种组合' + note + '，参考分区间 ' + scanRange + '，用时 ' + (result.elapsed / 1000).toFixed(1) + ' 秒' + tail + '已按风格、用字与全名读音多样性混排；参考分仅作相对比较。';
+        els.generateMeta.textContent = '已' + (result.sampled ? '抽样评估 ' + formatNumber(result.scanned) + ' 种组合' + note : '逐条扫描当前条件下的 ' + formatNumber(result.scanned) + ' 种组合' + note) + '，参考分区间 ' + scanRange + '，用时 ' + (result.elapsed / 1000).toFixed(1) + ' 秒' + tail + '已按风格、用字、全名读音与曝光次数多样性混排；参考分仅作相对比较。';
       } else {
         var below = (result.names || []).filter(function (item) { return item.relaxedBelow; }).length;
         var scoreRange = (result.minScore !== undefined ? result.minScore : state.prefs.minScore) + '–' + (result.maxScore !== undefined ? result.maxScore : state.prefs.maxScore);
-        els.generateMeta.textContent = '候选字筛后 ' + result.poolSize + ' 个，共 ' + formatNumber(result.combos) + ' 种有效组合；参考分区间 ' + scoreRange + (result.relaxed ? '，区间内数量不足，已放宽下限展示' + (below ? '，其中 ' + below + ' 个低于区间下限已标注' : '') : '') + '。已按风格、用字与全名读音多样性混排；参考分仅作相对比较。';
+        els.generateMeta.textContent = '候选字筛后 ' + result.poolSize + ' 个，共 ' + formatNumber(result.combos) + ' 种有效组合；参考分区间 ' + scoreRange + (result.relaxed ? '，区间内数量不足，已放宽下限展示' + (below ? '，其中 ' + below + ' 个低于区间下限已标注' : '') : '') + '。已按风格、用字、全名读音与曝光次数多样性混排；参考分仅作相对比较。';
       }
     }
     updateResultsCount();
@@ -1029,6 +1366,48 @@
       worker.onerror = fallback;
       try {
         worker.postMessage({ id: id, type: 'scan', options: options });
+      } catch (err) {
+        fallback();
+      }
+    });
+  }
+
+  function generateAsync(options) {
+    return new Promise(function (resolve, reject) {
+      var worker = getScanWorker();
+      if (!worker) {
+        try { resolve(E.generateNames(options)); } catch (err) { reject(err); }
+        return;
+      }
+      var id = 'gen-' + ((state.scanSeq || 0) + 1);
+      state.scanSeq = (state.scanSeq || 0) + 1;
+      var settled = false;
+      function cleanup() {
+        worker.onmessage = null;
+        worker.onerror = null;
+      }
+      function fallback() {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        state.scanWorker = null;
+        try { if (worker.terminate) worker.terminate(); } catch (err) { /* ignore */ }
+        try { resolve(E.generateNames(options)); } catch (err) { reject(err); }
+      }
+      worker.onmessage = function (event) {
+        var data = event.data || {};
+        if (data.id !== id || settled) return;
+        if (data.error) {
+          fallback();
+          return;
+        }
+        settled = true;
+        cleanup();
+        resolve(data.result);
+      };
+      worker.onerror = fallback;
+      try {
+        worker.postMessage({ id: id, type: 'generate', options: options });
       } catch (err) {
         fallback();
       }
@@ -1686,8 +2065,17 @@
     ensurePoetryScript().catch(function () {});
   }
 
-  function runGenerate(scan) {
+  function runGenerate(scan, extra) {
+    extra = extra || {};
+    if (state.generating || state.scanning) return;
     state.prefs = collectPrefs();
+    if (Array.isArray(extra.tags)) {
+      var allowedTags = E && E.getTags ? E.getTags() : TASTE_TAGS;
+      state.prefs.tags = extra.tags.filter(function (tag, index, arr) {
+        return allowedTags.indexOf(tag) >= 0 && arr.indexOf(tag) === index;
+      });
+      renderTagPickerSelection();
+    }
     var poolBlock = charPoolBlockedMessage();
     if (poolBlock) {
       toast(poolBlock);
@@ -1699,17 +2087,48 @@
     var title = state.prefs.surname + '姓 · ' + state.prefs.length + ' 字名';
     if (state.prefs.tags.length) title += ' · ' + state.prefs.tags.slice(0, 2).join(' / ');
     if (els.resultsTitle) els.resultsTitle.textContent = title;
+    var generateOptions = Object.assign({}, state.prefs, { count: state.prefs.count, totalLimit: 500 }, customOptions());
+    generateOptions.enrichCount = state.prefs.count;
+    var extraExcluded = [];
+    if (extra.fresh) extraExcluded = extraExcluded.concat(state.seenNames || []);
+    if (Array.isArray(extra.excludedNames)) extraExcluded = extraExcluded.concat(extra.excludedNames);
+    if (extraExcluded.length) {
+      var mergedExcluded = (generateOptions.excludedNames || []).concat(extraExcluded).map(normalizeNameKey).filter(function (name, index, arr) {
+        return name && arr.indexOf(name) === index;
+      });
+      generateOptions.excludedNames = mergedExcluded;
+    }
     if (!scan) {
-      applyGenerateResult(E.generateNames(Object.assign({}, state.prefs, { count: state.prefs.count, totalLimit: 500 }, customOptions())));
+      state.generating = true;
+      var generateToken = (state.generateSeq || 0) + 1;
+      state.generateSeq = generateToken;
+      setBusy(true, 'generate');
+      renderPreferenceHint();
+      if (els.generateMeta) els.generateMeta.textContent = '正在后台生成并整理候选，页面仍可滚动…';
+      generateAsync(generateOptions).then(function (result) {
+        if (generateToken !== state.generateSeq) return;
+        applyGenerateResult(result);
+      }).catch(function () {
+        if (generateToken !== state.generateSeq) return;
+        applyGenerateResult(E.generateNames(generateOptions));
+      }).finally(function () {
+        if (generateToken !== state.generateSeq) return;
+        state.generating = false;
+        setBusy(false);
+        renderPreferenceHint();
+      });
       return;
     }
     state.scanning = true;
-    setBusy(true);
+    setBusy(true, 'scan');
     if (els.generateMeta) els.generateMeta.textContent = state.prefs.length === 3 ? '正在后台抽样扫描三字名，以控制手机耗时…' : '正在后台扫描全库…';
     if (els.resultList) {
       els.resultList.innerHTML = '<div class="empty"><span class="empty-seal">扫</span><h3>正在扫库</h3><p>扫描在后台进行，页面仍可滚动；点“取消扫描”可随时停止。</p></div>';
     }
-    scanAsync(Object.assign({}, state.prefs, { limit: Math.max(state.prefs.count, 500) }, customOptions()), function (progress) {
+    scanAsync(Object.assign({}, state.prefs, { limit: Math.max(state.prefs.count, 500) }, customOptions(), {
+      enrichCount: state.prefs.count,
+      excludedNames: generateOptions.excludedNames
+    }), function (progress) {
       if (!els.generateMeta) return;
       var percent = progress.total > 0 ? Math.max(1, Math.min(99, Math.round(progress.scanned / progress.total * 100))) : 0;
       els.generateMeta.textContent = '正在扫描 ' + formatNumber(progress.scanned) + ' / ' + formatNumber(progress.total) + (percent ? '（' + percent + '%）' : '') + '…';
@@ -1725,11 +2144,15 @@
       }
       applyGenerateResult(result);
     }).catch(function () {
-      applyGenerateResult(E.scanTop(Object.assign({}, state.prefs, { limit: Math.max(state.prefs.count, 500) }, customOptions())));
+      applyGenerateResult(E.scanTop(Object.assign({}, state.prefs, { limit: Math.max(state.prefs.count, 500) }, customOptions(), {
+        enrichCount: state.prefs.count,
+        excludedNames: generateOptions.excludedNames
+      })));
     }).finally(function () {
       state.scanning = false;
       state.scanCancel = null;
       setBusy(false);
+      renderPreferenceHint();
     });
   }
 
@@ -1763,6 +2186,10 @@
     var compared = isCompared(result.full);
     var feedback = state.feedback[result.full] || '';
     var status = feedback === 'like' ? '喜欢' : feedback === 'dislike' ? '已排除' : '';
+    var lockButtons = (result.chars || []).map(function (char, pos) {
+      var locked = state.prefs[lockKeyFor(pos)] === char.c;
+      return '<button class="tiny' + (locked ? ' on' : '') + '" data-action="lock" data-lock-pos="' + pos + '" data-lock-char="' + esc(char.c) + '" type="button">' + (locked ? '已锁第' + (pos + 1) + '字' : '锁第' + (pos + 1) + '字') + '</button>';
+    }).join('');
     return '<article class="name-card" data-name-index="' + index + '" data-context="' + context + '">' +
       '<div class="name-card-top">' +
         '<div class="name-heading"><h3>' + esc(result.full) + '</h3><p>' + esc(result.pinyin) + (result.tonePattern ? ' · 声调 ' + esc(result.tonePattern) : '') + '</p></div>' +
@@ -1786,6 +2213,9 @@
         '<button class="tiny' + (compared ? ' on' : '') + '" data-action="compare" type="button">' + (compared ? '已选对比' : '对比') + '</button>' +
         '<button class="tiny" data-action="detail" type="button">证据卡</button>' +
         '<button class="tiny" data-action="speak" type="button">读一遍</button>' +
+        lockButtons +
+        '<button class="tiny" data-action="swap" type="button">换字</button>' +
+        '<button class="tiny" data-action="sameStyle" type="button">同风格换</button>' +
       '</div>' +
     '</article>';
   }
@@ -1802,12 +2232,48 @@
     return list;
   }
 
+  function enrichListedResults(list) {
+    if (!list || !list.length) return;
+    var opts = Object.assign({}, state.prefs, { count: state.prefs.count, totalLimit: 500 }, customOptions());
+    for (var i = 0; i < list.length; i += 1) {
+      var entry = list[i];
+      var result = entry.result;
+      if (!result || (!result._lazy && result.review)) continue;
+      var enriched = E.enrichNameResult(result, opts);
+      if (result._exposed) enriched._exposed = true;
+      entry.result = enriched;
+      if (typeof entry.index === 'number' && entry.index >= 0 && entry.index < state.results.length) {
+        state.results[entry.index] = enriched;
+      }
+    }
+  }
+
+  function recordResultExposure(shown) {
+    var changed = false;
+    (shown || []).forEach(function (entry) {
+      var item = entry.result;
+      if (!item || item._exposed) return;
+      item._exposed = true;
+      var key = normalizeNameKey(item.full);
+      if (!key) return;
+      if (state.seenNames.indexOf(key) < 0) state.seenNames.push(key);
+      state.exposure[key] = Math.min(99, (parseInt(state.exposure[key], 10) || 0) + 1);
+      changed = true;
+    });
+    if (changed) {
+      state.seenNames = normalizeSeenNames(state.seenNames);
+      persist();
+    }
+  }
+
   function renderResults() {
     if (!els.resultList) return;
     if (!state.results.length) return;
     if (state.resultShown < 1) state.resultShown = state.results.length;
     var list = visibleResults();
+    enrichListedResults(list.slice(0, state.resultShown));
     var shown = list.slice(0, state.resultShown);
+    recordResultExposure(shown);
     var html = shown.map(function (entry) {
       return nameCard(entry.result, entry.index, 'results');
     }).join('');
@@ -1961,7 +2427,8 @@
       renderPoetryResults();
       toast(state.favorites.some(function (item) { return item.full === result.full; }) ? '已收藏' : '已取消收藏');
     } else if (action === 'like' || action === 'dislike') {
-      var nextState = setFeedback(result.full, action);
+      var feedbackMeta = feedbackMetaFromResult(result);
+      var nextState = setFeedback(result.full, action, feedbackMeta);
       if (nextState === 'like') {
         if (!favoriteOf(result.full)) state.favorites = toggleFavorite(state.favorites, favoriteFromResult(result));
         var likedItem = favoriteOf(result.full);
@@ -1974,7 +2441,29 @@
       renderIdiomResults();
       renderPoetryResults();
       if (nextState === 'dislike') renderDaily();
+      renderPreferenceHint();
       toast(nextState === 'like' ? '已标记喜欢，下次生成会保留这类偏好' : nextState === 'dislike' ? '已排除，所有页面不再出现，可在“已排除名单”恢复' : '已取消标记');
+      if (nextState === 'like' || nextState === 'dislike') openFeedbackReason(result, nextState);
+    } else if (action === 'lock') {
+      var lockPos = parseInt(button.getAttribute('data-lock-pos'), 10) || 0;
+      var lockChar = button.getAttribute('data-lock-char') || '';
+      var lockKey = lockKeyFor(lockPos);
+      if (!lockKey) return;
+      state.prefs = collectPrefs();
+      if (state.prefs[lockKey] === lockChar) {
+        state.prefs[lockKey] = '';
+        toast('已解锁第' + (lockPos + 1) + '字');
+      } else {
+        state.prefs[lockKey] = lockChar;
+        toast('已锁定第' + (lockPos + 1) + '字「' + lockChar + '」');
+      }
+      renderLockBar();
+      persist();
+      runGenerate(false);
+    } else if (action === 'swap') {
+      openSwapModal(result);
+    } else if (action === 'sameStyle') {
+      sameStyleGenerate(result);
     } else if (action === 'compare') {
       if (!favoriteOf(result.full)) state.favorites = toggleFavorite(state.favorites, favoriteFromResult(result));
       var pos = state.compare.indexOf(result.full);
@@ -2541,9 +3030,13 @@
   }
 
   function showAbout() {
+    var sw = E.getScoreWeights();
+    var mw = sw.multi;
+    var s1 = sw.single;
+    var pct = function (value) { return Math.round(value * 100) + '%'; };
     openModal('<h2 id="modalTitle" class="modal-title">方法与数据</h2>' +
       '<p>字斟名酌不是“算命”，也不承诺“好名”。它做的事情很朴素：先把候选字限制在常用、好写、适合入名的范围内，再按音韵、字形、寓意与撞名风险逐项打分，帮父母更快地缩小范围。</p>' +
-      '<h3>五项评分</h3><ul><li><b>音韵 25%</b>：声调起伏、相邻声母/韵母是否重复、声母发音部位与方法、末字收尾；复姓会完整纳入。</li><li><b>寓意 27%</b>：人工整理的意象标签、字义强度、诗文意象与泛化字区分，气质只作轻度软匹配。</li><li><b>字形 15%</b>：笔画总量、字与字笔画差、结构变化与书写负担。</li><li><b>独特 17%</b>：名人撞名、内置常见名参考、高频起名字、叠字、避雷与谐音；与“重名风险”共用同一模型。</li><li><b>搭配 16%</b>：按二字顺序判断经典佳名搭配、成语/诗文语源、意象呼应、反向语感与不宜搭配提醒。两字及以上按以上权重；单字名为音韵 30%、寓意 32%、字形 20%、独特 18%。</li></ul>' +
+      '<h3>五项评分</h3><ul><li><b>音韵 ' + pct(mw.sound) + '</b>：声调起伏、相邻声母/韵母是否重复、声母发音部位与方法、末字收尾；复姓会完整纳入。</li><li><b>寓意 ' + pct(mw.meaning) + '</b>：人工整理的意象标签、字义强度、诗文意象与泛化字区分，气质只作轻度软匹配。</li><li><b>字形 ' + pct(mw.shape) + '</b>：笔画总量、字与字笔画差、结构变化与书写负担。</li><li><b>独特 ' + pct(mw.unique) + '</b>：名人撞名、内置常见名参考、高频起名字、叠字、避雷与谐音；与“重名风险”共用同一模型。</li><li><b>搭配 ' + pct(mw.pair) + '</b>：按二字顺序判断经典佳名搭配、成语/诗文语源、意象呼应、反向语感与不宜搭配提醒。两字及以上按以上权重；单字名为音韵 ' + pct(s1.sound) + '、寓意 ' + pct(s1.meaning) + '、字形 ' + pct(s1.shape) + '、独特 ' + pct(s1.unique) + '。</li></ul>' +
       '<h3>数据与边界</h3><p>单字读音、部首、笔画、五行、繁体来自《通用规范汉字表》公开数据（Apache-2.0）；500 个常用字与 105 个诗意扩展字的释义、气质与标签由本项目人工整理，另有 6492 个一二级字用于测名补全与成语取字。多音字保留多个读音，名字场景的默认读音是人工约定，可在测名结果中切换；补充字没有人工气质字段，气质按“未知”处理，不会算作中性。</p><p>成语词条来自 chinese-xinhua（pwxcoo/chinese-xinhua，MIT），保留原成语、拼音与释义；取字位置、明显负面词过滤与释义截断由本项目处理。成语拼音只用于多音字语境取音，异常条目回退到补充字默认读音。含补充字时评分保守扣分并标注低置信度。</p><p>诗文原文来自 chinese-poetry（MIT），首批收录诗经、楚辞、论语、唐诗三百首、宋词三百首与千家诗；繁体篇目使用 OpenCC（Apache-2.0）转为简体，只保留原文、篇名与作者，不引入今译与赏析。取相邻二字搭配并过滤明显负面字、虚词和人工搭配风险词；诗文出处只作语源提示，不代表名字有典故或好坏。</p><p>名人库、常见名参考、谐音词与避雷示例都是项目人工整理的参考表，不是户籍统计或真实频率数据。重名风险只表示“在内置表里是否常见”，不能推断现实中的同龄重名率。数据置信度只表示字库字段完整度，不代表名字好坏。五行只作趣味参考，不作为命理依据。</p>' +
       '<h3>成语起名</h3><p>成语起名是从四字成语中取两字作为名字，并展示原成语、取字位置与释义。默认启用首两字、末两字、首三字、二四字、首尾字五种取法，“中两字”默认关闭；默认允许从一、二级字补充表取字。成语语义丰富，但字面与名字语境可能发生偏差，评分只作弱参考，请务必读原成语与释义后再判断。</p>' +
       '<h3>喜欢、不喜欢与字池</h3><p>标记“不喜欢”的名字会从所有页面隐藏：生成、扫库、每日、成语、诗文和测名不再显示，收藏与历史中的同名也会移除。若误排除，可在“收藏 · 我的短名单”底部的“已排除名单”恢复。喜欢与不喜欢只保存在本机。</p><p>“字池”是单独收集钟意字的清单，在“单字”页点开任意字即可加入或移出。开启“只从字池取字”后，常规生成、扫库、每日、成语与诗文都只使用字池里的字；测名页仍可输入任意字。字池独立于自定义字库，不会修改内置字库。</p>' +
@@ -3057,6 +3550,29 @@
       }
       runGenerate(true);
     });
+    if (els.freshBatchBtn) els.freshBatchBtn.addEventListener('click', function () {
+      runGenerate(false, { fresh: true });
+    });
+    if (els.clearPreferenceBtn) els.clearPreferenceBtn.addEventListener('click', clearPreferenceData);
+    if (els.lockBar) els.lockBar.addEventListener('click', function (event) {
+      var unlock = event.target.closest('[data-unlock-pos]');
+      if (unlock) {
+        state.prefs = collectPrefs();
+        setLockAt(parseInt(unlock.getAttribute('data-unlock-pos'), 10) || 0, '');
+        persist();
+        runGenerate(false);
+        return;
+      }
+      if (event.target.closest('#clearLocksBtn')) {
+        state.prefs = collectPrefs();
+        state.prefs.lockFirst = '';
+        state.prefs.lockSecond = '';
+        state.prefs.lockThird = '';
+        renderLockBar();
+        persist();
+        runGenerate(false);
+      }
+    });
     if (els.resultList) els.resultList.addEventListener('click', handleNameAction);
     if (els.idiomResults) els.idiomResults.addEventListener('click', handleNameAction);
     if (els.poetryResults) els.poetryResults.addEventListener('click', handleNameAction);
@@ -3391,6 +3907,20 @@
         if (event.target === els.modal) closeModal();
       });
       els.modalBody.addEventListener('click', function (event) {
+        var reasonPick = event.target.closest('[data-reason-pick]');
+        if (reasonPick) {
+          applyFeedbackReason(reasonPick.getAttribute('data-reason-pick'));
+          return;
+        }
+        if (event.target.closest('[data-reason-skip]')) {
+          applyFeedbackReason('');
+          return;
+        }
+        var swapPick = event.target.closest('[data-swap-pos]');
+        if (swapPick) {
+          swapResultChar(swapPick.getAttribute('data-swap-name'), parseInt(swapPick.getAttribute('data-swap-pos'), 10) || 0);
+          return;
+        }
         var related = event.target.closest('[data-modal-char]');
         if (related) {
           openCharDetail(related.getAttribute('data-modal-char'));
@@ -3431,7 +3961,7 @@
             renderFavorites();
             toast(cp >= 0 ? '已移出对比' : '已加入对比');
           } else if (detailAction === 'like' || detailAction === 'dislike') {
-            var detailState = setFeedback(detailName, detailAction);
+            var detailState = setFeedback(detailName, detailAction, feedbackMetaFromResult(detailResult));
             if (detailState === 'like') {
               if (!favoriteOf(detailName)) state.favorites = toggleFavorite(state.favorites, favoriteFromResult(detailResult));
               var likedDetail = favoriteOf(detailName);
@@ -3445,7 +3975,9 @@
             renderIdiomResults();
             renderPoetryResults();
             if (detailState === 'dislike') renderDaily();
+            renderPreferenceHint();
             toast(detailState === 'like' ? '已标记喜欢' : detailState === 'dislike' ? '已排除，所有页面不再出现，可在“已排除名单”恢复' : '已取消标记');
+            if (detailState === 'like' || detailState === 'dislike') openFeedbackReason(detailResult, detailState);
           }
           return;
         }
@@ -3488,8 +4020,8 @@
       'posStructureFirst', 'posStructureSecond', 'posStructureThird',
       'styleSelect', 'toneSelect', 'nameLength', 'countSelect', 'strokeMinRange', 'strokeMaxVal', 'strokeRange', 'strokeVal',
       'strokeMinVal', 'minScoreRange', 'minScoreVal', 'maxScoreRange', 'maxScoreVal', 'scoreRangeVal', 'avoidInput', 'mustInput',
-      'mustPosition', 'avoidFamous', 'avoidCommon', 'avoidHomophone', 'allowRepeat', 'generateBtn', 'scanBtn',
-      'generateMeta', 'resultsTitle', 'resultsCount', 'resultList', 'decisionToolbar', 'resultFilterBtn', 'openCompareBtn', 'printShortlistBtn', 'randomCharBtn', 'dailyCard',
+      'mustPosition', 'avoidFamous', 'avoidCommon', 'avoidHomophone', 'allowRepeat', 'generateBtn', 'scanBtn', 'lockBar',
+      'generateMeta', 'resultsTitle', 'resultsCount', 'resultList', 'decisionToolbar', 'resultFilterBtn', 'openCompareBtn', 'printShortlistBtn', 'freshBatchBtn', 'clearPreferenceBtn', 'preferenceHint', 'randomCharBtn', 'dailyCard',
       'idiomSurname', 'idiomSearch', 'idiomPatterns', 'idiomStructures', 'idiomStructureFirst', 'idiomStructureSecond',
       'idiomStrokeMin', 'idiomStrokeMax', 'idiomStrokeVal', 'idiomStrokeMinVal', 'idiomStrokeMaxVal',
       'idiomAllowSupplement', 'idiomSort', 'idiomBtn', 'idiomMeta', 'idiomCount', 'idiomResults',
@@ -3532,6 +4064,10 @@
     state.favorites = saved.favorites;
     state.history = saved.history;
     state.feedback = saved.feedback || {};
+    state.feedbackMeta = saved.feedbackMeta || {};
+    state.preference = saved.preference || buildPreferenceProfile(state.feedback, state.feedbackMeta);
+    state.seenNames = saved.seenNames || [];
+    state.exposure = saved.exposure || {};
     state.charPool = saved.charPool || [];
     state.charPoolOnly = !!saved.charPoolOnly;
     cleanupExcludedFromState();
@@ -3546,6 +4082,7 @@
     }
     populate();
     applyPrefsToForm();
+    renderPreferenceHint();
     bindEvents();
     updateBackToTop();
     switchTab('generate');
@@ -3581,6 +4118,10 @@
     TASTE_TAGS: TASTE_TAGS.slice(),
     defaultPrefs: defaultPrefs,
     normalizePrefs: normalizePrefs,
+    normalizeFeedbackMeta: normalizeFeedbackMeta,
+    normalizeSeenNames: normalizeSeenNames,
+    normalizeExposureState: normalizeExposureState,
+    buildPreferenceProfile: buildPreferenceProfile,
     normalizeFavorite: normalizeFavorite,
     normalizeFavorites: normalizeFavorites,
     normalizeHistory: normalizeHistory,
