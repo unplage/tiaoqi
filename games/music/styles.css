@@ -972,3 +972,33 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border: 0; bo
 
 /* 离线同步进行中：状态行给出进度（由 JS 写入 #pd-status） */
 #pd-sync.syncing { opacity: .7; cursor: progress; }
+
+/* --------------------------- 源配置弹窗 / 提示链接 --------------------------- */
+.config-card { width: min(560px, 100%); }
+.cfg-form { display: flex; flex-direction: column; gap: 14px; }
+.cfg-field { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+.cfg-label { font-size: 13px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+.cfg-field input[type="text"],
+.cfg-field input[type="password"],
+.cfg-field input[type="number"],
+.cfg-field select,
+.cfg-field textarea {
+  width: 100%; min-height: 42px; padding: 0 12px; border-radius: 11px;
+  border: 1px solid var(--border); background: rgba(5,8,15,.7); color: var(--text);
+  outline: none; font-size: 14px; font-family: inherit;
+}
+.cfg-field textarea { padding: 10px 12px; resize: vertical; line-height: 1.5; }
+.cfg-field input:focus, .cfg-field select:focus, .cfg-field textarea:focus { border-color: rgba(79,140,255,.6); }
+.cfg-switch-row { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px; }
+.cfg-switch-row .cfg-label { flex: 1; }
+.cfg-switch-row input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--accent); }
+.cfg-desc { color: var(--text-faint); font-size: 11.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.cfg-switch-row .cfg-desc { flex-basis: 100%; }
+.cfg-empty { padding: 18px; text-align: center; color: var(--text-faint); font-size: 13px; border: 1px dashed var(--border); border-radius: 12px; }
+.cfg-message { min-height: 18px; margin-top: 12px; font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; }
+.cfg-message.ok { color: var(--ok); }
+.cfg-message.err { color: var(--danger); }
+.cfg-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 12px; }
+.cfg-actions .primary-btn { height: 38px; padding: 0 18px; }
+.toast.info { border-color: rgba(79,140,255,.5); }
+.toast-link { color: var(--accent); font-weight: 700; margin-left: 2px; text-decoration: underline; }

@@ -15,6 +15,12 @@ export const PLATFORMS = {
   audius: { key: 'audius', name: 'Audius', short: 'AU', color: '#7c3aed', enabled: true, note: '免费正版独立音乐 · 无需源，全长播放' },
   itunes: { key: 'itunes', name: 'iTunes试听', short: 'IT', color: '#fc3c44', enabled: true, note: 'Apple 官方 30 秒试听，无需源' },
   kw: { key: 'kw', name: '酷我', short: 'KW', color: '#f5b301', enabled: false, note: 'HTTP 接口，HTTPS 下不可用' },
+  qs: { key: 'qs', name: '汽水音乐', short: 'QS', color: '#00d4aa', enabled: false, note: '仅由导入源支持' },
+  qsvip: { key: 'qsvip', name: '汽水音乐 VIP', short: 'QV', color: '#00b894', enabled: false, note: '仅由导入源支持' },
+  xm: { key: 'xm', name: '虾米音乐', short: 'XM', color: '#ff6a00', enabled: false, note: '仅由导入源支持' },
+  ytb: { key: 'ytb', name: 'YouTube', short: 'YT', color: '#ff0033', enabled: false, note: '仅由导入源支持' },
+  bili: { key: 'bili', name: '哔哩哔哩', short: 'BL', color: '#fb7299', enabled: false, note: '仅由导入源支持' },
+  ns: { key: 'ns', name: 'NS', short: 'NS', color: '#64748b', enabled: false, note: '仅由导入源支持' },
 };
 
 export const ENABLED_KEYS = Object.keys(PLATFORMS).filter((k) => PLATFORMS[k].enabled);

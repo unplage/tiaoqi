@@ -43,11 +43,12 @@
       <section class="hero">
         <div class="hero-copy">
           <h2>搜索歌曲，源来播放</h2>
-          <p>聚合酷狗 / QQ / 网易 / 咪咕 / Audius / iTunes 的歌曲信息。Audius 全长播放与 iTunes 30 秒试听无需导入源；其余曲目由你导入的 LX 自定义源解析播放。支持歌曲 / 歌单搜索，也可以把喜欢的歌收藏到自建歌单。</p>
+          <p>聚合酷狗 / QQ / 网易 / 咪咕 / Audius / iTunes 的歌曲信息。Audius 全长播放与 iTunes 30 秒试听无需导入源；其余曲目由你导入的 LX 自定义源解析播放。支持歌曲 / 歌单 / 源搜索，也可以把喜欢的歌收藏到自建歌单。</p>
         </div>
         <div id="search-modes" class="search-modes" role="tablist" aria-label="搜索类型">
           <button type="button" data-mode="songs" class="on" role="tab" aria-selected="true">歌曲</button>
           <button type="button" data-mode="playlists" role="tab" aria-selected="false">歌单</button>
+          <button type="button" data-mode="source" role="tab" aria-selected="false">源搜索</button>
         </div>
         <form id="search-form" class="searchbar" autocomplete="off">
           <span class="search-icon" aria-hidden="true">
@@ -58,6 +59,7 @@
         </form>
         <div id="platform-chips" class="chips" role="group" aria-label="搜索平台"></div>
         <div id="playlist-note" class="playlist-note hidden">公开歌单检索来自酷狗；「我的歌单」只保存在本机浏览器。</div>
+        <div id="source-note" class="playlist-note hidden">源搜索调用已导入源声明的 search / musicSearch 接口；结果受源的跨域权限与配置影响。</div>
       </section>
 
       <section class="results-head">
@@ -144,6 +146,27 @@
             点每个源右侧的盾牌图标或上方「检测全部」，可实测该源在当前网络下能否解析出播放地址。
             导入多个源时，应用会按列表顺序自动换源，
             全部失败会明确提示。纯前端受 CORS 限制，并非所有 LX 源都能取流，建议优先选择带 HTTPS + CORS 后端的聚合源。
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 源配置弹窗 -->
+    <div id="source-config-modal" class="modal" role="dialog" aria-modal="true" aria-label="源配置" inert>
+      <div class="modal-card config-card">
+        <div class="modal-head">
+          <div>
+            <h3 id="source-config-title">源配置</h3>
+            <p>配置仅保存在本机浏览器，源加载后会自动回填</p>
+          </div>
+          <button id="source-config-close" class="icon-btn" title="关闭"></button>
+        </div>
+        <div class="modal-body">
+          <form id="source-config-form" class="cfg-form" autocomplete="off"></form>
+          <div id="source-config-message" class="cfg-message"></div>
+          <div class="cfg-actions">
+            <button id="source-config-cancel" type="button" class="ghost-btn">取消</button>
+            <button id="source-config-save" type="submit" form="source-config-form" class="primary-btn">保存配置</button>
           </div>
         </div>
       </div>
@@ -299,11 +322,15 @@
         <button id="btn-fav" class="icon-btn" title="收藏到歌单"></button>
         <button id="btn-download" class="icon-btn" title="缓存并下载当前歌曲"></button>
         <button id="btn-lyrics" class="icon-btn" title="歌词"></button>
-        <select id="quality" title="音质">
+        <select id="quality" title="音质（无损 / 全景声 / 母带由源支持决定）">
           <option value="128k">128K</option>
+          <option value="192k">192K</option>
           <option value="320k">320K</option>
           <option value="flac">FLAC</option>
+          <option value="flac24bit">24BIT</option>
           <option value="hires">Hi-Res</option>
+          <option value="atmos">Atmos</option>
+          <option value="master">Master</option>
         </select>
         <button id="btn-mute" class="icon-btn" title="静音"></button>
         <input id="volume" type="range" min="0" max="100" value="80" aria-label="音量">

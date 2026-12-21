@@ -160,9 +160,235 @@ function bytesToString(bytes, format) {
   return new TextDecoder().decode(bytes);
 }
 const bufferUtils = {
-  from: (data, format) => toBytes(data, format),
+  from: (data, format) => bufferFromValue(data, format),
   bufToString: (buf, format) => bytesToString(buf, format),
 };
+
+/* --------------------------- 对称 / 非对称加密（同步，兼容源调用方式） --------------------------- */
+function ensureBytes(value) {
+  if (value instanceof Uint8Array) return value;
+  if (value instanceof ArrayBuffer) return new Uint8Array(value);
+  if (ArrayBuffer.isView && ArrayBuffer.isView(value)) {
+    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  }
+  if (Array.isArray(value)) return Uint8Array.from(value, (v) => Number(v) & 0xff);
+  return new TextEncoder().encode(String(value == null ? '' : value));
+}
+
+function gfMul(a, b) {
+  let p = 0;
+  for (let i = 0; i < 8; i++) {
+    if (b & 1) p ^= a;
+    const hi = a & 0x80;
+    a = (a << 1) & 0xff;
+    if (hi) a ^= 0x1b;
+    b >>= 1;
+  }
+  return p;
+}
+function gfPow(a, n) {
+  let r = 1;
+  while (n) {
+    if (n & 1) r = gfMul(r, a);
+    a = gfMul(a, a);
+    n >>= 1;
+  }
+  return r;
+}
+const rotl8 = (x, n) => ((x << n) | (x >>> (8 - n))) & 0xff;
+const AES_SBOX = (() => {
+  const box = new Uint8Array(256);
+  for (let i = 0; i < 256; i++) {
+    const inv = i === 0 ? 0 : gfPow(i, 254);
+    box[i] = (inv ^ rotl8(inv, 1) ^ rotl8(inv, 2) ^ rotl8(inv, 3) ^ rotl8(inv, 4) ^ 0x63) & 0xff;
+  }
+  return box;
+})();
+
+function aesKeySchedule(keyBytes) {
+  const nk = keyBytes.length >> 2;
+  if (![4, 6, 8].includes(nk) || keyBytes.length !== nk * 4) {
+    throw new Error('AES 密钥长度无效（需 16/24/32 字节）');
+  }
+  const rounds = nk + 6;
+  const w = new Uint8Array((rounds + 1) * 16);
+  w.set(keyBytes, 0);
+  const temp = new Uint8Array(4);
+  let generated = keyBytes.length;
+  let rcon = 1;
+  while (generated < w.length) {
+    temp.set(w.subarray(generated - 4, generated));
+    if (generated % (nk * 4) === 0) {
+      const t0 = temp[0];
+      temp[0] = AES_SBOX[temp[1]] ^ rcon;
+      temp[1] = AES_SBOX[temp[2]];
+      temp[2] = AES_SBOX[temp[3]];
+      temp[3] = AES_SBOX[t0];
+      rcon = gfMul(rcon, 2);
+    } else if (nk > 6 && generated % (nk * 4) === 16) {
+      for (let i = 0; i < 4; i++) temp[i] = AES_SBOX[temp[i]];
+    }
+    for (let i = 0; i < 4 && generated < w.length; i++, generated++) {
+      w[generated] = w[generated - nk * 4] ^ temp[i];
+    }
+  }
+  return { roundKeys: w, rounds };
+}
+
+function aesEncryptBlock(input, roundKeys, rounds) {
+  const s = new Uint8Array(input);
+  const addRoundKey = (round) => {
+    const o = round * 16;
+    for (let i = 0; i < 16; i++) s[i] ^= roundKeys[o + i];
+  };
+  const subBytes = () => { for (let i = 0; i < 16; i++) s[i] = AES_SBOX[s[i]]; };
+  const shiftRows = () => {
+    let t = s[1]; s[1] = s[5]; s[5] = s[9]; s[9] = s[13]; s[13] = t;
+    t = s[2]; s[2] = s[10]; s[10] = t; t = s[6]; s[6] = s[14]; s[14] = t;
+    t = s[3]; s[3] = s[15]; s[15] = s[11]; s[11] = s[7]; s[7] = t;
+  };
+  const mixColumns = () => {
+    for (let c = 0; c < 4; c++) {
+      const o = c * 4;
+      const a0 = s[o], a1 = s[o + 1], a2 = s[o + 2], a3 = s[o + 3];
+      s[o] = gfMul(a0, 2) ^ gfMul(a1, 3) ^ a2 ^ a3;
+      s[o + 1] = a0 ^ gfMul(a1, 2) ^ gfMul(a2, 3) ^ a3;
+      s[o + 2] = a0 ^ a1 ^ gfMul(a2, 2) ^ gfMul(a3, 3);
+      s[o + 3] = gfMul(a0, 3) ^ a1 ^ a2 ^ gfMul(a3, 2);
+    }
+  };
+  addRoundKey(0);
+  for (let r = 1; r < rounds; r++) {
+    subBytes(); shiftRows(); mixColumns(); addRoundKey(r);
+  }
+  subBytes(); shiftRows(); addRoundKey(rounds);
+  return s;
+}
+
+/** 同步 AES（ECB / CBC，PKCS#7），签名对齐源里的 utils.crypto.aesEncrypt(data, mode, key, iv) */
+function aesEncrypt(data, mode, key, iv) {
+  const modeStr = String(mode || 'aes-128-ecb').toLowerCase();
+  const parts = modeStr.replace(/^aes-/, '').split('-').filter(Boolean);
+  const encMode = parts[parts.length - 1] === 'cbc' ? 'cbc' : 'ecb';
+  const keyBytes = ensureBytes(key);
+  const { roundKeys, rounds } = aesKeySchedule(keyBytes);
+  const input = ensureBytes(data);
+  const padLen = 16 - (input.length % 16);
+  const padded = new Uint8Array(input.length + padLen);
+  padded.set(input);
+  padded.fill(padLen, input.length);
+  const out = new Uint8Array(padded.length);
+  let chain = encMode === 'cbc' ? ensureBytes(iv || new Uint8Array(16)).slice(0, 16) : null;
+  if (chain && chain.length < 16) {
+    const tmp = new Uint8Array(16);
+    tmp.set(chain);
+    chain = tmp;
+  }
+  for (let off = 0; off < padded.length; off += 16) {
+    const block = new Uint8Array(16);
+    for (let i = 0; i < 16; i++) block[i] = padded[off + i] ^ (chain ? chain[i] : 0);
+    const enc = aesEncryptBlock(block, roundKeys, rounds);
+    out.set(enc, off);
+    if (chain) chain = enc;
+  }
+  return out;
+}
+
+/* --------------------------- RSA 公钥加密（PKCS#1 v1.5） --------------------------- */
+function bytesToBigInt(bytes) {
+  let hex = '';
+  for (const b of bytes) hex += b.toString(16).padStart(2, '0');
+  return hex ? BigInt('0x' + hex) : 0n;
+}
+function bigIntToBytes(n, len) {
+  const out = new Uint8Array(len);
+  for (let i = len - 1; i >= 0; i--) {
+    out[i] = Number(n & 0xffn);
+    n >>= 8n;
+  }
+  return out;
+}
+function modPow(base, exp, mod) {
+  let result = 1n;
+  base %= mod;
+  while (exp > 0n) {
+    if (exp & 1n) result = (result * base) % mod;
+    base = (base * base) % mod;
+    exp >>= 1n;
+  }
+  return result;
+}
+function derRead(bytes, offset) {
+  if (offset + 2 > bytes.length) throw new Error('RSA 公钥数据无效');
+  const tag = bytes[offset];
+  let len = bytes[offset + 1];
+  let start = offset + 2;
+  if (len & 0x80) {
+    const n = len & 0x7f;
+    if (n < 1 || n > 4) throw new Error('RSA 公钥长度无效');
+    len = 0;
+    for (let i = 0; i < n; i++) len = (len << 8) | bytes[start + i];
+    start += n;
+  }
+  return { tag, len, start, end: start + len };
+}
+function parseRsaPublicKey(key) {
+  let der;
+  if (typeof key === 'string') {
+    const trimmed = key.trim();
+    if (trimmed.includes('BEGIN')) {
+      der = toBytes(trimmed.replace(/-----[^-]+-----/g, '').replace(/\s+/g, ''), 'base64');
+    } else if (/^[A-Za-z0-9+/=\s]+$/.test(trimmed)) {
+      der = toBytes(trimmed.replace(/\s+/g, ''), 'base64');
+    } else {
+      der = ensureBytes(trimmed);
+    }
+  } else {
+    der = ensureBytes(key);
+  }
+  const top = derRead(der, 0);
+  if (top.tag !== 0x30) throw new Error('RSA 公钥格式无效');
+  const first = derRead(der, top.start);
+  let nNode, eNode;
+  if (first.tag === 0x30) {
+    // SubjectPublicKeyInfo: SEQUENCE { AlgorithmIdentifier, BIT STRING }
+    const bit = derRead(der, first.end);
+    if (bit.tag !== 0x03) throw new Error('RSA 公钥格式无效');
+    const inner = derRead(der, bit.start + 1);
+    if (inner.tag !== 0x30) throw new Error('RSA 公钥格式无效');
+    nNode = derRead(der, inner.start);
+    eNode = derRead(der, nNode.end);
+  } else if (first.tag === 0x02) {
+    // PKCS#1 RSAPublicKey: SEQUENCE { INTEGER n, INTEGER e }
+    nNode = first;
+    eNode = derRead(der, first.end);
+  } else {
+    throw new Error('RSA 公钥格式无效');
+  }
+  const n = bytesToBigInt(der.subarray(nNode.start, nNode.end));
+  const e = bytesToBigInt(der.subarray(eNode.start, eNode.end));
+  if (n <= 0n || e <= 0n) throw new Error('RSA 公钥内容无效');
+  return { n, e, k: Math.ceil(n.toString(16).length / 2) };
+}
+function rsaEncrypt(data, key) {
+  const { n, e, k } = parseRsaPublicKey(key);
+  const msg = ensureBytes(data);
+  if (msg.length > k - 11) throw new Error('RSA 明文过长');
+  const em = new Uint8Array(k);
+  em[0] = 0;
+  em[1] = 2;
+  const psLen = k - msg.length - 3;
+  const rand = new Uint8Array(psLen);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(rand);
+  } else {
+    for (let i = 0; i < psLen; i++) rand[i] = Math.floor(Math.random() * 255) + 1;
+  }
+  for (let i = 0; i < psLen; i++) em[2 + i] = rand[i] === 0 ? 1 : rand[i];
+  em[2 + psLen] = 0;
+  em.set(msg, 3 + psLen);
+  return bigIntToBytes(modPow(bytesToBigInt(em), e, n), k);
+}
 
 const cryptoUtils = {
   md5,
@@ -172,12 +398,82 @@ const cryptoUtils = {
     for (let i = 0; i < arr.length; i++) s += arr[i].toString(16).padStart(2, '0');
     return s;
   },
-  aesEncrypt() { throw new Error('浏览器版暂不支持 AES（该源需要额外加密库）'); },
-  rsaEncrypt() { throw new Error('浏览器版暂不支持 RSA（该源需要额外加密库）'); },
+  aesEncrypt,
+  rsaEncrypt,
 };
 
 Object.freeze(bufferUtils);
 Object.freeze(cryptoUtils);
+
+/* --------------------------- 全局 Buffer 垫片（部分源直接用 Buffer.from） --------------------------- */
+function bufferFromValue(value, encoding) {
+  if (value instanceof LxBuffer) return new LxBuffer(value);
+  if (value instanceof Uint8Array) return new LxBuffer(value);
+  if (value instanceof ArrayBuffer) return new LxBuffer(value);
+  if (ArrayBuffer.isView && ArrayBuffer.isView(value)) {
+    return new LxBuffer(new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
+  }
+  if (Array.isArray(value)) return new LxBuffer(Uint8Array.from(value, (v) => Number(v) & 0xff));
+  if (typeof value === 'string') {
+    const enc = String(encoding || 'utf8').toLowerCase();
+    if (enc === 'hex') return new LxBuffer(toBytes(value, 'hex'));
+    if (enc === 'base64') return new LxBuffer(toBytes(value, 'base64'));
+    if (enc === 'latin1' || enc === 'binary' || enc === 'ascii') {
+      const out = new LxBuffer(value.length);
+      for (let i = 0; i < value.length; i++) out[i] = value.charCodeAt(i) & 0xff;
+      return out;
+    }
+    return new LxBuffer(new TextEncoder().encode(value));
+  }
+  return new LxBuffer(0);
+}
+class LxBuffer extends Uint8Array {
+  static from(value, encoding) { return bufferFromValue(value, encoding); }
+  static alloc(size, fill = 0, encoding) {
+    const out = new LxBuffer(size);
+    if (typeof fill === 'string') {
+      const bytes = bufferFromValue(fill, encoding);
+      for (let i = 0; i < size; i++) out[i] = bytes[i % bytes.length] || 0;
+    } else {
+      out.fill(Number(fill) & 0xff);
+    }
+    return out;
+  }
+  static allocUnsafe(size) { return new LxBuffer(size); }
+  static isBuffer(value) { return value instanceof Uint8Array; }
+  static byteLength(value, encoding) { return bufferFromValue(value, encoding).length; }
+  static isEncoding(enc) { return /^(utf-?8|hex|base64|latin1|binary|ascii)$/i.test(String(enc || '')); }
+  static concat(list, totalLength) {
+    const parts = Array.from(list || [], (v) => bufferFromValue(v));
+    const len = totalLength === undefined ? parts.reduce((n, v) => n + v.length, 0) : Number(totalLength);
+    const out = new LxBuffer(len);
+    let off = 0;
+    for (const part of parts) {
+      if (off >= len) break;
+      const take = Math.min(part.length, len - off);
+      out.set(part.subarray(0, take), off);
+      off += take;
+    }
+    return out;
+  }
+  toString(encoding = 'utf8', start = 0, end = this.length) {
+    const slice = this.subarray(start, end);
+    const enc = String(encoding || 'utf8').toLowerCase();
+    if (enc === 'utf8' || enc === 'utf-8') return new TextDecoder().decode(slice);
+    if (enc === 'hex') return bytesToString(slice, 'hex');
+    if (enc === 'base64') return bytesToString(slice, 'base64');
+    if (enc === 'latin1' || enc === 'binary' || enc === 'ascii') {
+      let out = '';
+      for (let i = 0; i < slice.length; i++) out += String.fromCharCode(slice[i]);
+      return out;
+    }
+    return new TextDecoder().decode(slice);
+  }
+}
+function installBufferShim() {
+  if (typeof globalThis.Buffer === 'function' && typeof globalThis.Buffer.from === 'function') return;
+  globalThis.Buffer = LxBuffer;
+}
 
 /* ------------------------------ 超时工具 ------------------------------ */
 /**
@@ -233,9 +529,22 @@ function createRequest(defaultTimeout = 15000) {
           credentials: 'omit',
         });
 
-        const text = await res.text();
-        let parsed = text;
-        try { parsed = JSON.parse(text); } catch { /* keep text */ }
+        const respType = String(options.responseType || '').toLowerCase();
+        const contentType = String(res.headers.get('content-type') || '').toLowerCase();
+        const wantBinary = respType === 'arraybuffer' || respType === 'buffer' || respType === 'blob'
+          || /^(audio|video|image)\//.test(contentType);
+        let parsed;
+        if (wantBinary && respType !== 'text' && respType !== 'json') {
+          const raw = await res.arrayBuffer();
+          parsed = new Uint8Array(raw);
+          if (respType === 'blob' && typeof Blob !== 'undefined') {
+            parsed = new Blob([parsed], { type: contentType || 'application/octet-stream' });
+          }
+        } else {
+          const text = await res.text();
+          parsed = text;
+          try { parsed = JSON.parse(text); } catch { /* keep text */ }
+        }
 
         const respHeaders = {};
         res.headers.forEach((v, k) => { respHeaders[k] = v; });
@@ -245,9 +554,10 @@ function createRequest(defaultTimeout = 15000) {
           statusMessage: res.statusText,
           headers: respHeaders,
           body: parsed,
+          rawBody: wantBinary ? parsed : undefined,
           url: res.url || url,
         };
-        callback(null, resp);
+        callback(null, resp, parsed);
       } catch (err) {
         const e = err && err.name === 'AbortError' ? new Error('请求超时') : err;
         callback(e, null);
@@ -260,7 +570,12 @@ function createRequest(defaultTimeout = 15000) {
 }
 
 /* --------------------------- lx 运行时 --------------------------- */
-const EVENT_NAMES = { request: 'request', inited: 'inited', updateAlert: 'updateAlert' };
+const EVENT_NAMES = {
+  request: 'request',
+  inited: 'inited',
+  updateAlert: 'updateAlert',
+  showConfigView: 'showConfigView',
+};
 
 function createLx(runtime) {
   // 冻结 lx 及其嵌套对象：源脚本无法篡改 API 表面（如替换 request 伪造其它源的请求）
@@ -272,6 +587,10 @@ function createLx(runtime) {
     request: createRequest(),
     on(event, handler) {
       if (event === EVENT_NAMES.request) runtime.handler = handler;
+      else if (event === 'request') runtime.handler = handler;
+      else if (event === EVENT_NAMES.showConfigView || event === 'showConfigView') {
+        runtime.configHandler = handler;
+      }
     },
     send(event, data) {
       if (event === EVENT_NAMES.inited) {
@@ -279,6 +598,14 @@ function createLx(runtime) {
         if (runtime._resolveInited) runtime._resolveInited(data);
       } else if (event === EVENT_NAMES.updateAlert) {
         runtime.alert = data;
+        try { runtime.onAlert && runtime.onAlert(data); } catch { /* ignore */ }
+      } else if (event === EVENT_NAMES.showConfigView || event === 'showConfigView') {
+        runtime.configView = data;
+        if (runtime._resolveConfig) {
+          const resolve = runtime._resolveConfig;
+          runtime._resolveConfig = null;
+          resolve(data);
+        }
       }
     },
     utils: Object.freeze({
@@ -307,11 +634,15 @@ export class LXSourceRuntime {
   constructor() {
     this.lx = null;
     this.handler = null;
+    this.configHandler = null;
     this.inited = null;
     this.alert = null;
+    this.configView = null;
+    this.onAlert = null;
     this.meta = null;
     this._resolveInited = null;
     this._initedPromise = null;
+    this._resolveConfig = null;
   }
 
   /**
@@ -321,10 +652,15 @@ export class LXSourceRuntime {
    */
   async load(code, meta = {}) {
     this.handler = null;
+    this.configHandler = null;
     this.inited = null;
     this.alert = null;
+    this.configView = null;
+    this._resolveInited = null;
+    this._resolveConfig = null;
     this.meta = meta;
     this._initedPromise = new Promise((resolve) => { this._resolveInited = resolve; });
+    installBufferShim();
 
     this.lx = createLx(this);
     // 源码通过 globalThis.lx 读取宿主能力
@@ -335,8 +671,8 @@ export class LXSourceRuntime {
     );
     runner();
 
-    // 等待 inited：已同步发送则立即完成，否则最多等 3 秒
-    await Promise.race([this._initedPromise, new Promise((r) => setTimeout(r, 3000))]);
+    // 等待 inited：已同步发送则立即完成；部分源需要先异步拉取平台/用户信息再发送
+    await Promise.race([this._initedPromise, new Promise((r) => setTimeout(r, 5500))]);
 
     if (typeof this.handler !== 'function') {
       throw new Error('该脚本没有注册 request 处理器（可能不是 LX 自定义源）');
@@ -354,59 +690,157 @@ export class LXSourceRuntime {
   /** 某源支持的动作与音质 */
   getSourceInfo(key) {
     const s = this.inited && this.inited.sources && this.inited.sources[key];
-    if (!s) return { actions: ['musicUrl'], qualitys: ['128k', '320k', 'flac'] };
-    const actions = (s.actions || []).map((a) => (typeof a === 'string' ? a : a && a.action)).filter(Boolean);
-    let qualitys = s.qualitys;
-    if (!Array.isArray(qualitys)) {
-      const act = (s.actions || []).find((a) => a && a.action === 'musicUrl') || {};
-      qualitys = act.qualitys;
+    if (!s) {
+      return {
+        actions: ['musicUrl'],
+        qualitys: ['128k', '320k', 'flac', 'flac24bit'],
+        actionQualitys: {},
+        defaultQuality: '',
+      };
     }
-    return { actions: actions.length ? actions : ['musicUrl'], qualitys: Array.isArray(qualitys) && qualitys.length ? qualitys : ['128k'] };
+    const rawActions = Array.isArray(s.actions) ? s.actions : [];
+    const actions = [];
+    const actionQualitys = {};
+    for (const a of rawActions) {
+      if (typeof a === 'string') actions.push(a);
+      else if (a && typeof a === 'object' && a.action) {
+        actions.push(a.action);
+        if (Array.isArray(a.qualitys)) actionQualitys[a.action] = a.qualitys.slice();
+      }
+    }
+    if (!actions.length) actions.push('musicUrl');
+    let qualitys = s.qualitys;
+    if (!Array.isArray(qualitys) || !qualitys.length) {
+      qualitys = actionQualitys.musicUrl || actionQualitys.musicSearch || actionQualitys.search;
+    }
+    if (!Array.isArray(qualitys) || !qualitys.length) qualitys = ['128k'];
+    return {
+      actions,
+      qualitys: qualitys.filter((q) => typeof q === 'string'),
+      actionQualitys,
+      defaultQuality: typeof s.defaultQuality === 'string' ? s.defaultQuality : '',
+    };
+  }
+
+  supports(action, key) {
+    return this.getSourceInfo(key).actions.includes(action);
+  }
+
+  /** 通用动作调用：统一组装 info 并加超时 */
+  async callAction(action, { source, musicInfo, quality, keyword, page, limit, extra, timeout = 15000 } = {}) {
+    if (!this.handler) throw new Error('源尚未初始化');
+    // 保证脚本内延迟读取的 globalThis.lx.utils 指向有效的运行时
+    globalThis.lx = this.lx;
+    const info = {};
+    if (musicInfo !== undefined) info.musicInfo = musicInfo;
+    if (quality !== undefined) info.type = quality;
+    if (keyword !== undefined) info.keyword = keyword;
+    if (page !== undefined) info.page = page;
+    if (limit !== undefined) {
+      info.limit = limit;
+      info.pagesize = limit;
+    }
+    if (extra && typeof extra === 'object') {
+      for (const [k, v] of Object.entries(extra)) {
+        if (info[k] === undefined && v !== undefined) info[k] = v;
+      }
+    }
+    const result = await withTimeout(
+      Promise.resolve(this.handler({ source, action, info })),
+      timeout,
+      action === 'musicUrl' ? '源解析' : action === 'lyric' ? '歌词获取' : '源请求'
+    );
+    return result;
   }
 
   /** 调用 musicUrl（带整体超时，防止源内部挂起导致界面卡死）
    * @param {{source:string, quality?:string, musicInfo:object, timeout?:number}} opts timeout 可选，毫秒 */
   async getMusicUrl({ source, quality = '128k', musicInfo, timeout = MUSIC_URL_TIMEOUT }) {
-    if (!this.handler) throw new Error('源尚未初始化');
-    // 保证脚本内延迟读取的 globalThis.lx.utils 指向有效的运行时
-    globalThis.lx = this.lx;
-    const result = await withTimeout(
-      Promise.resolve(this.handler({
-        source,
-        action: 'musicUrl',
-        info: { type: quality, musicInfo },
-      })),
-      timeout,
-      '源解析'
-    );
-    if (typeof result !== 'string' || !/^https?:\/\//i.test(result)) {
-      throw new Error('源返回的播放地址无效');
-    }
-    return result;
+    const result = await this.callAction('musicUrl', { source, musicInfo, quality, timeout });
+    let url = result;
+    if (url && typeof url === 'object' && typeof url.url === 'string') url = url.url;
+    if (typeof url !== 'string' || !url.trim()) throw new Error('源返回的播放地址无效');
+    url = url.trim();
+    if (url.startsWith('//')) url = 'https:' + url;
+    if (!/^https?:\/\//i.test(url)) throw new Error('源返回的播放地址无效');
+    return url;
   }
 
   /** 调用 lyric（若源支持），带整体超时 */
   async getLyric({ source, musicInfo }) {
-    if (!this.handler) throw new Error('源尚未初始化');
     const info = this.getSourceInfo(source);
     if (!info.actions.includes('lyric')) throw new Error('该源不支持歌词');
-    globalThis.lx = this.lx;
-    const result = await withTimeout(
-      Promise.resolve(this.handler({
-        source,
-        action: 'lyric',
-        info: { musicInfo },
-      })),
-      LYRIC_TIMEOUT,
-      '歌词获取'
-    );
+    const result = await this.callAction('lyric', { source, musicInfo, timeout: LYRIC_TIMEOUT });
     if (typeof result === 'string') return { lrc: result, trans: '' };
     if (result && typeof result === 'object') {
       const lrc = result.lyric || result.lrc || result.tlyric || '';
-      if (lrc) return { lrc, trans: result.trans || result.tlyric || '' };
+      if (lrc) {
+        return {
+          lrc,
+          trans: result.trans || result.tlyric || result.translation || '',
+        };
+      }
     }
     throw new Error('源未返回歌词');
   }
+
+  /** 调用源搜索（search / musicSearch 动作），返回原始结果供上层归一化 */
+  async search({ source, keyword, page = 1, limit = 20, timeout = 15000 }) {
+    const info = this.getSourceInfo(source);
+    const action = info.actions.includes('search')
+      ? 'search'
+      : info.actions.includes('musicSearch') ? 'musicSearch' : '';
+    if (!action) throw new Error('该源不支持搜索');
+    return this.callAction(action, {
+      source,
+      keyword,
+      page,
+      limit,
+      timeout,
+      extra: { type: 'music', filter: 'name' },
+    });
+  }
+
+  /** 调用 pic 动作获取封面地址（仅接受 http(s) 地址） */
+  async getPic({ source, musicInfo, timeout = 12000 }) {
+    const info = this.getSourceInfo(source);
+    if (!info.actions.includes('pic')) throw new Error('该源不支持封面');
+    const result = await this.callAction('pic', { source, musicInfo, timeout });
+    let url = '';
+    if (typeof result === 'string') url = result.trim();
+    else if (result && typeof result === 'object') {
+      const v = result.url || result.pic || result.cover || result.img || '';
+      if (typeof v === 'string') url = v.trim();
+    }
+    if (url.startsWith('//')) url = 'https:' + url;
+    if (!/^https?:\/\//i.test(url)) throw new Error('源未返回封面地址');
+    return url;
+  }
+
+  /** 请求源的配置视图（showConfigView 事件；源若未提供则抛错） */
+  async requestConfigView(timeout = 5000) {
+    if (typeof this.configHandler !== 'function') throw new Error('该源没有提供配置界面');
+    globalThis.lx = this.lx;
+    this.configView = null;
+    let timer;
+    const viewPromise = new Promise((resolve, reject) => {
+      this._resolveConfig = resolve;
+      timer = setTimeout(() => {
+        if (this._resolveConfig === resolve) this._resolveConfig = null;
+        reject(new Error('读取源配置超时'));
+      }, timeout);
+    });
+    try {
+      await Promise.resolve(this.configHandler({}));
+      const view = await viewPromise;
+      if (!view || typeof view !== 'object') throw new Error('源返回的配置视图无效');
+      return view;
+    } finally {
+      clearTimeout(timer);
+      this._resolveConfig = null;
+    }
+  }
+
 }
 
 /* --------------------------- 导入源存储 --------------------------- */
