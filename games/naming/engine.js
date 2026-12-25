@@ -895,6 +895,8 @@
       var a = baseChar(entry.a);
       var b = baseChar(entry.b);
       if (!fitsChar(a) || !fitsChar(b)) continue;
+      if (nopts.lockFirst && a.c !== nopts.lockFirst) continue;
+      if (nopts.lockSecond && b.c !== nopts.lockSecond) continue;
       if (wantPositionStructures[0] && a.st !== wantPositionStructures[0]) continue;
       if (wantPositionStructures[1] && b.st !== wantPositionStructures[1]) continue;
       total += 1;
@@ -1400,6 +1402,8 @@
       var a = baseChar(entry.a);
       var b = baseChar(entry.b);
       if (!fitsChar(a) || !fitsChar(b)) continue;
+      if (nopts.lockFirst && a.c !== nopts.lockFirst) continue;
+      if (nopts.lockSecond && b.c !== nopts.lockSecond) continue;
       if (wantPositionStructures[0] && a.st !== wantPositionStructures[0]) continue;
       if (wantPositionStructures[1] && b.st !== wantPositionStructures[1]) continue;
       total += 1;

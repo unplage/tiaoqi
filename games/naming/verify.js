@@ -788,6 +788,12 @@ check(mainIdiomResult.candidates.every((item) => item.pattern !== 5), '默认取
 check(mainIdiomResult.candidates.every((item) => item.idiom && item.idiom.word && item.idiom.explanation), '成语候选应带原成语与释义');
 check(mainIdiomResult.candidates.every((item) => item.chars.every((char) => charPoolSet.has(char.c))), '主包成语候选应只使用 500 字库字符');
 check(mainIdiomResult.candidates.some((item) => item.pair && item.pair.pairs[0] && item.pair.pairs[0].idiom), '成语候选的搭配详情应带出处线索');
+const idiomLockFirstChar = mainIdiomResult.candidates[0].chars[0].c;
+const idiomLockFirst = E.idiomCandidates({ surname: '李', count: 8, lockFirst: idiomLockFirstChar });
+check(idiomLockFirst.candidates.length > 0 && idiomLockFirst.candidates.every((item) => item.chars[0].c === idiomLockFirstChar), '成语候选应服从第一字锁字');
+const idiomLockSecondChar = mainIdiomResult.candidates[0].chars[1].c;
+const idiomLockSecond = E.idiomCandidates({ surname: '李', count: 8, lockSecond: idiomLockSecondChar });
+check(idiomLockSecond.candidates.length > 0 && idiomLockSecond.candidates.every((item) => item.chars[1].c === idiomLockSecondChar), '成语候选应服从第二字锁字');
 
 vm.runInContext(idiomSource, sandbox, { filename: 'idiom-data.js' });
 const fullIdiomData = sandbox.NAMING_IDIOM_DATA;
@@ -874,6 +880,12 @@ check(mainPoetry.loaded === true && mainPoetry.total === 1856, '主包诗文候�
 check(mainPoetry.candidates.length === 12 && mainPoetry.limit === 12, '主包诗文候选应遵守数量限制');
 check(mainPoetry.candidates.every((item) => item.poem && item.poem.pair === item.given && item.poems.length >= 1), '主包诗文候选应附带首个出处与出处数组');
 check(mainPoetry.candidates.every((item) => item.chars.every((char) => !char.supplement)), '主包诗文候选应只含 500 字库内用字');
+const poetryLockFirstChar = mainPoetry.candidates[0].chars[0].c;
+const poetryLockFirst = E.poetryCandidates({ surname: '李', count: 12, lockFirst: poetryLockFirstChar });
+check(poetryLockFirst.candidates.length > 0 && poetryLockFirst.candidates.every((item) => item.chars[0].c === poetryLockFirstChar), '诗文候选应服从第一字锁字');
+const poetryLockSecondChar = mainPoetry.candidates[0].chars[1].c;
+const poetryLockSecond = E.poetryCandidates({ surname: '李', count: 12, lockSecond: poetryLockSecondChar });
+check(poetryLockSecond.candidates.length > 0 && poetryLockSecond.candidates.every((item) => item.chars[1].c === poetryLockSecondChar), '诗文候选应服从第二字锁字');
 const mainQingyang = E.findPoetryForPair('清扬');
 check(mainQingyang && mainQingyang.bookId === 'shijing' && mainQingyang.book === '诗经' && mainQingyang.title && mainQingyang.author === '佚名', '主包应支持按搭配查诗文出处');
 check(mainQingyang.poems.length >= 1 && mainQingyang.poems.length <= 3 && mainQingyang.before + mainQingyang.pair + mainQingyang.after === mainQingyang.line, '诗文出处应带上下文且每搭配最多三处');
@@ -992,7 +1004,7 @@ check(manifest.background_color === '#f4efe2', 'manifest 背景色应为宣纸�
 check(rootHtml.includes("openGame('naming')"), '根页面缺少命名应用入口');
 check(rootHtml.includes('宝宝起名'), '根页面缺少命名应用文案');
 check(rootSw.includes('v133'), '根 Service Worker 版本应升级到 v133');
-check(localSw.includes("const CACHE = 'naming-v29'"), '缺少独立命名应用缓存版本');
+check(localSw.includes("const CACHE = 'naming-v30'"), '缺少独立命名应用缓存版本');
 check(html.includes('id="tab-idiom"') && html.includes('id="panel-idiom"') && html.includes('id="idiomPatterns"'), 'index.html 缺少成语起名界面');
 check(html.includes('id="idiomAllowSupplement"') && html.includes('id="idiomResults"'), '成语界面缺少补充字开关或结果容器');
 check(html.includes('id="idiomSort"') && html.includes('value="sound"') && html.includes('value="meaning"') && html.includes('value="pattern"') && html.includes('value="random"'), '成语界面缺少排序选项');

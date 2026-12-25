@@ -73,6 +73,7 @@
       query: '',
       loading: false,
       result: null,
+      lockSig: '',
       error: '',
       dataPromise: null,
       patternsRendered: false,
@@ -92,6 +93,7 @@
       query: '',
       loading: false,
       result: null,
+      lockSig: '',
       error: '',
       dataPromise: null,
       worker: undefined,
@@ -1057,6 +1059,11 @@
     return ['lockFirst', 'lockSecond', 'lockThird'][pos] || '';
   }
 
+  function locksSignature() {
+    var p = state.prefs || defaultPrefs();
+    return [p.lockFirst || '', p.lockSecond || '', p.lockThird || ''].join('|');
+  }
+
   function renderLockBar() {
     if (!els.lockBar) return;
     var p = state.prefs || defaultPrefs();
@@ -1530,7 +1537,9 @@
       query: query,
       sort: sort,
       seed: state.idiom.seed,
-      count: state.idiom.limit
+      count: state.idiom.limit,
+      lockFirst: state.prefs.lockFirst || '',
+      lockSecond: state.prefs.lockSecond || ''
     }, customOptions());
     if (minStrokes > 1 || maxStrokes < 30) {
       options.minStrokes = minStrokes;
@@ -1677,6 +1686,7 @@
     var options = collectIdiomOptions();
     state.idiom.query = options.query;
     state.idiom.allowSupplement = options.allowSupplement;
+    state.idiom.lockSig = locksSignature();
     if (!expanding) state.idiom.result = null;
     var token = (state.idiom.seq || 0) + 1;
     state.idiom.seq = token;
@@ -1722,7 +1732,7 @@
     if (els.idiomStructureFirst) els.idiomStructureFirst.value = box.positionStructures[0] || '';
     if (els.idiomStructureSecond) els.idiomStructureSecond.value = box.positionStructures[1] || '';
     syncIdiomStrokeControls();
-    if (!box.result && !box.loading) {
+    if (!box.loading && (!box.result || box.lockSig !== locksSignature())) {
       runIdiomSearch();
     } else {
       renderIdiomMeta();
@@ -1850,7 +1860,9 @@
       query: query,
       sort: sort,
       seed: state.poetry.seed,
-      count: state.poetry.limit
+      count: state.poetry.limit,
+      lockFirst: state.prefs.lockFirst || '',
+      lockSecond: state.prefs.lockSecond || ''
     }, customOptions());
     if (book) options.book = book;
     if (minStrokes > 1 || maxStrokes < 30) {
@@ -2007,6 +2019,7 @@
     var options = collectPoetryOptions();
     state.poetry.query = options.query;
     state.poetry.allowSupplement = options.allowSupplement;
+    state.poetry.lockSig = locksSignature();
     if (!expanding) state.poetry.result = null;
     var token = (state.poetry.seq || 0) + 1;
     state.poetry.seq = token;
@@ -2056,7 +2069,7 @@
     if (els.poetryStructureFirst) els.poetryStructureFirst.value = box.positionStructures[0] || '';
     if (els.poetryStructureSecond) els.poetryStructureSecond.value = box.positionStructures[1] || '';
     syncPoetryStrokeControls();
-    if (!box.result && !box.loading) {
+    if (!box.loading && (!box.result || box.lockSig !== locksSignature())) {
       runPoetrySearch();
     } else {
       renderPoetryMeta();
@@ -2460,6 +2473,8 @@
       renderLockBar();
       persist();
       runGenerate(false);
+      if (context === 'idiom') runIdiomSearch(false);
+      else if (context === 'poetry') runPoetrySearch(false);
     } else if (action === 'swap') {
       openSwapModal(result);
     } else if (action === 'sameStyle') {
