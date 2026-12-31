@@ -533,27 +533,50 @@ function createRequest(defaultTimeout = 15000) {
         const contentType = String(res.headers.get('content-type') || '').toLowerCase();
         const wantBinary = respType === 'arraybuffer' || respType === 'buffer' || respType === 'blob'
           || /^(audio|video|image)\//.test(contentType);
+        const respHeaders = {};
+        res.headers.forEach((v, k) => { respHeaders[k] = v; });
+        // 206 分段响应若未暴露 Content-Range，Content-Length 只是分段长度而非文件总长，避免误导校验
+        if (res.status === 206 && !hasHeader(respHeaders, 'content-range')) {
+          for (const key of Object.keys(respHeaders)) {
+            if (key.toLowerCase() === 'content-length') delete respHeaders[key];
+          }
+        }
         let parsed;
-        if (wantBinary && respType !== 'text' && respType !== 'json') {
-          const raw = await res.arrayBuffer();
-          parsed = new Uint8Array(raw);
+        let raw = '';
+        let bytes = 0;
+        if (method === 'HEAD') {
+          // HEAD 没有响应体，保持空内容类型兼容但不读取流
+          if (wantBinary && respType !== 'text' && respType !== 'json') {
+            parsed = new Uint8Array(0);
+            if (respType === 'blob' && typeof Blob !== 'undefined') {
+              parsed = new Blob([], { type: contentType || 'application/octet-stream' });
+            }
+          } else {
+            parsed = '';
+          }
+        } else if (wantBinary && respType !== 'text' && respType !== 'json') {
+          const buffer = await res.arrayBuffer();
+          bytes = buffer.byteLength;
+          parsed = new Uint8Array(buffer);
           if (respType === 'blob' && typeof Blob !== 'undefined') {
             parsed = new Blob([parsed], { type: contentType || 'application/octet-stream' });
           }
         } else {
           const text = await res.text();
+          raw = text;
+          bytes = new TextEncoder().encode(text).length;
           parsed = text;
           try { parsed = JSON.parse(text); } catch { /* keep text */ }
         }
 
-        const respHeaders = {};
-        res.headers.forEach((v, k) => { respHeaders[k] = v; });
         const resp = {
           statusCode: res.status,
           status: res.status,
           statusMessage: res.statusText,
           headers: respHeaders,
           body: parsed,
+          raw: wantBinary ? '' : raw,
+          bytes,
           rawBody: wantBinary ? parsed : undefined,
           url: res.url || url,
         };

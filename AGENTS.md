@@ -36,7 +36,9 @@ and is launched by normal relative navigation.
 - PWA manifests are intentionally game-local; root manifest remains `/tiaoqi/`.
 - Static assets cached by SW; changing game pages/assets requires bumping the
   relevant cache version in that game's `sw.js` (and root `sw.js` when root
-  assets change).
+  assets change). Whenever any game/sub-project `sw.js` cache version is
+  bumped, the root `sw.js` cache version MUST also be bumped at the same time
+  (root SW precaches game assets with cache-first strategy).
 - Keep UI text and comments in Chinese.
 
 ## Testing

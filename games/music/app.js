@@ -3620,7 +3620,8 @@ function renderSourceList() {
     const badges = plats.length
       ? plats.map((k) => '<span class="plat-badge" style="--tint:' + platform(k).color + '">' + esc(platform(k).name) + '</span>').join('')
       : '<span class="plat-badge muted">未知平台</span>';
-    const metaLine = [rec.meta?.author ? '作者 ' + rec.meta.author : '', rec.meta?.version ? 'v' + rec.meta.version : ''].filter(Boolean).join(' · ');
+    const version = rec.meta?.version ? (/^v/i.test(rec.meta.version) ? rec.meta.version : 'v' + rec.meta.version) : '';
+    const metaLine = [rec.meta?.author ? '作者 ' + rec.meta.author : '', version].filter(Boolean).join(' · ');
     return '<div class="source-item' + (rec.enabled ? '' : ' disabled') + '" data-id="' + esc(rec.id) + '">' +
       '<div class="s-main">' +
         '<div class="s-title-row"><span class="s-order">#' + (index + 1) + '</span><span class="s-name">' + esc(rec.name) + '</span>' + status +
