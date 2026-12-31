@@ -109,6 +109,26 @@ async function fetchJson(url, ms = 20000, attempts = 2) {
   throw last;
 }
 
+/* vkeys 在业务异常时仍返回 HTTP 200 + code!=200，需要识别并重试 */
+async function fetchVkeysJson(url, ms = 20000, attempts = 2) {
+  let last;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      const res = await fetch(url, { signal: timeoutSignal(ms), credentials: 'omit' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data = await res.json();
+      if (data && data.code !== undefined && Number(data.code) !== 200) {
+        throw new Error(data.message || ('接口异常 ' + data.code));
+      }
+      return data;
+    } catch (err) {
+      last = err;
+      if (i < attempts - 1) await delay(350 * (i + 1));
+    }
+  }
+  throw last;
+}
+
 export function normalizeCover(url) {
   if (typeof url !== 'string' || !url) return '';
   let u = url.trim();
@@ -224,17 +244,49 @@ function mapTxSong(x) {
   };
 }
 
-/** QQ 分页（page 从 1 开始，每页最多 60，实测 page 参数有效） */
-export async function searchTxPage(query, page = 1) {
-  const data = await fetchJson(
-    'https://api.vkeys.cn/v2/music/tencent?word=' + encodeURIComponent(query) +
-    '&num=' + VKEYS_TX_NUM + '&page=' + Math.max(1, page)
-  );
-  const rows = data?.data || [];
+function mapTxSmartboxSong(x) {
+  const mid = String(x.mid || '');
+  const id = mid || String(x.id || x.docid || '');
   return {
-    items: rows.map(mapTxSong).filter((x) => x.id && x.name),
-    hasMore: rows.length >= TX_PAGE_SIZE,
+    key: 'tx:' + id,
+    source: 'tx',
+    id,
+    songmid: id,
+    mid,
+    name: x.name || x.song || '',
+    singer: x.singer || '',
+    album: '',
+    cover: '',
+    duration: 0,
+    raw: x,
   };
+}
+
+async function searchTxSmartbox(query) {
+  const url = 'https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?format=json&key=' + encodeURIComponent(query);
+  const data = await jsonpRetry(url, 2, 'jsonpCallback');
+  const rows = data?.data?.song?.itemlist || [];
+  return rows.map(mapTxSmartboxSong).filter((x) => x.id && x.name);
+}
+
+/** QQ 分页（page 从 1 开始，每页最多 60；主接口异常时首页回退到 QQ 官方联想搜索） */
+export async function searchTxPage(query, page = 1) {
+  try {
+    const data = await fetchVkeysJson(
+      'https://api.vkeys.cn/v2/music/tencent?word=' + encodeURIComponent(query) +
+      '&num=' + VKEYS_TX_NUM + '&page=' + Math.max(1, page)
+    );
+    const rows = data?.data || [];
+    const items = rows.map(mapTxSong).filter((x) => x.id && x.name);
+    if (items.length || page > 1) {
+      return { items, hasMore: rows.length >= TX_PAGE_SIZE };
+    }
+    throw new Error('QQ 搜索接口无结果');
+  } catch (err) {
+    if (page > 1) return { items: [], hasMore: false };
+    const items = await searchTxSmartbox(query);
+    return { items, hasMore: false, total: items.length, fallback: true };
+  }
 }
 
 async function searchTx(query) {
@@ -259,7 +311,7 @@ function mapWySong(x) {
 
 /** 网易分页（page 从 1 开始；上游每页实际约 20 条） */
 export async function searchWyPage(query, page = 1) {
-  const data = await fetchJson(
+  const data = await fetchVkeysJson(
     'https://api.vkeys.cn/v2/music/netease?word=' + encodeURIComponent(query) +
     '&num=' + VKEYS_WY_NUM + '&page=' + Math.max(1, page)
   );
