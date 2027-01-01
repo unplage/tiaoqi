@@ -64,11 +64,11 @@ export function jsonp(url, cbParam = 'callback', timeout = 15000) {
   });
 }
 
-async function jsonpRetry(url, attempts = 2, cbParam = 'callback') {
+async function jsonpRetry(url, attempts = 2, cbParam = 'callback', timeout = 15000) {
   let last;
   for (let i = 0; i < attempts; i++) {
     try {
-      return await jsonp(url, cbParam);
+      return await jsonp(url, cbParam, timeout);
     } catch (err) {
       last = err;
       if (i < attempts - 1) await delay(350 * (i + 1));
@@ -94,7 +94,7 @@ function timeoutSignal(ms) {
   }
 }
 
-async function fetchJson(url, ms = 20000, attempts = 2) {
+async function fetchJson(url, ms = 8000, attempts = 1) {
   let last;
   for (let i = 0; i < attempts; i++) {
     try {
@@ -110,7 +110,7 @@ async function fetchJson(url, ms = 20000, attempts = 2) {
 }
 
 /* vkeys 在业务异常时仍返回 HTTP 200 + code!=200，需要识别并重试 */
-async function fetchVkeysJson(url, ms = 20000, attempts = 2) {
+async function fetchVkeysJson(url, ms = 8000, attempts = 1) {
   let last;
   for (let i = 0; i < attempts; i++) {
     try {
@@ -191,7 +191,7 @@ async function searchKgPage(query, page = 1, pageSize = KG_PAGE_SIZE) {
     'https://mobiles.kugou.com/api/v3/search/song?format=jsonp&keyword=' +
     encodeURIComponent(query) +
     '&page=' + page + '&pagesize=' + pageSize + '&showtype=1';
-  const data = await jsonpRetry(url);
+  const data = await jsonpRetry(url, 1, 'callback', 8000);
   const info = data?.data?.info || [];
   const total = Number(data?.data?.total) || 0;
   return { items: info.map(mapKgSong).filter((x) => x.id && x.name), total };
@@ -262,31 +262,119 @@ function mapTxSmartboxSong(x) {
   };
 }
 
+export function mapTxMusicuSong(x) {
+  const mid = String(x.mid || x.songmid || '');
+  const id = mid || String(x.id || '');
+  const singer = Array.isArray(x.singer)
+    ? x.singer.map((a) => (typeof a === 'string' ? a : (a?.name || ''))).filter(Boolean).join('/')
+    : (typeof x.singer === 'string' ? x.singer : (x.singername || ''));
+  const albumObj = x.album && typeof x.album === 'object' ? x.album : {};
+  const album = albumObj.name || x.albumname || (typeof x.album === 'string' ? x.album : '');
+  const albumMid = albumObj.mid || '';
+  return {
+    key: 'tx:' + id,
+    source: 'tx',
+    id,
+    songmid: id,
+    mid,
+    name: x.name || x.title || x.songname || '',
+    singer,
+    album,
+    cover: albumMid ? 'https://y.gtimg.cn/music/photo_new/T002R300x300M000' + albumMid + '.jpg' : '',
+    duration: Number(x.interval) || Number(x.duration) || 0,
+    raw: x,
+  };
+}
+
+function makeTxSearchId() {
+  let s = '';
+  for (let i = 0; i < 32; i++) s += '0123456789ABCDEF'[Math.floor(Math.random() * 16)];
+  return s + String(Date.now() % 100000).padStart(5, '0');
+}
+
+async function searchTxMusicuPage(query, page = 1) {
+  const payload = {
+    comm: { ct: '19', cv: '1859', uin: '0' },
+    req_1: {
+      module: 'music.search.SearchCgiService',
+      method: 'DoSearchForQQMusicDesktop',
+      param: {
+        grp: 1,
+        num_per_page: 20,
+        page_num: Math.max(1, page),
+        query,
+        remoteplace: 'txt.yqq.song',
+        searchid: makeTxSearchId(),
+        search_type: 0,
+      },
+    },
+  };
+  const url = 'https://u.y.qq.com/cgi-bin/musicu.fcg?format=jsonp&data=' +
+    encodeURIComponent(JSON.stringify(payload)).replace(/%20/g, '+');
+  const data = await jsonp(url, 'callback', 5000);
+  const req = data?.req_1 || data?.['music.search.SearchCgiService'];
+  if (!req || Number(req.code) !== 0) {
+    throw new Error('QQ 搜索接口返回 ' + (req?.code ?? '无响应'));
+  }
+  const song = req?.data?.body?.song || {};
+  const list = Array.isArray(song.list) ? song.list : [];
+  const items = list.map(mapTxMusicuSong).filter((x) => x.id && x.name);
+  if (!items.length && page === 1) throw new Error('QQ 搜索无可用结果');
+  const total = Number(song.totalnum ?? req?.data?.meta?.sum) || 0;
+  return {
+    items,
+    hasMore: items.length >= 20 && (!total || page * 20 < total),
+    total: total || items.length,
+    backend: 'musicu',
+  };
+}
+
 async function searchTxSmartbox(query) {
   const url = 'https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?format=json&key=' + encodeURIComponent(query);
-  const data = await jsonpRetry(url, 2, 'jsonpCallback');
+  const data = await jsonpRetry(url, 1, 'jsonpCallback', 4000);
   const rows = data?.data?.song?.itemlist || [];
   return rows.map(mapTxSmartboxSong).filter((x) => x.id && x.name);
 }
 
-/** QQ 分页（page 从 1 开始，每页最多 60；主接口异常时首页回退到 QQ 官方联想搜索） */
-export async function searchTxPage(query, page = 1) {
+/** QQ 分页（page 从 1 开始，每页最多 60；主接口失败依次回退音乐搜索接口、官方联想搜索） */
+export async function searchTxPage(query, page = 1, opts = {}) {
+  const pg = Math.max(1, page);
+  const preferred = opts?.backend || '';
+  if (pg > 1 && preferred === 'musicu') {
+    try { return await searchTxMusicuPage(query, pg); }
+    catch { return { items: [], hasMore: false, backend: 'musicu' }; }
+  }
+  if (pg > 1 && preferred === 'smartbox') {
+    return { items: [], hasMore: false, backend: 'smartbox' };
+  }
   try {
     const data = await fetchVkeysJson(
       'https://api.vkeys.cn/v2/music/tencent?word=' + encodeURIComponent(query) +
-      '&num=' + VKEYS_TX_NUM + '&page=' + Math.max(1, page)
+      '&num=' + VKEYS_TX_NUM + '&page=' + pg,
+      6000, 1
     );
     const rows = data?.data || [];
     const items = rows.map(mapTxSong).filter((x) => x.id && x.name);
-    if (items.length || page > 1) {
-      return { items, hasMore: rows.length >= TX_PAGE_SIZE };
+    if (items.length || pg > 1) {
+      return { items, hasMore: rows.length >= TX_PAGE_SIZE, backend: 'vkeys' };
     }
     throw new Error('QQ 搜索接口无结果');
   } catch (err) {
-    if (page > 1) return { items: [], hasMore: false };
-    const items = await searchTxSmartbox(query);
-    return { items, hasMore: false, total: items.length, fallback: true };
+    if (pg > 1) {
+      try { return await searchTxMusicuPage(query, pg); }
+      catch { return { items: [], hasMore: false, backend: 'vkeys' }; }
+    }
   }
+  if (pg > 1) return { items: [], hasMore: false, backend: 'musicu' };
+  // 两个降级接口并发：优先使用结果更多的音乐搜索接口，失败时立即取联想结果
+  let smartErr = null;
+  const smartboxPromise = searchTxSmartbox(query).catch((e) => { smartErr = e; return []; });
+  try {
+    return await searchTxMusicuPage(query, pg);
+  } catch (err) { /* 继续等待联想搜索降级 */ }
+  const items = await smartboxPromise;
+  if (!items.length && smartErr) throw smartErr;
+  return { items, hasMore: false, total: items.length, fallback: true, backend: 'smartbox' };
 }
 
 async function searchTx(query) {
@@ -313,7 +401,8 @@ function mapWySong(x) {
 export async function searchWyPage(query, page = 1) {
   const data = await fetchVkeysJson(
     'https://api.vkeys.cn/v2/music/netease?word=' + encodeURIComponent(query) +
-    '&num=' + VKEYS_WY_NUM + '&page=' + Math.max(1, page)
+    '&num=' + VKEYS_WY_NUM + '&page=' + Math.max(1, page),
+    8000, 1
   );
   const rows = data?.data || [];
   return {
@@ -332,11 +421,11 @@ export async function fetchMiguByKeyword(keyword, quality = '128k', page = 1) {
   const br = MG_BR[quality] || 'PQ';
   const url = 'https://oiapi.net/api/MiGu_Music?msg=' + encodeURIComponent(keyword) +
     '&br=' + br + '&n=1' + (page > 1 ? '&page=' + page : '');
-  let data = await fetchJson(url);
+  let data = await fetchJson(url, 6000, 1);
   // code=-2 为高频限流（实测）：退避 2.5s 后重试一次
   if (data?.code === -2 || data?.code === '-2') {
     await delay(2500);
-    data = await fetchJson(url);
+    data = await fetchJson(url, 6000, 1);
   }
   if (data?.code !== 1) throw new Error(data?.message || '咪咕接口异常');
   // code===1 但无数据 = 没有这首歌，不是接口失败
@@ -477,7 +566,7 @@ async function searchKgPlaylistPage(query, page = 1, pageSize = PLAYLIST_PAGE_SI
     'https://mobiles.kugou.com/api/v3/search/special?format=jsonp&keyword=' +
     encodeURIComponent(query) +
     '&page=' + page + '&pagesize=' + pageSize;
-  const data = await jsonpRetry(url);
+  const data = await jsonpRetry(url, 1, 'callback', 8000);
   const info = data?.data?.info || [];
   const total = Number(data?.data?.total) || 0;
   const items = info.map((x) => ({
@@ -611,56 +700,96 @@ export async function aggregateSearch(query, keys = ENABLED_KEYS, opts = {}) {
   const totals = {};
   const pageInfo = {};
 
-  await Promise.all(keys.map(async (key) => {
-    try {
-      if (key === 'kg') {
-        const r = await searchKgMore(query, 1, kgPages);
-        items.push(...r.items);
-        totals.kg = r.total;
-        // 只把「从第 1 页起连续成功的页数」记为已加载：
-        // 失败页之后下次从断点续拉，避免失败页结果被永久跳过
-        const failedPages = new Set((r.errors || []).map((e) => e.page));
-        let ok = 0;
-        for (let p = 1; p <= kgPages; p++) {
-          if (failedPages.has(p)) break;
-          ok++;
-        }
-        pageInfo.kgPages = ok;
-        if (r.errors?.length) r.errors.forEach((e) => errors.push({ source: 'kg', message: e.message }));
-        return;
-      }
-      if (key === 'tx' || key === 'wy') {
-        const r = await (key === 'tx' ? searchTxPage : searchWyPage)(query, 1);
-        items.push(...r.items);
-        totals[key] = r.items.length;
-        if (key === 'tx') { pageInfo.txPage = 1; pageInfo.txHasMore = r.hasMore; }
-        else { pageInfo.wyPage = 1; pageInfo.wyHasMore = r.hasMore; }
-        return;
-      }
-      if (key === 'audius') {
-        const r = await searchAudiusPage(query, 0);
-        items.push(...r.items);
-        totals.audius = r.items.length;
-        pageInfo.audiusOffset = r.items.length;
-        pageInfo.audiusHasMore = r.hasMore;
-        return;
-      }
-      if (key === 'mg') {
-        const rows = await searchMg(query);
-        items.push(...rows);
-        totals.mg = rows.length;
-        pageInfo.mgPage = 1;
-        pageInfo.mgHasMore = rows.length > 0;
-        return;
-      }
-      const fn = SEARCHERS[key];
-      if (!fn) return;
-      const rows = await fn(query);
-      items.push(...rows);
-      totals[key] = rows.length;
-    } catch (err) {
-      errors.push({ source: key, message: err?.message || String(err) });
+  const report = (key, result, error) => {
+    if (result) {
+      if (result.total !== undefined) totals[key] = result.total;
+      if (result.info) Object.assign(pageInfo, result.info);
+      if (result.items?.length) items.push(...result.items);
+      if (result.errors?.length) result.errors.forEach((e) => errors.push(e));
     }
+    if (error) errors.push(error);
+    if (typeof opts.onSource === 'function') {
+      try {
+        opts.onSource({
+          key,
+          items: result?.items || [],
+          total: result?.total ?? 0,
+          info: result?.info || null,
+          error,
+          errors: result?.errors || [],
+        });
+      } catch { /* 展示回调异常不影响其他来源 */ }
+    }
+  };
+
+  const runners = {
+    kg: async () => {
+      const r = await searchKgMore(query, 1, kgPages);
+      // 只把「从第 1 页起连续成功的页数」记为已加载：
+      // 失败页之后下次从断点续拉，避免失败页结果被永久跳过
+      const failedPages = new Set((r.errors || []).map((e) => e.page));
+      let ok = 0;
+      for (let p = 1; p <= kgPages; p++) {
+        if (failedPages.has(p)) break;
+        ok++;
+      }
+      return {
+        items: r.items,
+        total: r.total,
+        info: { kgPages: ok },
+        errors: (r.errors || []).map((e) => ({ source: 'kg', message: e.message })),
+      };
+    },
+    tx: async () => {
+      const r = await searchTxPage(query, 1);
+      return {
+        items: r.items,
+        total: r.items.length,
+        info: { txPage: 1, txHasMore: r.hasMore, txBackend: r.backend || 'vkeys', txFallback: !!r.fallback },
+      };
+    },
+    wy: async () => {
+      const r = await searchWyPage(query, 1);
+      return {
+        items: r.items,
+        total: r.items.length,
+        info: { wyPage: 1, wyHasMore: r.hasMore },
+      };
+    },
+    audius: async () => {
+      const r = await searchAudiusPage(query, 0);
+      return {
+        items: r.items,
+        total: r.items.length,
+        info: { audiusOffset: r.items.length, audiusHasMore: r.hasMore },
+      };
+    },
+    mg: async () => {
+      const rows = await searchMg(query);
+      return {
+        items: rows,
+        total: rows.length,
+        info: { mgPage: 1, mgHasMore: rows.length > 0 },
+      };
+    },
+  };
+
+  await Promise.all(keys.map(async (key) => {
+    let result = null;
+    let error = null;
+    try {
+      const runner = runners[key] || (SEARCHERS[key]
+        ? async () => {
+          const rows = await SEARCHERS[key](query);
+          return { items: rows, total: rows.length };
+        }
+        : null);
+      if (!runner) return;
+      result = await runner();
+    } catch (err) {
+      error = { source: key, message: err?.message || String(err) };
+    }
+    report(key, result, error);
   }));
 
   const seen = new Set();

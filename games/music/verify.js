@@ -22,6 +22,7 @@ import {
   LX_CLIENT_VERSION, parseVersion, compareVersions, parseSourceManifest, inspectSourceManifest,
 } from './source-manifest.js';
 import { parseLrc } from './lyrics.js';
+import { mapTxMusicuSong } from './search.js';
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const read = (f) => fs.readFileSync(path.join(dir, f), 'utf8');
@@ -33,6 +34,17 @@ assert.equal(coreTitle('晴天 (Live)'), '晴天');
 assert.equal(parseDuration('4:29'), 269);
 assert.equal(parseDuration(270), 270);
 assert.equal(parseDuration('bad'), -1);
+const txMusicu = mapTxMusicuSong({
+  mid: 'txmid', title: '晴天', singer: [{ name: '周杰伦' }],
+  album: { name: '叶惠美', mid: 'albm' }, interval: 269,
+});
+assert.equal(txMusicu.key, 'tx:txmid');
+assert.equal(txMusicu.name, '晴天');
+assert.equal(txMusicu.singer, '周杰伦');
+assert.equal(txMusicu.album, '叶惠美');
+assert.equal(txMusicu.duration, 269);
+assert.ok(txMusicu.cover.includes('albm'));
+
 
 assert.deepEqual(artistTokens('周杰伦 / 费玉清'), ['周杰伦', '费玉清']);
 assert.equal(artistMatch('周杰伦 / 费玉清', '费玉清'), true);
@@ -268,6 +280,17 @@ assert.ok(app.includes('parsePlaylistJson(trimmed)'));
 assert.ok(app.includes("addEventListener('beforeunload'"));
 assert.ok(app.includes('stopPlaylistSync'));
 assert.ok(app.includes('updateLyricWords'));
+assert.ok(app.includes('onSource: (part)'));
+assert.ok(app.includes('state.searching && !state.results.length'));
+assert.ok(app.includes('{ backend: state.txBackend }'));
+const search = read('search.js');
+assert.ok(search.includes('opts.onSource'));
+assert.ok(search.includes('DoSearchForQQMusicDesktop'));
+assert.ok(search.includes("backend: 'musicu'"));
+assert.ok(search.includes("backend: 'smartbox'"));
+assert.ok(app.includes('联想降级'));
+assert.ok(search.includes('fetchVkeysJson(url, ms = 8000, attempts = 1)'));
+
 
 const index = read('index.html');
 assert.ok(index.includes('id="download-queue"'));
