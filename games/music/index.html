@@ -183,6 +183,30 @@
           <button id="cache-close" class="icon-btn" title="关闭"></button>
         </div>
         <div class="modal-body">
+          <div class="cache-settings">
+            <div class="cache-setting-row">
+              <label for="filename-template">缓存导出文件名</label>
+              <input id="filename-template" type="text" maxlength="80" placeholder="{singer} - {title}" spellcheck="false">
+              <button id="btn-filename-reset" class="ghost-btn small-btn">恢复默认</button>
+            </div>
+            <div class="cache-setting-row compact">
+              <span class="setting-hint">变量：<span id="filename-tokens"></span></span>
+              <label for="filename-conflict">重名</label>
+              <select id="filename-conflict" class="playlist-sort">
+                <option value="browser">交给浏览器处理</option>
+                <option value="timestamp">追加时间</option>
+                <option value="songid">追加平台/歌曲ID</option>
+              </select>
+            </div>
+          </div>
+          <div id="download-queue-wrap" class="download-queue-wrap hidden">
+            <div class="dq-head"><span>下载队列</span><span class="dq-hint">支持暂停 / 续传 / 重试</span></div>
+            <div id="download-queue" class="download-queue"></div>
+          </div>
+          <div class="cache-toolbar">
+            <span>本地缓存</span>
+            <button id="btn-cache-dedupe" class="ghost-btn small-btn" disabled>清理重复项</button>
+          </div>
           <div id="cache-list" class="cache-list"></div>
         </div>
       </div>
@@ -203,8 +227,39 @@
             <input id="new-playlist-name" type="text" maxlength="40" placeholder="新歌单名称…" spellcheck="false">
             <button id="btn-create-playlist" class="primary-btn">新建歌单</button>
           </div>
+          <div class="playlist-import-entry">
+            <button id="btn-open-import-playlist" class="ghost-btn">导入歌单清单 / 分享链接</button>
+            <button id="btn-export-all-playlists" class="ghost-btn">导出全部歌单</button>
+            <span>支持 CSV、M3U/M3U8、TXT、分享链接、JSON</span>
+          </div>
           <div id="playlists-list" class="playlists-list"></div>
           <div class="source-note">歌单只保存歌曲元数据（平台、ID、歌名、歌手等），不保存音频文件；播放时仍由你导入的音乐源解析。</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 导入歌单 -->
+    <div id="import-playlist-modal" class="modal" role="dialog" aria-modal="true" aria-label="导入歌单" inert>
+      <div class="modal-card import-list-card">
+        <div class="modal-head">
+          <div>
+            <h3>导入歌单</h3>
+            <p>CSV / M3U / M3U8 / TXT / JSON 或公开歌单分享链接</p>
+          </div>
+          <button id="import-playlist-close" class="icon-btn" title="关闭"></button>
+        </div>
+        <div class="modal-body">
+          <label class="import-file-row">
+            <span>选择清单文件</span>
+            <input id="import-playlist-file" type="file" accept=".csv,.txt,.m3u,.m3u8,.json,text/plain,text/csv,application/json">
+          </label>
+          <textarea id="import-playlist-text" class="import-list-text" placeholder="粘贴歌曲列表（每行：歌名 - 歌手）、CSV/M3U 内容、导出的歌单 JSON，或歌单分享链接…" spellcheck="false"></textarea>
+          <div id="import-playlist-preview" class="import-preview hidden"></div>
+          <div class="playlist-create">
+            <input id="import-playlist-name" type="text" maxlength="40" placeholder="新歌单名称（可选）" spellcheck="false">
+            <button id="btn-import-playlist-run" class="primary-btn">解析并匹配</button>
+          </div>
+          <div id="import-playlist-status" class="cfg-message"></div>
         </div>
       </div>
     </div>
@@ -226,6 +281,7 @@
           <button id="pd-play-all" class="primary-btn">播放全部</button>
           <button id="pd-queue-all" class="ghost-btn">加入队列</button>
           <button id="pd-sync" class="ghost-btn" title="把歌单里未缓存的歌曲批量缓存到本地（离线可听）">离线同步</button>
+          <button id="pd-export" class="ghost-btn" title="把当前歌单导出为 JSON，可在其他设备导入">导出歌单</button>
           <span id="pd-status" class="pd-status"></span>
         </div>
         <div id="pd-list" class="pd-list"></div>

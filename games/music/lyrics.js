@@ -82,35 +82,176 @@ const normName = (s) => String(s || '')
   .replace(/\(.*?\)|（.*?）|\[.*?\]|【.*?】/g, '')
   .replace(/[\s\-—_/·.,，。!！?？'"]/g, '');
 
-/** 解析 LRC，返回按时间排序的 [{time, text}] */
+function lyricTime(min, sec, frac) {
+  let f = 0;
+  if (frac) f = parseInt((frac + '000').slice(0, 3), 10) / 1000;
+  return parseInt(min, 10) * 60 + parseInt(sec, 10) + f;
+}
+
+function parseTimeTag(tag) {
+  const m = /^(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?$/.exec(String(tag || '').trim());
+  if (!m) return null;
+  return lyricTime(m[1], m[2], m[3]);
+}
+
+function parseLeadingTimeTags(raw) {
+  const stamps = [];
+  let i = 0;
+  while (raw[i] === '[') {
+    const close = raw.indexOf(']', i + 1);
+    if (close < 0) break;
+    const t = parseTimeTag(raw.slice(i + 1, close));
+    if (t === null) break;
+    stamps.push(t);
+    i = close + 1;
+  }
+  return { stamps, rest: raw.slice(i) };
+}
+
+function parseKuwoScale(raw) {
+  const m = /\[kuwo:([0-7]+)\]/i.exec(String(raw || ''));
+  if (!m) return { a: 1, b: 1 };
+  const v = parseInt(m[1], 8);
+  if (!Number.isFinite(v) || v <= 0) return { a: 1, b: 1 };
+  let a = Math.floor(v / 10);
+  let b = v % 10;
+  if (!a || !b) { a = 1; b = 1; }
+  return { a, b };
+}
+
+function parseWordTag(tag, scale) {
+  const s = String(tag || '').trim();
+  if (!s) return null;
+  const tm = /^(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?(?:\s*,\s*\S+)?$/.exec(s);
+  if (tm) return { time: lyricTime(tm[1], tm[2], tm[3]), dur: null };
+  const nm = /^(-?\d+)\s*,\s*(-?\d+)$/.exec(s);
+  if (!nm) return null;
+  const x = Number(nm[1]);
+  const y = Number(nm[2]);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  const a = scale?.a || 1;
+  const b = scale?.b || 1;
+  return {
+    time: Math.abs(x + y) / (a * 2) / 1000,
+    dur: Math.abs(x - y) / (b * 2) / 1000,
+  };
+}
+
+function parseWordTimings(content, scale) {
+  const tags = [];
+  let search = 0;
+  while (search < content.length) {
+    const open = content.indexOf('<', search);
+    if (open < 0) break;
+    const close = content.indexOf('>', open + 1);
+    if (close < 0) break;
+    const parsed = parseWordTag(content.slice(open + 1, close), scale);
+    if (parsed) tags.push({ start: open, end: close + 1, time: parsed.time, dur: parsed.dur });
+    search = close + 1;
+  }
+  if (!tags.length) return { text: content, words: [] };
+  const prefix = content.slice(0, tags[0].start);
+  const rawWords = tags.map((tag, i) => {
+    const text = content.slice(tag.end, i + 1 < tags.length ? tags[i + 1].start : content.length);
+    let end = tag.time;
+    if (tag.dur !== null) end = tag.time + tag.dur;
+    else if (i + 1 < tags.length) end = tags[i + 1].time;
+    return { time: tag.time, end, text };
+  }).filter((w) => w.text.trim());
+  if (rawWords.length && prefix.trim()) rawWords[0].text = prefix + rawWords[0].text;
+  const words = rawWords.map((w) => ({ time: w.time, end: w.end, text: w.text }));
+  const text = (words.length ? words.map((w) => w.text).join('') : prefix).trim();
+  return { text, words };
+}
+
+function fixWordTimings(lines) {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const words = line.words;
+    if (!words?.length) continue;
+    let next = null;
+    for (let j = i + 1; j < lines.length; j++) {
+      if (lines[j].words?.length) { next = lines[j]; break; }
+    }
+    let dur = (next ? next.time : line.time + 30) - line.time;
+    if (!(dur >= 0.3)) dur = 0.3;
+    let mx = -Infinity;
+    for (const w of words) {
+      if (w.time < mx) w.time = mx;
+      else mx = w.time;
+    }
+    const first = words[0].time;
+    const last = words[words.length - 1].time;
+    const span = Math.max(0, last - first);
+    const limFirst = Math.max(2, dur * 1.3 + 0.8);
+    const limSpan = Math.max(1.5, dur * 1.6 + 1);
+    const isAbs = first >= line.time - 1 && first <= line.time + limFirst && span <= limSpan;
+    const isRel = first >= -0.05 && first <= limFirst && span <= limSpan;
+    if (!isAbs && isRel) {
+      for (const w of words) {
+        w.time += line.time;
+        if (Number.isFinite(w.end)) w.end += line.time;
+      }
+    } else if (!isAbs) {
+      delete line.words;
+      continue;
+    }
+    for (let k = 0; k < words.length; k++) {
+      const w = words[k];
+      const nextTime = k + 1 < words.length ? words[k + 1].time : line.time + dur;
+      if (!Number.isFinite(w.end) || w.end < w.time) w.end = Math.max(w.time, nextTime);
+    }
+  }
+}
+
+/** 解析 LRC（兼容增强 LRC 的 <mm:ss.xx> 与酷我 <x,y> 逐字时间轴），返回按时间排序的 [{time, text, words?}] */
 export function parseLrc(text) {
   if (!text) return [];
+  const source = String(text);
+  const scale = parseKuwoScale(source);
   const out = [];
-  const re = /\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g;
-  for (const raw of String(text).split(/\r?\n/)) {
-    const stamps = [];
-    let m;
-    re.lastIndex = 0;
-    while ((m = re.exec(raw))) {
-      const min = parseInt(m[1], 10);
-      const sec = parseInt(m[2], 10);
-      let frac = 0;
-      if (m[3]) frac = parseInt((m[3] + '000').slice(0, 3), 10) / 1000;
-      stamps.push(min * 60 + sec + frac);
-    }
+  for (const raw of source.split(/\r?\n/)) {
+    const { stamps, rest } = parseLeadingTimeTags(raw);
     if (!stamps.length) continue;
-    const content = raw.replace(/\[[^\]]*\]/g, '').trim();
-    if (!content) continue;
-    for (const t of stamps) out.push({ time: t, text: content });
+    if (!rest.trim()) continue;
+    const markerAtStart = /^<0\s*,\s*0\s*>/.test(rest.trimStart());
+    const cleaned = rest.replace(/<0\s*,\s*0\s*>/g, '');
+    if (!cleaned.trim()) continue;
+    const parsed = parseWordTimings(cleaned, scale);
+    const lineText = parsed.text.trim();
+    if (!lineText) continue;
+    if (markerAtStart && out.length) {
+      const last = out[out.length - 1];
+      last.text = (last.text + ' ' + lineText).trim();
+      delete last.words;
+      continue;
+    }
+    const firstStamp = stamps[0];
+    const rawWords = parsed.words;
+    const absoluteWords = rawWords.length > 0 && rawWords[0].time >= firstStamp - 1;
+    for (const t of stamps) {
+      const shift = absoluteWords ? t - firstStamp : 0;
+      const line = { time: t, text: lineText };
+      if (rawWords.length > 1) {
+        line.words = rawWords.map((w) => ({
+          time: w.time + shift,
+          end: w.end + shift,
+          text: w.text,
+        }));
+      }
+      out.push(line);
+    }
   }
   out.sort((a, b) => a.time - b.time);
   const seen = new Set();
-  return out.filter((l) => {
+  const deduped = out.filter((l) => {
     const k = l.time.toFixed(3) + '|' + l.text;
     if (seen.has(k)) return false;
     seen.add(k);
     return true;
   });
+  fixWordTimings(deduped);
+  return deduped;
 }
 
 /** 把翻译歌词按时间对齐到主歌词 */

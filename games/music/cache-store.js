@@ -353,3 +353,71 @@ export async function deleteCachedTrack(key) {
   try { await requestDone(tx(db, META, 'readwrite').delete(key)); } catch { /* ignore */ }
   try { await requestDone(tx(db, STORE, 'readwrite').delete(key)); } catch { /* ignore */ }
 }
+
+/* ------------------------------ OPFS 分片（Range 断点续传） ------------------------------ */
+function partialOpfsName(key) {
+  const safe = String(key).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80) || 'part';
+  return '_part_' + safe + '_' + djb2(String(key)) + '.part';
+}
+
+export function canUsePartials() {
+  return canUseOpfs();
+}
+
+export async function getPartialSize(key) {
+  if (!canUseOpfs()) return 0;
+  try {
+    const dir = await opfsDir();
+    const fh = await dir.getFileHandle(partialOpfsName(key));
+    const file = await fh.getFile();
+    return file.size || 0;
+  } catch {
+    return 0;
+  }
+}
+
+export async function appendPartial(key, data) {
+  if (!canUseOpfs()) return false;
+  const dir = await opfsDir();
+  const name = partialOpfsName(key);
+  let size = 0;
+  try {
+    const old = await dir.getFileHandle(name);
+    size = (await old.getFile()).size || 0;
+  } catch { /* 新文件 */ }
+  const fh = await dir.getFileHandle(name, { create: true });
+  if (typeof fh.createWritable !== 'function') {
+    opfsSupported = false;
+    return false;
+  }
+  const w = await fh.createWritable({ keepExistingData: size > 0 });
+  try {
+    if (size > 0 && typeof w.seek === 'function') await w.seek(size);
+    await w.write(data);
+    await w.close();
+  } catch (e) {
+    try { await w.abort(); } catch { /* ignore */ }
+    throw e;
+  }
+  return true;
+}
+
+export async function readPartialBlob(key) {
+  if (!canUseOpfs()) return null;
+  try {
+    const dir = await opfsDir();
+    const fh = await dir.getFileHandle(partialOpfsName(key));
+    const file = await fh.getFile();
+    return file.size > 0 ? file : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function deletePartial(key) {
+  if (!canUseOpfs()) return;
+  try {
+    const dir = await opfsDir();
+    await dir.removeEntry(partialOpfsName(key));
+  } catch { /* ignore */ }
+}

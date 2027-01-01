@@ -1002,3 +1002,79 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border: 0; bo
 .cfg-actions .primary-btn { height: 38px; padding: 0 18px; }
 .toast.info { border-color: rgba(79,140,255,.5); }
 .toast-link { color: var(--accent); font-weight: 700; margin-left: 2px; text-decoration: underline; }
+
+/* ------------------------------ 下载队列 / 导入歌单 ------------------------------ */
+.download-queue-wrap { margin-bottom: 14px; padding: 12px; border: 1px solid var(--border); border-radius: 14px; background: rgba(255,255,255,.025); }
+.dq-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; font-size: 12.5px; font-weight: 650; }
+.dq-hint { font-size: 11px; color: var(--text-faint); font-weight: 400; }
+.download-queue { display: flex; flex-direction: column; gap: 8px; max-height: 220px; overflow-y: auto; }
+.dtask { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 11px; background: rgba(5,8,15,.45); border: 1px solid var(--border); }
+.dtask[data-status="error"] { border-color: rgba(255,92,114,.35); }
+.dtask[data-status="done"] { border-color: rgba(52,211,153,.28); }
+.dtask-main { flex: 1; min-width: 0; }
+.dtask-title { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dtask-sub { margin-top: 3px; font-size: 11px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dtask-bar { height: 4px; margin-top: 6px; border-radius: 99px; background: rgba(255,255,255,.08); overflow: hidden; }
+.dtask-bar > i { display: block; height: 100%; width: 0; border-radius: inherit; background: var(--accent); transition: width .16s linear; }
+.dtask[data-status="paused"] .dtask-bar > i { background: var(--warn, #fbbf24); }
+.dtask[data-status="done"] .dtask-bar > i { background: var(--ok, #34d399); }
+.dtask[data-status="error"] .dtask-bar > i { background: var(--danger, #ff5c72); }
+.dtask-actions { display: flex; gap: 4px; flex: none; }
+.dtask-actions .icon-btn { width: 32px; height: 32px; border-radius: 9px; }
+.dtask-actions .icon-btn svg { width: 15px; height: 15px; }
+.cache-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; font-size: 12.5px; color: var(--text-dim); }
+.cache-toolbar .small-btn { height: 32px; padding: 0 12px; font-size: 12px; }
+.cache-toolbar .small-btn:disabled { opacity: .4; cursor: default; }
+.cache-tag { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 6px; font-size: 10px; font-weight: 600; color: #fbbf24; background: rgba(251,191,36,.12); border: 1px solid rgba(251,191,36,.25); vertical-align: 1px; }
+.playlist-import-entry { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: -4px 0 14px; font-size: 11.5px; color: var(--text-faint); }
+.playlist-import-entry .ghost-btn { height: 36px; padding: 0 14px; }
+.import-list-card { width: min(600px, 100%); }
+.import-file-row { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; font-size: 12.5px; color: var(--text-dim); }
+.import-file-row input { flex: 1; min-width: 0; font-size: 12px; color: var(--text-dim); }
+.import-list-text { width: 100%; min-height: 150px; resize: vertical; padding: 12px; margin-bottom: 14px; border-radius: 12px; border: 1px solid var(--border); background: rgba(5,8,15,.7); color: var(--text); font-size: 13px; line-height: 1.6; outline: none; }
+.import-list-text:focus { border-color: rgba(79,140,255,.6); }
+
+.s-caps { margin-top: 6px; font-size: 11px; color: var(--text-faint); line-height: 1.5; }
+
+/* 增强歌词：逐字高亮与间奏提示 */
+.lyric-words { white-space: pre-wrap; }
+.lyric-word { opacity: .52; transition: opacity .18s ease, color .18s ease, text-shadow .18s ease; }
+.lyric-word.past { opacity: 1; color: #fff; }
+.lyric-word.active { opacity: 1; color: var(--accent); text-shadow: 0 0 18px color-mix(in srgb, var(--accent) 75%, transparent); }
+.lyric-gap {
+  padding: 4px 12px; text-align: center; font-size: 11.5px; letter-spacing: .08em;
+  color: var(--text-faint); user-select: none;
+}
+
+.s-manifest { margin-top: 5px; font-size: 11px; line-height: 1.5; color: var(--text-faint); }
+.s-manifest.warn { color: #fbbf24; }
+.s-manifest.fail { color: var(--danger, #ff5c72); }
+
+/* ------------------------------ 导出设置 / 导入预览 / 音质升级 ------------------------------ */
+.cache-settings { margin-bottom: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: rgba(255,255,255,.025); }
+.cache-setting-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cache-setting-row + .cache-setting-row { margin-top: 8px; }
+.cache-setting-row label { flex: none; font-size: 12px; color: var(--text-dim); }
+.cache-setting-row input[type="text"] { flex: 1; min-width: 140px; height: 34px; padding: 0 10px; border-radius: 9px; border: 1px solid var(--border); background: rgba(5,8,15,.7); color: var(--text); font-size: 12.5px; outline: none; }
+.cache-setting-row input[type="text"]:focus { border-color: rgba(79,140,255,.6); }
+.cache-setting-row select { height: 34px; border-radius: 9px; border: 1px solid var(--border); background: rgba(5,8,15,.7); color: var(--text); font-size: 12px; padding: 0 8px; }
+.cache-setting-row.compact { font-size: 11.5px; gap: 8px; }
+.setting-hint { flex: 1; min-width: 150px; color: var(--text-faint); word-break: break-word; }
+.cache-tag.upgrade { color: var(--accent); background: rgba(79,140,255,.12); border-color: rgba(79,140,255,.28); }
+.cache-actions .icon-btn.upgrade { color: var(--accent); background: rgba(79,140,255,.14); }
+#btn-download.upgrade { color: var(--accent); border-color: rgba(79,140,255,.45); background: rgba(79,140,255,.14); }
+
+.import-preview { max-height: 280px; overflow-y: auto; margin-bottom: 14px; border: 1px solid var(--border); border-radius: 12px; background: rgba(5,8,15,.45); padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+.imp-head { padding: 4px 6px 8px; font-size: 11.5px; line-height: 1.6; color: var(--text-dim); border-bottom: 1px solid var(--border); }
+.imp-row { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 10px; background: rgba(255,255,255,.025); }
+.imp-check { width: 22px; height: 22px; flex: none; display: grid; place-items: center; cursor: pointer; }
+.imp-check input { width: 16px; height: 16px; accent-color: var(--accent); }
+.imp-main { flex: 1; min-width: 0; }
+.imp-orig { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 4px; }
+.imp-select { width: 100%; height: 30px; border-radius: 8px; border: 1px solid var(--border); background: rgba(5,8,15,.7); color: var(--text-dim); font-size: 11.5px; padding: 0 6px; outline: none; }
+.imp-select:focus { border-color: rgba(79,140,255,.6); }
+.imp-side { flex: none; }
+.imp-badge { display: inline-block; padding: 2px 7px; border-radius: 7px; font-size: 10px; font-weight: 650; white-space: nowrap; }
+.imp-badge.high { color: #34d399; background: rgba(52,211,153,.12); border: 1px solid rgba(52,211,153,.28); }
+.imp-badge.check { color: #fbbf24; background: rgba(251,191,36,.12); border: 1px solid rgba(251,191,36,.28); }
+.imp-badge.low, .imp-badge.none { color: var(--text-dim); background: rgba(148,163,184,.12); border: 1px solid rgba(148,163,184,.22); }
